@@ -4,6 +4,10 @@
  * multi-locale overrides, layouts, loops, and conditional blocks.
  */
 
+// Single copy of the lookup rule lives in @honocube/api's template util
+// (RFC 0003 Phase 1.5; Phase 2 moves shared utils to @honocube/contracts).
+import { getNestedValue } from "@honocube/api";
+
 export type EmailTemplateCategory =
   | "transactional"
   | "auth"
@@ -77,23 +81,6 @@ export interface EmailRenderOptions {
   locale?: string;
   layout?: EmailLayout | null;
   customFormatters?: Record<string, (val: any) => string>;
-}
-
-/**
- * Safely resolves nested properties and array indices from objects (e.g. "customer.name" or "items.0.sku").
- */
-export function getNestedValue(obj: any, path: string): any {
-  if (obj === undefined || obj === null || !path) return undefined;
-  if (path === "this") return obj;
-  if (path in obj) return obj[path];
-
-  const parts = path.split(".");
-  let current = obj;
-  for (const part of parts) {
-    if (current === undefined || current === null) return undefined;
-    current = current[part];
-  }
-  return current;
 }
 
 /**
