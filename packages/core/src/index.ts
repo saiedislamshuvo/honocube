@@ -282,7 +282,6 @@ export type {
   SidebarCustomizerProps,
   ImpersonationBannerProps,
   ImpersonationDialogProps,
-  InlineEntityCreationDialogProps,
   ForeignKeySelectorProps,
   EmailTemplateEditorDialogProps,
   EmailTemplatesManagerProps,
