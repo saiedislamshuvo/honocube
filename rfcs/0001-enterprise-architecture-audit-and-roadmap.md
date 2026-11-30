@@ -1,10 +1,21 @@
 # RFC 0001: Enterprise Architecture Audit & Decoupled Admin Roadmap
 
 - **RFC Number:** 0001
-- **Status:** Accepted / Roadmap
+- **Status:** Accepted / Roadmap — **amended by RFC 0002 and RFC 0003 (2026-11-30)**
 - **Author:** Honocube Core Team
 - **Created:** 2026-10-28
 - **Target Versions:** 2.1.0+ (Progressive Additions)
+
+> **Amendment (2026-11-30).** The comparative audit (§2), migration strategy (§3),
+> progressive disclosure tiers (§4), deployment model (§5) and regression matrix (§6)
+> of this RFC remain valid. Two corrections replace the rest:
+>
+> 1. **Persistence and feature scope** — table-owning features (audit log, outbox,
+>    notifications, etc.) do not live in `@honocube/api` as config options. They are
+>    port-first optional packages that never force consumers to create tables
+>    (Better Auth pattern). See **[RFC 0002: Kernel Boundaries](./0002-kernel-boundaries.md)**.
+> 2. **The phased roadmap (§7)** is superseded by
+>    **[RFC 0003: Package Extraction Roadmap](./0003-package-extraction-roadmap.md)**.
 
 ---
 

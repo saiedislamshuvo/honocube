@@ -36,3 +36,20 @@ Closes #<!-- issue number -->
 - [ ] No version bump, no publish, no merge
 - [ ] Commit message follows `type(scope): summary`
 - [ ] Docs updated if behaviour changed (`apps/docs`)
+
+## Boundary checklist (RFC 0002 §6)
+
+<!-- See rfcs/0002-kernel-boundaries.md. Uncheck only what this PR deliberately
+     violates, and say why in "Notes for the reviewer". A PR that adds a feature
+     failing the four-question test (§4.6) is out of scope for honocube. -->
+
+- [ ] No new `*.table` (or persistence) config added to `AppConfig` — table-owning
+      features are port-first packages (P1/P2)
+- [ ] No vendor SDK or Node builtin added to `@honocube/api` — external services
+      sit behind ports (P3)
+- [ ] No domain nouns or brand strings in generic components (no invoices,
+      warehouses, "HonoCube Enterprise Report"… in `ui`/`core`/`app` generic
+      paths) (P4)
+- [ ] Optional features register explicitly — nothing new woven into
+      `factory.ts` admin routes (P5)
+- [ ] No stubs, simulated behaviour, or fabricated data shipped as done (P6)

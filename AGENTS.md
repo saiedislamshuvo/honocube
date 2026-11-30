@@ -24,15 +24,21 @@ Turborepo + Yarn 1 workspaces.
 
 | Path | Purpose |
 |---|---|
-| `packages/api` | The published framework — `@honocube/api`. **This is where most work happens.** |
-| `packages/api/src/core/factory.ts` | The entire framework in one ~1,500-line file. Most bugs live here. |
+| `packages/api` | The server framework — `@honocube/api`. **This is where kernel work happens.** |
+| `packages/api/src/core/factory.ts` | The kernel's core file (~6,900 lines as of 2026-11; RFC 0003 plans to shrink it). Most bugs live here. |
 | `packages/api/src/adapters/` | `base.ts` (abstraction) and `drizzle.ts` (Drizzle implementation). |
 | `packages/api/src/types.ts` | Public type definitions, including `ResourceConfig`. |
 | `packages/api/src/utils/errors.ts` | The `ApiError` envelope — all errors route through here. |
+| `packages/core` | `@honocube/core` — headless admin data layer, state machines, theme contracts. Must not import `@honocube/api` runtime (RFC 0002 §2). |
+| `packages/app` | `@honocube/app` — turnkey admin/workspace UI on top of core + ui. |
 | `apps/docs` | Docusaurus documentation site. |
-| `packages/ui`, `packages/eslint-config`, `packages/typescript-config` | Shared tooling. |
+| `packages/ui`, `packages/eslint-config`, `packages/typescript-config` | Shared tooling and presentation primitives. |
+| `rfcs/` | Architecture contracts and roadmaps. **Read `rfcs/0002-kernel-boundaries.md` before adding any feature.** |
 
-The published package is `packages/api`. Everything else is workspace-only.
+`@honocube/api` is the published framework (npm, currently 2.0.2). `@honocube/core`,
+`@honocube/app` and `@honocube/ui` are versioned workspace packages not yet published
+to npm; `eslint-config`/`typescript-config` are workspace-only tooling. Publishing is
+always a human step.
 
 ## Key facts about the package
 
@@ -46,6 +52,23 @@ The published package is `packages/api`. Everything else is workspace-only.
   Drizzle table object, so the framework is Drizzle-coupled at the type level.
 - The package ships `dist/` and `dist` is gitignored. `packages/api` must be built
   (`yarn workspace @honocube/api build`) before anything that consumes the built output.
+
+## Architecture contract
+
+Before adding or reviewing any feature, read **`rfcs/0002-kernel-boundaries.md`**.
+In short:
+
+- **The kernel imposes zero schema** (`@honocube/api` owns no tables).
+- **Table-owning features are port-first packages** that never force consumers to
+  create tables (the Better Auth pattern: ports, adapters, generated schema).
+- **External integrations are ports** — auth is Better Auth (or any `AuthPort`
+  impl), not framework code. No vendor SDKs or Node builtins in the kernel.
+- **No domain nouns in the framework** (invoices, warehouses, social
+  integrations…). Run the four-question test in RFC 0002 §4.6.
+- **No stubs, simulations, or fabricated data** shipped as done.
+
+Implementation sequence: **`rfcs/0003-package-extraction-roadmap.md`**. The PR
+template's boundary checklist restates these rules.
 
 ## Toolchain
 
@@ -128,7 +151,7 @@ Format: `type(scope): summary` — matching the existing history.
 | `chore` | Tooling, config, dependencies |
 | `test` | Tests only |
 
-Scopes in use: `api`, `docs`, `ui`, `build`, `deps`.
+Scopes in use: `api`, `app`, `core`, `ui`, `docs`, `build`, `deps`, `test`.
 
 ```
 fix(api): apply scope and softDelete filters on update and delete
@@ -161,7 +184,7 @@ Do not do any of these. If a task appears to require one, ask the human first.
 | `git push` to `main` | `main` is reviewed by a human. |
 | `gh pr merge` | Merging is the human's job. |
 | `npm publish` / `npm deprecate` | Releases are the human's job. |
-| Changing `version` in any `package.json` | 2.0.0 is the release version. Set once, at release time, by the human. |
+| Changing `version` in any `package.json` | Versions are set once, at release time, by the human. |
 | `git push --delete` / `git branch -D` on shared branches | Deletion is the human's job. |
 | `git reset --hard`, `git checkout -- .`, `git clean -fd` | Destroys uncommitted work. |
 | Renaming or deleting an existing file | Out of scope for a single-issue PR. |
@@ -201,9 +224,10 @@ If asked to fix something with no GitHub issue, that is fine — but:
 
 - **1.0.8** is published on npm and remains installable and unchanged. It is *not*
   deprecated.
-- **2.0.0** is being prepared. It is the dependency-decoupling release (peer
-  dependencies) plus the accumulated fixes. It has **not** been published.
-- 2.0.0 is intentionally a breaking change: consumers must have `hono >=4.0.0`,
+- **2.0.2** is the current published `@honocube/api` release on npm (`latest`).
+  It is the dependency-decoupling line: consumers must have `hono >=4.0.0`,
   `zod ^4.0.0`, `drizzle-orm >=0.45.0` in their own project.
+- `@honocube/core` (2.0.2), `@honocube/app` (2.0.2) and `@honocube/ui` (0.0.0)
+  are versioned in the monorepo but **not** published to npm.
 
 Do not publish, deprecate, tag, or bump versions.
