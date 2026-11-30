@@ -1,0 +1,131 @@
+import { ApiError } from "./errors.js";
+
+/**
+ * Optimistic concurrency control primitives.
+ *
+ * These are the single copies of the OCC rules — header normalization,
+ * version comparison, ETag shape and the two error envelopes — used by every
+ * mutation path in the factory. Previously each of the six call sites carried
+ * its own inline copy; keep the semantics here and nowhere else.
+ */
+
+const OCC_FAILED_MESSAGE =
+  "Optimistic concurrency control failed. The record was modified by another transaction.";
+
+/**
+ * Strips the weak-validator prefix and surrounding quotes from an If-Match
+ * header, leaving the bare version token.
+ */
+export function cleanIfMatchToken(raw: string): string {
+  return raw.replace(/^W\//, "").replace(/^"/, "").replace(/"$/, "").trim();
+}
+
+/**
+ * Parses an If-Match header against the record's current version, coercing to
+ * a number when the record's version field is numeric.
+ */
+export function parseIfMatchToken(
+  raw: string,
+  currentVersion: unknown
+): string | number {
+  const cleaned = cleanIfMatchToken(raw);
+  return typeof currentVersion === "number" && !isNaN(Number(cleaned))
+    ? Number(cleaned)
+    : cleaned;
+}
+
+/**
+ * The one comparison rule: versions match when their string forms are equal.
+ */
+export function versionsMatch(
+  currentVersion: unknown,
+  expectedVersion: unknown
+): boolean {
+  return String(currentVersion) === String(expectedVersion);
+}
+
+/**
+ * The ETag shape honocube emits for versioned records.
+ */
+export function buildVersionEtag(version: unknown): string {
+  return `W/"${version}"`;
+}
+
+/**
+ * True when an If-None-Match header matches the record's current version
+ * (RFC 7232-style 304 semantics, accepting raw, quoted and weak forms).
+ */
+export function isNotModified(
+  ifNoneMatch: string | undefined,
+  currentVersion: unknown
+): boolean {
+  if (!ifNoneMatch) return false;
+  const etag = buildVersionEtag(currentVersion);
+  const cleanHeader = ifNoneMatch.replace(/^W\//, "").replace(/"/g, "").trim();
+  return (
+    cleanHeader === String(currentVersion) ||
+    ifNoneMatch === etag ||
+    ifNoneMatch === `"${currentVersion}"`
+  );
+}
+
+/**
+ * Throws 400 when an update under version control arrives without a version.
+ * Returns the expected version otherwise.
+ */
+export function requireExpectedVersion(
+  data: Record<string, any>,
+  versionField: string
+): any {
+  const expectedVersion = data[versionField];
+  if (expectedVersion === undefined) {
+    throw new ApiError(
+      400,
+      "MISSING_VERSION",
+      `Version control field '${versionField}' is required for update.`
+    );
+  }
+  return expectedVersion;
+}
+
+/**
+ * The value written into the version column on a successful update.
+ */
+export function nextVersionValue(expectedVersion: unknown): any {
+  return (expectedVersion as any) + 1;
+}
+
+/**
+ * 412 envelope for a failed If-Match precondition (update and delete paths).
+ */
+export function preconditionFailedError(
+  currentVersion: unknown,
+  expectedVersion: unknown,
+  currentRecord: unknown
+): ApiError {
+  return new ApiError(
+    412,
+    "PRECONDITION_FAILED",
+    "Record has been modified by another actor.",
+    {
+      currentVersion,
+      expectedVersion,
+      currentRecord,
+    }
+  );
+}
+
+/**
+ * 409 envelope for a lost optimistic-concurrency race. `details` is omitted
+ * entirely when not provided (e.g. the bulk-import row failure).
+ */
+export function occFailedError(
+  details?: {
+    currentVersion?: unknown;
+    expectedVersion?: unknown;
+    currentRecord?: unknown;
+  },
+  message: string = OCC_FAILED_MESSAGE
+): ApiError {
+  return new ApiError(409, "OCC_FAILED", message, details);
+}

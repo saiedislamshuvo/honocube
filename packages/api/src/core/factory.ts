@@ -1,6 +1,16 @@
 import { Hono, Context } from "hono";
 import { ResourceConfig, AppConfig, IdempotencyStorage, RateLimitStore, TenancyValue, AuditAction, AuditEntry, AuditFieldDiff, OutboxEvent, OutboxRecord, OutboxStatus, WebhookEndpointConfig } from "../types.js";
 import { dispatchSingleWebhook, isWebhookEventMatch, calculateRetryBackoff } from "../utils/webhooks.js";
+import {
+  parseIfMatchToken,
+  versionsMatch,
+  buildVersionEtag,
+  isNotModified,
+  requireExpectedVersion,
+  nextVersionValue,
+  preconditionFailedError,
+  occFailedError,
+} from "../utils/occ.js";
 import { ApiError, errorBody, ValidationError } from "../utils/errors.js";
 import { createMemoryIdempotencyStorage, computeFingerprint } from "../utils/idempotency.js";
 import { createMemoryRateLimitStore, parseWindow } from "../utils/rate-limit.js";
@@ -3696,18 +3706,14 @@ function buildDateBucketSql(
       };
 
       if (versionControl) {
-        const vField = versionControl.field;
-        const currentVersion = (resultRow as any)?.[vField];
+        const currentVersion = (resultRow as any)?.[versionControl.field];
         if (currentVersion !== undefined && currentVersion !== null) {
-          const etag = `W/"${currentVersion}"`;
+          const etag = buildVersionEtag(currentVersion);
           c.header("ETag", etag);
 
           const ifNoneMatch = c.req.header("If-None-Match") || c.req.header("if-none-match");
-          if (ifNoneMatch) {
-            const cleanHeader = ifNoneMatch.replace(/^W\//, "").replace(/"/g, "").trim();
-            if (cleanHeader === String(currentVersion) || ifNoneMatch === etag || ifNoneMatch === `"${currentVersion}"`) {
-              return c.body(null, 304);
-            }
+          if (isNotModified(ifNoneMatch, currentVersion)) {
+            return c.body(null, 304);
           }
         }
       }
@@ -3786,18 +3792,14 @@ function buildDateBucketSql(
         };
 
         if (versionControl) {
-          const vField = versionControl.field;
-          const currentVersion = (resultRow as any)?.[vField];
+          const currentVersion = (resultRow as any)?.[versionControl.field];
           if (currentVersion !== undefined && currentVersion !== null) {
-            const etag = `W/"${currentVersion}"`;
+            const etag = buildVersionEtag(currentVersion);
             c.header("ETag", etag);
 
             const ifNoneMatch = c.req.header("If-None-Match") || c.req.header("if-none-match");
-            if (ifNoneMatch) {
-              const cleanHeader = ifNoneMatch.replace(/^W\//, "").replace(/"/g, "").trim();
-              if (cleanHeader === String(currentVersion) || ifNoneMatch === etag || ifNoneMatch === `"${currentVersion}"`) {
-                return c.body(null, 304);
-              }
+            if (isNotModified(ifNoneMatch, currentVersion)) {
+              return c.body(null, 304);
             }
           }
         }
@@ -4128,15 +4130,10 @@ function buildDateBucketSql(
         const ifMatchRaw = c.req.header("If-Match") || c.req.header("if-match");
         let parsedIfMatch: any = undefined;
         if (ifMatchRaw) {
-          const cleaned = ifMatchRaw.replace(/^W\//, "").replace(/^"/, "").replace(/"$/, "").trim();
-          parsedIfMatch = typeof currentVersion === "number" && !isNaN(Number(cleaned)) ? Number(cleaned) : cleaned;
+          parsedIfMatch = parseIfMatchToken(ifMatchRaw, currentVersion);
 
-          if (String(currentVersion) !== String(parsedIfMatch)) {
-            throw new ApiError(412, "PRECONDITION_FAILED", "Record has been modified by another actor.", {
-              currentVersion,
-              expectedVersion: parsedIfMatch,
-              currentRecord: existingRecord,
-            });
+          if (!versionsMatch(currentVersion, parsedIfMatch)) {
+            throw preconditionFailedError(currentVersion, parsedIfMatch, existingRecord);
           }
 
           // If the caller supplied If-Match header and omitted version in body, seed body version
@@ -4148,8 +4145,8 @@ function buildDateBucketSql(
         // 2. Check Payload Version (if provided)
         const payloadVersion = body[vField];
         if (payloadVersion !== undefined) {
-          if (String(currentVersion) !== String(payloadVersion)) {
-            throw new ApiError(409, "OCC_FAILED", "Optimistic concurrency control failed. The record was modified by another transaction.", {
+          if (!versionsMatch(currentVersion, payloadVersion)) {
+            throw occFailedError({
               currentVersion,
               expectedVersion: payloadVersion,
               currentRecord: existingRecord,
@@ -4402,9 +4399,8 @@ function buildDateBucketSql(
         let expectedVersion: any;
         if (versionControl) {
           const vField = versionControl.field;
-          expectedVersion = data[vField];
-          if (expectedVersion === undefined) throw new ApiError(400, "MISSING_VERSION", `Version control field '${vField}' is required for update.`);
-          validated[vField] = expectedVersion + 1;
+          expectedVersion = requireExpectedVersion(data, vField);
+          validated[vField] = nextVersionValue(expectedVersion);
         }
 
         if (strategy === "batch") {
@@ -4518,7 +4514,7 @@ function buildDateBucketSql(
           }
 
           if (versionControl && !updated) {
-            throw new ApiError(409, "OCC_FAILED", "Optimistic concurrency control failed. The record was modified by another transaction.", {
+            throw occFailedError({
               currentVersion: (existingRecord as any)[versionControl.field],
               expectedVersion,
               currentRecord: existingRecord,
@@ -4556,7 +4552,7 @@ function buildDateBucketSql(
             updated = Array.isArray(results) ? results[0] : results;
             
             if (versionControl && !updated) {
-              throw new ApiError(409, "OCC_FAILED", "Optimistic concurrency control failed. The record was modified by another transaction.", {
+              throw occFailedError({
                 currentVersion: (existingRecord as any)[versionControl.field],
                 expectedVersion,
                 currentRecord: existingRecord,
@@ -4805,18 +4801,12 @@ function buildDateBucketSql(
 
       // Optimistic Concurrency Control (OCC) If-Match Header Verification
       if (versionControl) {
-        const vField = versionControl.field;
-        const currentVersion = (existingRecord as any)[vField];
+        const currentVersion = (existingRecord as any)[versionControl.field];
         const ifMatchRaw = c.req.header("If-Match") || c.req.header("if-match");
         if (ifMatchRaw) {
-          const cleaned = ifMatchRaw.replace(/^W\//, "").replace(/^"/, "").replace(/"$/, "").trim();
-          const parsedIfMatch = typeof currentVersion === "number" && !isNaN(Number(cleaned)) ? Number(cleaned) : cleaned;
-          if (String(currentVersion) !== String(parsedIfMatch)) {
-            throw new ApiError(412, "PRECONDITION_FAILED", "Record has been modified by another actor.", {
-              currentVersion,
-              expectedVersion: parsedIfMatch,
-              currentRecord: existingRecord,
-            });
+          const parsedIfMatch = parseIfMatchToken(ifMatchRaw, currentVersion);
+          if (!versionsMatch(currentVersion, parsedIfMatch)) {
+            throw preconditionFailedError(currentVersion, parsedIfMatch, existingRecord);
           }
         }
       }
@@ -5394,7 +5384,7 @@ function buildDateBucketSql(
                     const updateQuery: any = buildUpdateStatement();
                     const res = await updateQuery;
                     const updatedRec = Array.isArray(res) ? res[0] : (res ?? { ...existing, ...validatedRow });
-                    if (versionControl && !updatedRec) throw new ApiError(409, "OCC_FAILED", `OCC failed at row ${i}.`);
+                    if (versionControl && !updatedRec) throw occFailedError(undefined, `OCC failed at row ${i}.`);
                     if (config.search?.virtualTable?.sync === "hooks") {
                       await syncVirtualTableRecord("update", updatedRec, config.search.virtualTable, (config.search.fields || []) as string[], tx);
                     }
