@@ -39,7 +39,15 @@ export interface CurrencyFormatOptions {
   showSymbol?: boolean;
   showCode?: boolean;
   decimals?: number;
+  locale?: string;
   symbolPosition?: "prefix" | "suffix";
+}
+
+export interface MoneyValue {
+  amount: number;
+  currency: string;
+  baseAmount?: number;
+  exchangeRate?: number;
 }
 
 export interface CurrencyManagerConfig {
@@ -62,6 +70,11 @@ export const STANDARD_CURRENCIES: Record<string, CurrencyDefinition> = {
   CNY: { code: "CNY", name: "Chinese Yuan", symbol: "¥", decimals: 2, symbolPosition: "prefix", enabled: true },
   INR: { code: "INR", name: "Indian Rupee", symbol: "₹", decimals: 2, symbolPosition: "prefix", enabled: true },
   SGD: { code: "SGD", name: "Singapore Dollar", symbol: "S$", decimals: 2, symbolPosition: "prefix", enabled: true },
+  BRL: { code: "BRL", name: "Brazilian Real", symbol: "R$", decimals: 2, symbolPosition: "prefix", enabled: true },
+  KRW: { code: "KRW", name: "South Korean Won", symbol: "₩", decimals: 0, symbolPosition: "prefix", enabled: true },
+  SEK: { code: "SEK", name: "Swedish Krona", symbol: "kr", decimals: 2, symbolPosition: "suffix", enabled: true },
+  NZD: { code: "NZD", name: "New Zealand Dollar", symbol: "NZ$", decimals: 2, symbolPosition: "prefix", enabled: true },
+  MXN: { code: "MXN", name: "Mexican Peso", symbol: "MX$", decimals: 2, symbolPosition: "prefix", enabled: true },
 };
 
 export const DEFAULT_BASE_CURRENCY = "USD";
@@ -77,6 +90,160 @@ export const DEFAULT_EXCHANGE_RATES: ExchangeRate[] = [
   { from: "INR", to: "USD", rate: 0.012, inverseRate: 1 / 0.012, source: "Default", updatedAt: new Date().toISOString() },
   { from: "SGD", to: "USD", rate: 0.750, inverseRate: 1 / 0.750, source: "Default", updatedAt: new Date().toISOString() },
 ];
+
+/**
+ * Resolve currency details by code with standard ISO fallback.
+ */
+export function getCurrencyDefinition(
+  code: string,
+  customCurrencies?: CurrencyDefinition[]
+): CurrencyDefinition {
+  const upper = (code || "USD").toUpperCase().trim();
+  if (customCurrencies) {
+    const found = customCurrencies.find((c) => c.code.toUpperCase() === upper);
+    if (found) return found;
+  }
+  if (STANDARD_CURRENCIES[upper]) {
+    return STANDARD_CURRENCIES[upper];
+  }
+  return {
+    code: upper,
+    name: upper,
+    symbol: upper,
+    decimals: 2,
+    symbolPosition: "prefix",
+    enabled: true,
+  };
+}
+
+/**
+ * Format currency amount with symbol, decimal precision, and standard separators.
+ * The one formatting algorithm — the currency manager's `formatAmount` delegates here.
+ */
+export function formatMoney(
+  amount: number,
+  currencyCode: string = "USD",
+  options: CurrencyFormatOptions = {},
+  customCurrencies?: CurrencyDefinition[]
+): string {
+  if (!Number.isFinite(amount)) return "0.00";
+  const def = getCurrencyDefinition(currencyCode, customCurrencies);
+  const decimals = options.decimals ?? def.decimals;
+  const showSymbol = options.showSymbol ?? true;
+  const showCode = options.showCode ?? false;
+  const symbolPos = options.symbolPosition ?? def.symbolPosition ?? "prefix";
+
+  const numFixed = Math.abs(amount).toFixed(decimals);
+  const parts = numFixed.split(".");
+  const intPart = parts[0] || "0";
+  const decPart = parts[1];
+
+  const thousandsSep = def.thousandsSeparator || ",";
+  const decimalSep = def.decimalSeparator || ".";
+
+  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, thousandsSep);
+  const formattedNum = decPart !== undefined ? `${formattedInt}${decimalSep}${decPart}` : formattedInt;
+  const sign = amount < 0 ? "-" : "";
+
+  let result = formattedNum;
+
+  if (showSymbol) {
+    if (symbolPos === "prefix") {
+      result = `${def.symbol}${result}`;
+    } else {
+      result = `${result} ${def.symbol}`;
+    }
+  }
+
+  if (showCode) {
+    result = `${result} ${def.code}`;
+  }
+
+  return `${sign}${result}`;
+}
+
+/**
+ * Resolve a rate between two currencies — direct, inverse, or triangular via base.
+ * Returns undefined when no path exists.
+ */
+export function getExchangeRate(
+  rates: ExchangeRate[] | Map<string, number>,
+  from: string,
+  to: string,
+  baseCurrency = DEFAULT_BASE_CURRENCY
+): number | undefined {
+  const fromUpper = from.toUpperCase().trim();
+  const toUpper = to.toUpperCase().trim();
+  const baseUpper = baseCurrency.toUpperCase().trim();
+
+  const lookup = (f: string, t: string): number | undefined => {
+    if (f === t) return 1;
+    if (Array.isArray(rates)) {
+      const direct = rates.find((r) => r.from.toUpperCase() === f && r.to.toUpperCase() === t);
+      if (direct && direct.rate > 0) return direct.rate;
+      const inverse = rates.find((r) => r.from.toUpperCase() === t && r.to.toUpperCase() === f);
+      if (inverse && inverse.rate > 0) return 1 / inverse.rate;
+    } else if (rates instanceof Map) {
+      const key = `${f}:${t}`;
+      if (rates.has(key)) return rates.get(key);
+      const invKey = `${t}:${f}`;
+      if (rates.has(invKey) && rates.get(invKey)! > 0) return 1 / rates.get(invKey)!;
+    }
+    return undefined;
+  };
+
+  const directRate = lookup(fromUpper, toUpper);
+  if (directRate !== undefined) return directRate;
+
+  const fromToBase = lookup(fromUpper, baseUpper);
+  const toToBase = lookup(toUpper, baseUpper);
+  if (fromToBase !== undefined && toToBase !== undefined && toToBase > 0) {
+    return fromToBase / toToBase;
+  }
+
+  return undefined;
+}
+
+/**
+ * Currency conversion supporting direct rate, inverse rate, and triangular
+ * cross-conversion. The one conversion algorithm — the currency manager's
+ * `convert` and `getRate` delegate here.
+ */
+export function convertCurrency(
+  amount: number,
+  from: string,
+  to: string,
+  rates: ExchangeRate[] | Map<string, number>,
+  baseCurrency = DEFAULT_BASE_CURRENCY
+): ConversionResult {
+  const fromUpper = from.toUpperCase().trim();
+  const toUpper = to.toUpperCase().trim();
+
+  if (fromUpper === toUpper) {
+    return {
+      amount,
+      convertedAmount: amount,
+      from: fromUpper,
+      to: toUpper,
+      rate: 1,
+      inverseRate: 1,
+    };
+  }
+
+  const rate = getExchangeRate(rates, fromUpper, toUpper, baseCurrency);
+  if (rate === undefined) {
+    throw new Error(`Exchange rate path not found between ${fromUpper} and ${toUpper}`);
+  }
+
+  return {
+    amount,
+    convertedAmount: amount * rate,
+    from: fromUpper,
+    to: toUpper,
+    rate,
+    inverseRate: 1 / rate,
+  };
+}
 
 export interface CurrencyManager {
   getBaseCurrency: () => string;
@@ -231,26 +398,7 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
   };
 
   const getRate = (from: string, to: string): number | undefined => {
-    const f = from.toUpperCase().trim();
-    const t = to.toUpperCase().trim();
-    if (f === t) return 1;
-
-    // Direct
-    const direct = rates.get(`${f}:${t}`);
-    if (direct && direct.rate > 0) return direct.rate;
-
-    // Inverse
-    const inverse = rates.get(`${t}:${f}`);
-    if (inverse && inverse.rate > 0) return 1 / inverse.rate;
-
-    // Triangular
-    const fToBase = rates.get(`${f}:${baseCurrency}`)?.rate ?? (rates.get(`${baseCurrency}:${f}`) ? 1 / rates.get(`${baseCurrency}:${f}`)!.rate : undefined);
-    const tToBase = rates.get(`${t}:${baseCurrency}`)?.rate ?? (rates.get(`${baseCurrency}:${t}`) ? 1 / rates.get(`${baseCurrency}:${t}`)!.rate : undefined);
-    if (fToBase !== undefined && tToBase !== undefined && tToBase > 0) {
-      return fToBase / tToBase;
-    }
-
-    return undefined;
+    return getExchangeRate(listRates(), from, to, baseCurrency);
   };
 
   const setRate = async (
@@ -290,34 +438,8 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
   };
 
   const convert = (amount: number, from: string, to: string): ConversionResult => {
-    const f = from.toUpperCase().trim();
-    const t = to.toUpperCase().trim();
-    if (f === t) {
-      return {
-        amount,
-        convertedAmount: amount,
-        from: f,
-        to: t,
-        rate: 1,
-        inverseRate: 1,
-      };
-    }
-
-    const calculatedRate = getRate(f, t);
-    if (calculatedRate === undefined) {
-      throw new Error(`Exchange rate path not found between ${f} and ${t}`);
-    }
-
-    const convertedAmount = amount * calculatedRate;
-    return {
-      amount,
-      convertedAmount,
-      from: f,
-      to: t,
-      rate: calculatedRate,
-      inverseRate: 1 / calculatedRate,
-      updatedAt: new Date().toISOString(),
-    };
+    const result = convertCurrency(amount, from, to, listRates(), baseCurrency);
+    return { ...result, updatedAt: new Date().toISOString() };
   };
 
   const normalizeToBase = (
@@ -339,41 +461,12 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
     currencyCode?: string,
     options: CurrencyFormatOptions = {}
   ): string => {
-    const code = (currencyCode || baseCurrency).toUpperCase().trim();
-    const def = currencies.get(code) || {
-      code,
-      name: code,
-      symbol: code,
-      decimals: 2,
-      symbolPosition: "prefix" as const,
-      enabled: true,
-    };
-
-    const decimals = options.decimals ?? def.decimals;
-    const showSymbol = options.showSymbol ?? true;
-    const showCode = options.showCode ?? false;
-    const symbolPos = options.symbolPosition ?? def.symbolPosition ?? "prefix";
-
-    const numFixed = Math.abs(amount).toFixed(decimals);
-    const parts = numFixed.split(".");
-    const intPart = parts[0] || "0";
-    const decPart = parts[1];
-
-    const thousandsSep = def.thousandsSeparator || ",";
-    const decimalSep = def.decimalSeparator || ".";
-
-    const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, thousandsSep);
-    const formattedNum = decPart !== undefined ? `${formattedInt}${decimalSep}${decPart}` : formattedInt;
-    const sign = amount < 0 ? "-" : "";
-
-    let result = formattedNum;
-    if (showSymbol) {
-      result = symbolPos === "prefix" ? `${def.symbol}${result}` : `${result} ${def.symbol}`;
-    }
-    if (showCode) {
-      result = `${result} ${def.code}`;
-    }
-    return `${sign}${result}`;
+    return formatMoney(
+      amount,
+      (currencyCode || baseCurrency).toUpperCase().trim(),
+      options,
+      Array.from(currencies.values())
+    );
   };
 
   return {
