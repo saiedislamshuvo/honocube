@@ -2,12 +2,55 @@ import type { DatabaseAdapter } from "../adapters/base.js";
 import type {
   OutboxRecord,
   OutboxStatus,
+  WebhookEndpoint,
   WebhookEndpointConfig,
   WebhookDeliveryRecord,
   AppWebhookConfig,
   VerifyWebhookSignatureOptions,
   VerifyWebhookSignatureResult,
 } from "../types.js";
+
+/**
+ * Maps a registered endpoint (`WebhookEndpoint`) to the dispatch configuration
+ * (`WebhookEndpointConfig`). The one conversion between the registry view and
+ * the dispatch view — the inverse of the `enabled`/`disabled` split.
+ */
+export function toWebhookEndpointConfig(
+  endpoint: WebhookEndpoint
+): WebhookEndpointConfig {
+  return {
+    url: endpoint.url,
+    secret: endpoint.secret,
+    events: endpoint.events,
+    headers: endpoint.headers,
+    filter: endpoint.filter,
+    disabled: endpoint.disabled ?? !endpoint.enabled,
+  };
+}
+
+/**
+ * Converts static config endpoints into registry entries (the seed direction
+ * of `toWebhookEndpointConfig`). One mapping for all registry seeding.
+ */
+export function seedWebhookEndpoints(
+  endpoints: WebhookEndpointConfig[]
+): WebhookEndpoint[] {
+  return endpoints.map((ep, idx) => {
+    const anyEp = ep as any;
+    return {
+      id: anyEp.id || `wh_${idx + 1}`,
+      name: anyEp.name,
+      description: anyEp.description,
+      url: ep.url,
+      secret: ep.secret,
+      events: ep.events?.length ? ep.events : ["*"],
+      headers: ep.headers,
+      filter: ep.filter,
+      disabled: ep.disabled,
+      enabled: !ep.disabled,
+    };
+  });
+}
 
 /**
  * Signs a webhook payload using HMAC-SHA256 and returns a standard signature header string:

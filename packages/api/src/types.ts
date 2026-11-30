@@ -5,6 +5,7 @@ import type { ImpersonationManager, ImpersonationSession } from "./impersonation
 import type { DomainManager, DomainMapping, DomainType } from "./domains/manager.js";
 import type { BackupManager, BackupManagerConfig } from "./backup/manager.js";
 import type { CurrencyManager, CurrencyManagerConfig } from "./currency/manager.js";
+import type { WebhookManager } from "./webhooks/manager.js";
 
 export type ApiErrorStatus = 400 | 401 | 403 | 404 | 409 | 412 | 422 | 429 | 500;
 
@@ -1187,6 +1188,35 @@ export interface WebhookEndpointConfig {
   disabled?: boolean;
 }
 
+/**
+ * A registered webhook endpoint: the dispatch configuration plus registry
+ * metadata. This is the single endpoint type for both the outbox pipeline
+ * (via `toWebhookEndpointConfig`) and the runtime endpoint registry.
+ */
+export interface WebhookEndpoint extends WebhookEndpointConfig {
+  /**
+   * Stable registry identifier.
+   */
+  id: string;
+
+  /**
+   * Human-readable label.
+   */
+  name?: string;
+
+  description?: string;
+
+  /**
+   * Registry-level enabled flag (inverse of `WebhookEndpointConfig.disabled`,
+   * which is the dispatch-level view).
+   */
+  enabled: boolean;
+
+  createdAt?: string;
+  updatedAt?: string;
+  tenantId?: string;
+}
+
 export interface WebhookDeliveryRecord {
   id: string;
   outboxId?: string;
@@ -1339,6 +1369,7 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
   backupManager?: BackupManager;
   currency?: AppCurrencyConfig<Env, AppContext> | CurrencyManager;
   currencyManager?: CurrencyManager;
+  webhookManager?: WebhookManager;
 }
 
 export interface AppBackupConfig<
