@@ -1,28 +1,15 @@
 import {
   isWebhookEventMatch,
   dispatchSingleWebhook,
+  toWebhookEndpointConfig,
 } from "../utils/webhooks.js";
 import type {
   EventBus,
   RealtimeEvent,
   WebhookDeliveryRecord,
-  WebhookEndpointConfig,
+  WebhookEndpoint,
   OutboxRecord,
 } from "../types.js";
-
-export interface WebhookEndpoint {
-  id: string;
-  name?: string;
-  description?: string;
-  url: string;
-  secret: string;
-  events: string[];
-  headers?: Record<string, string>;
-  enabled: boolean;
-  createdAt?: string;
-  updatedAt?: string;
-  tenantId?: string;
-}
 
 export interface WebhookDeliveryFilter {
   endpointUrl?: string;
@@ -220,12 +207,14 @@ export function createWebhookManager(
       createdAt: new Date().toISOString(),
     };
 
-    const config: WebhookEndpointConfig = {
+    const config = toWebhookEndpointConfig({
+      id: endpoint.id || "transient",
       url: endpoint.url,
       secret: endpoint.secret,
+      events: endpoint.events ?? ["*"],
       headers: endpoint.headers,
-      disabled: false,
-    };
+      enabled: true,
+    });
 
     const delivery = await dispatchSingleWebhook(config, simulatedOutboxRecord, {
       fetchFn,
@@ -270,15 +259,13 @@ export function createWebhookManager(
       createdAt: pastDelivery.timestamp || new Date().toISOString(),
     };
 
-    const config: WebhookEndpointConfig = {
-      url: endpoint.url,
-      secret: endpoint.secret,
+    const config = toWebhookEndpointConfig({
+      ...endpoint,
       headers: {
         ...(pastDelivery.requestHeaders || {}),
         ...(endpoint.headers || {}),
       },
-      disabled: false,
-    };
+    });
 
     const newDelivery = await dispatchSingleWebhook(config, retryOutboxRecord, {
       fetchFn,
@@ -322,16 +309,11 @@ export function createWebhookManager(
     const results: WebhookDeliveryRecord[] = [];
 
     for (const ep of matching) {
-      const config: WebhookEndpointConfig = {
-        url: ep.url,
-        secret: ep.secret,
-        headers: ep.headers,
-        disabled: false,
-      };
-
-      const delivery = await dispatchSingleWebhook(config, outboxRecord, {
-        fetchFn,
-      });
+      const delivery = await dispatchSingleWebhook(
+        toWebhookEndpointConfig(ep),
+        outboxRecord,
+        { fetchFn }
+      );
 
       recordDelivery(delivery);
       results.push(delivery);

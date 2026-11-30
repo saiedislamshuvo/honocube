@@ -1,6 +1,6 @@
 import { Hono, Context } from "hono";
 import { ResourceConfig, AppConfig, IdempotencyStorage, RateLimitStore, TenancyValue, AuditAction, AuditEntry, AuditFieldDiff, OutboxEvent, OutboxRecord, OutboxStatus, WebhookEndpointConfig } from "../types.js";
-import { dispatchSingleWebhook, isWebhookEventMatch, calculateRetryBackoff } from "../utils/webhooks.js";
+import { dispatchSingleWebhook, isWebhookEventMatch, calculateRetryBackoff, toWebhookEndpointConfig, seedWebhookEndpoints } from "../utils/webhooks.js";
 import {
   parseIfMatchToken,
   versionsMatch,
@@ -19,7 +19,7 @@ import { createEventBus } from "../realtime/event-bus.js";
 import { createNotificationEngine } from "../notifications/engine.js";
 import { createCustomFieldsStore, validateCustomFields } from "../custom-fields/store.js";
 import { createAutomationEngine } from "../automation/engine.js";
-import { createWebhookManager, type WebhookManager, type WebhookEndpoint } from "../webhooks/manager.js";
+import { createWebhookManager, type WebhookManager } from "../webhooks/manager.js";
 import { createAuditManager, type AuditManager } from "../audit/manager.js";
 import { createImpersonationManager, type ImpersonationManager } from "../impersonation/manager.js";
 import { createDomainManager, type DomainManager } from "../domains/manager.js";
@@ -165,6 +165,31 @@ export function createApp<Env extends Record<string, unknown> = Record<string, u
     }
   }
 
+  // Setup webhook manager if webhook config or webhookManager provided.
+  // This is the single endpoint registry: config-array endpoints are seeded
+  // here once, and the outbox pipeline dispatches from this registry. The
+  // manager is deliberately NOT subscribed to the eventBus — mutations
+  // dispatch exclusively through dispatchWebhooks, so a delivery never
+  // happens twice.
+  const webhookOpt = (appConfig as any).webhooks || appConfig.webhookManager;
+  if (webhookOpt && !appConfig.webhookManager) {
+    if (typeof webhookOpt === "object" && "registerEndpoint" in webhookOpt) {
+      appConfig.webhookManager = webhookOpt as WebhookManager;
+    } else {
+      const whCfg = webhookOpt as AppConfig<Env, AppContext>["webhooks"] & {
+        endpoints?: WebhookEndpointConfig[];
+      };
+      appConfig.webhookManager = createWebhookManager({
+        initialEndpoints: Array.isArray(whCfg?.endpoints)
+          ? seedWebhookEndpoints(whCfg.endpoints)
+          : [],
+        fetchFn: whCfg?.fetch,
+        maxAttempts: whCfg?.maxAttempts,
+        retryBackoffMs: whCfg?.retryBackoffMs,
+      });
+    }
+  }
+
   return {
     eventBus: appConfig.eventBus!,
     domainManager: appConfig.domainManager,
@@ -201,12 +226,19 @@ export function createApp<Env extends Record<string, unknown> = Record<string, u
         if (!(finalOpts as any).currencyManager && appConfig.currencyManager) {
           (finalOpts as any).currencyManager = appConfig.currencyManager;
         }
+        if (!(finalOpts as any).webhookManager && appConfig.webhookManager) {
+          (finalOpts as any).webhookManager = appConfig.webhookManager;
+        }
+        if (!(finalOpts as any).webhooks && (appConfig as any).webhooks) {
+          (finalOpts as any).webhooks = (appConfig as any).webhooks;
+        }
       } else if (!versionOrOptions) {
         finalOpts = {
           eventBus: appConfig.eventBus,
           domainManager: appConfig.domainManager,
           backupManager: appConfig.backupManager,
           currencyManager: appConfig.currencyManager,
+          webhookManager: appConfig.webhookManager,
         } as any as V;
       }
       return defineApi<Env, TResources, V>(resources, finalOpts);
@@ -671,16 +703,23 @@ export function defineResource<
     }
 
     const webhookConfig = globalConfig?.webhooks;
-    if (!webhookConfig) {
+    const webhookManager = globalConfig?.webhookManager;
+    if (!webhookConfig && !webhookManager) {
       return;
     }
 
     const dispatchPromise = (async () => {
       try {
+        // One endpoint source: a dynamic resolver wins when configured;
+        // otherwise the shared webhook manager registry (seeded from the
+        // config array at createApp time plus anything registered at runtime
+        // via the /webhooks admin routes); otherwise a bare config array.
         let endpoints: WebhookEndpointConfig[] = [];
-        if (typeof webhookConfig.endpoints === "function") {
+        if (webhookConfig && typeof webhookConfig.endpoints === "function") {
           endpoints = await webhookConfig.endpoints(c as any, appContext);
-        } else if (Array.isArray(webhookConfig.endpoints)) {
+        } else if (webhookManager) {
+          endpoints = webhookManager.getEndpoints().map(toWebhookEndpointConfig);
+        } else if (Array.isArray(webhookConfig?.endpoints)) {
           endpoints = webhookConfig.endpoints;
         }
 
@@ -704,10 +743,23 @@ export function defineResource<
           }
 
           const delivery = await dispatchSingleWebhook(ep, outboxEntry, {
-            fetchFn: webhookConfig.fetch,
+            fetchFn: webhookConfig?.fetch,
           });
 
-          if (webhookConfig.deliverySink) {
+          // One delivery record, three optional sinks: the manager log (what
+          // GET /webhooks/deliveries serves), the consumer callback, and the
+          // consumer table.
+          if (webhookManager) {
+            try {
+              webhookManager.recordDelivery(delivery);
+            } catch (logErr) {
+              if (globalConfig?.logger?.error) {
+                globalConfig.logger.error("Webhook delivery log error:", logErr);
+              }
+            }
+          }
+
+          if (webhookConfig?.deliverySink) {
             try {
               await webhookConfig.deliverySink(delivery, c as any, appContext);
             } catch (sinkErr) {
@@ -717,7 +769,7 @@ export function defineResource<
             }
           }
 
-          if (webhookConfig.deliveryTable) {
+          if (webhookConfig?.deliveryTable) {
             try {
               const deliveryTable = webhookConfig.deliveryTable;
               const colNames = adapter.getColumnNames(deliveryTable);
@@ -775,7 +827,7 @@ export function defineResource<
 
         if (globalConfig?.outbox?.table) {
           try {
-            const maxAttempts = webhookConfig.maxAttempts ?? 3;
+            const maxAttempts = webhookConfig?.maxAttempts ?? 3;
             const newStatus: OutboxStatus = allSuccess
               ? "delivered"
               : currentAttempt >= maxAttempts
@@ -784,7 +836,7 @@ export function defineResource<
 
             const nextRetryAt =
               !allSuccess && currentAttempt < maxAttempts
-                ? new Date(Date.now() + calculateRetryBackoff(currentAttempt, webhookConfig.retryBackoffMs)).toISOString()
+                ? new Date(Date.now() + calculateRetryBackoff(currentAttempt, webhookConfig?.retryBackoffMs)).toISOString()
                 : null;
 
             const columnNames = adapter.getColumnNames(globalConfig.outbox.table);
@@ -814,7 +866,7 @@ export function defineResource<
       }
     })();
 
-    const mode = webhookConfig.mode ?? "async";
+    const mode = webhookConfig?.mode ?? "async";
     if (mode === "sync") {
       await dispatchPromise;
     } else {
@@ -6049,6 +6101,10 @@ export function defineApi<
   }
 
   // Outbound Webhook Management & Delivery Logging (Issue #143)
+  // One system: the manager is the endpoint registry (shared from createApp
+  // when present) and the outbox pipeline is the only dispatcher. The manager
+  // is not subscribed to the eventBus here — mutation webhooks flow through
+  // dispatchWebhooks alone, so each mutation yields exactly one delivery.
   const webhookManagerOpt = (versionOrOptions as any)?.webhookManager;
   const webhookConfig = (versionOrOptions as any)?.webhooks;
   const shouldEnableWebhooks = Boolean(
@@ -6059,22 +6115,10 @@ export function defineApi<
 
   let webhookManager: WebhookManager | undefined = webhookManagerOpt;
   if (!webhookManager && shouldEnableWebhooks) {
-    const initialEndpoints: WebhookEndpoint[] = Array.isArray(webhookConfig?.endpoints)
-      ? webhookConfig.endpoints.map((ep: any, idx: number) => ({
-          id: ep.id || `wh_${idx + 1}`,
-          name: ep.name,
-          description: ep.description,
-          url: ep.url,
-          secret: ep.secret,
-          events: ep.events || ["*"],
-          headers: ep.headers,
-          enabled: !ep.disabled,
-        }))
-      : [];
-
     webhookManager = createWebhookManager({
-      initialEndpoints,
-      eventBus,
+      initialEndpoints: Array.isArray(webhookConfig?.endpoints)
+        ? seedWebhookEndpoints(webhookConfig.endpoints)
+        : [],
       fetchFn: webhookConfig?.fetch,
       maxAttempts: webhookConfig?.maxAttempts,
       retryBackoffMs: webhookConfig?.retryBackoffMs,

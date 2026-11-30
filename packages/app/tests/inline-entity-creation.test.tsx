@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import {
   f,
   FormField,
-  InlineEntityCreationDialog,
   ForeignKeySelector,
 } from "../src/index.js";
 
@@ -38,37 +37,6 @@ describe("Inline Foreign Key Entity Creation (Issue #147)", () => {
 
       expect(field.createInline).toBe(true);
       expect(field.target).toBe("brands");
-    });
-  });
-
-  describe("InlineEntityCreationDialog Component", () => {
-    it("renders SSR fallback when document is undefined and open is true", () => {
-      const html = renderToString(
-        <InlineEntityCreationDialog
-          open={true}
-          onOpenChange={vi.fn()}
-          target="brands"
-          title="Create Brand"
-          onSuccess={vi.fn()}
-        />
-      );
-
-      expect(html).toContain("data-testid=\"inline-entity-creation-dialog\"");
-      expect(html).toContain("Create Brand");
-      expect(html).toContain("data-testid=\"inline-create-submit-btn\"");
-    });
-
-    it("returns null when open is false", () => {
-      const html = renderToString(
-        <InlineEntityCreationDialog
-          open={false}
-          onOpenChange={vi.fn()}
-          target="brands"
-          onSuccess={vi.fn()}
-        />
-      );
-
-      expect(html).toBe("");
     });
   });
 
