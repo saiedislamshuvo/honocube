@@ -12,10 +12,15 @@ This monorepo is managed by [Turborepo](https://turbo.build/) and [Yarn Workspac
 
 ### Packages
 
-- **`packages/api`**: The core published framework (`@honocube/api`).
+- **`packages/api`**: The server framework (`@honocube/api`) — resources, CRUD, query/search, and the kernel ports.
+- **`packages/core`**: `@honocube/core` — headless data layer, state machines, and theme contracts for the admin.
+- **`packages/app`**: `@honocube/app` — turnkey enterprise admin/workspace UI built on core + ui.
+- **`packages/ui`**: `@honocube/ui` — shadcn/ui presentation primitives.
 - **`packages/eslint-config`**: Shared ESLint configurations.
 - **`packages/typescript-config`**: Shared TypeScript configurations.
-- **`packages/ui`**: Shared React component library.
+
+Architecture boundaries and the package-extraction roadmap live in [`rfcs/`](./rfcs)
+— start with [`rfcs/0002-kernel-boundaries.md`](./rfcs/0002-kernel-boundaries.md).
 
 ## Getting Started
 
