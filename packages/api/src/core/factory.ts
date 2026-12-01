@@ -1,6 +1,5 @@
 import { Hono, Context } from "hono";
-import { ResourceConfig, AppConfig, IdempotencyStorage, RateLimitStore, TenancyValue, AuditAction, AuditEntry, AuditFieldDiff, OutboxEvent, OutboxRecord, OutboxStatus, WebhookEndpointConfig } from "../types.js";
-import { dispatchSingleWebhook, isWebhookEventMatch, calculateRetryBackoff, toWebhookEndpointConfig, seedWebhookEndpoints } from "../utils/webhooks.js";
+import { ResourceConfig, AppConfig, IdempotencyStorage, RateLimitStore, TenancyValue, AuditAction, AuditEntry, AuditFieldDiff, OutboxEvent, OutboxRecord, OutboxStatus } from "../types.js";
 import {
   parseIfMatchToken,
   versionsMatch,
@@ -19,8 +18,8 @@ import { createEventBus } from "../realtime/event-bus.js";
 import { createNotificationEngine } from "../notifications/engine.js";
 import { createCustomFieldsStore, validateCustomFields } from "../custom-fields/store.js";
 import { createAutomationEngine } from "../automation/engine.js";
-import { createWebhookManager, type WebhookManager } from "../webhooks/manager.js";
 import type { Feature } from "@honocube/contracts";
+import { toJsonSafe } from "@honocube/contracts";
 import { createImpersonationManager, type ImpersonationManager } from "../impersonation/manager.js";
 import { createDomainManager, type DomainManager } from "../domains/manager.js";
 import { createCurrencyManager, type CurrencyManager } from "../currency/manager.js";
@@ -154,30 +153,6 @@ export function createApp<Env extends Record<string, unknown> = Record<string, u
     }
   }
 
-  // Setup webhook manager if webhook config or webhookManager provided.
-  // This is the single endpoint registry: config-array endpoints are seeded
-  // here once, and the outbox pipeline dispatches from this registry. The
-  // manager is deliberately NOT subscribed to the eventBus — mutations
-  // dispatch exclusively through dispatchWebhooks, so a delivery never
-  // happens twice.
-  const webhookOpt = (appConfig as any).webhooks || appConfig.webhookManager;
-  if (webhookOpt && !appConfig.webhookManager) {
-    if (typeof webhookOpt === "object" && "registerEndpoint" in webhookOpt) {
-      appConfig.webhookManager = webhookOpt as WebhookManager;
-    } else {
-      const whCfg = webhookOpt as AppConfig<Env, AppContext>["webhooks"] & {
-        endpoints?: WebhookEndpointConfig[];
-      };
-      appConfig.webhookManager = createWebhookManager({
-        initialEndpoints: Array.isArray(whCfg?.endpoints)
-          ? seedWebhookEndpoints(whCfg.endpoints)
-          : [],
-        fetchFn: whCfg?.fetch,
-        maxAttempts: whCfg?.maxAttempts,
-        retryBackoffMs: whCfg?.retryBackoffMs,
-      });
-    }
-  }
 
   return {
     eventBus: appConfig.eventBus!,
@@ -211,22 +186,14 @@ export function createApp<Env extends Record<string, unknown> = Record<string, u
         if (!(finalOpts as any).currencyManager && appConfig.currencyManager) {
           (finalOpts as any).currencyManager = appConfig.currencyManager;
         }
-        if (!(finalOpts as any).webhookManager && appConfig.webhookManager) {
-          (finalOpts as any).webhookManager = appConfig.webhookManager;
-        }
         if (!(finalOpts as any).features && appConfig.features) {
           (finalOpts as any).features = appConfig.features;
-        }
-        if (!(finalOpts as any).webhooks && (appConfig as any).webhooks) {
-          (finalOpts as any).webhooks = (appConfig as any).webhooks;
         }
       } else if (!versionOrOptions) {
         finalOpts = {
           eventBus: appConfig.eventBus,
           domainManager: appConfig.domainManager,
           currencyManager: appConfig.currencyManager,
-          webhookManager: appConfig.webhookManager,
-          webhooks: (appConfig as any).webhooks,
           features: appConfig.features,
         } as any as V;
       }
@@ -552,13 +519,24 @@ export function defineResource<
     }
   };
 
-  // Outbox Configuration Resolution
+  // Outbox Configuration Resolution — the kernel only emits records through
+  // the sink seam; storage and delivery live in @honocube/webhooks (RFC 0002
+  // §3.4, RFC 0003 Phase 3.2).
+  const getOutboxFeatures = (): Feature[] => {
+    // Same call-time lookup as the audit seam — createApp features arrive via
+    // globalConfig, defineApi features via the resConfig attach.
+    const all = new Set<Feature>([
+      ...((globalConfig?.features as Feature[] | undefined) ?? []),
+      ...(((config as any).features as Feature[] | undefined) ?? []),
+    ]);
+    return [...all].filter((f) => typeof f.outboxSink === "function");
+  };
+
   const isOutboxEnabled = Boolean(
     config.outbox === true ||
     (typeof config.outbox === "object" && config.outbox.enabled !== false) ||
     (config.outbox === undefined &&
-      (Boolean(globalConfig?.outbox?.table || globalConfig?.outbox?.sink) ||
-       Boolean(globalConfig?.webhooks?.endpoints)) &&
+      (Boolean(globalConfig?.outbox?.sink) || getOutboxFeatures().length > 0) &&
       globalConfig?.outbox?.enabledByDefault !== false)
   );
 
@@ -589,9 +567,18 @@ export function defineResource<
     return {
       id,
       resource: config.name,
-      recordId,
+      // recordId is typed string|number but call sites may hand over a row
+      // or column object (batch parent resolution) — coerce to a primitive.
+      recordId:
+        recordId === null || recordId === undefined
+          ? "0"
+          : typeof recordId === "object"
+            ? String((toJsonSafe(recordId) as any)?.id ?? "0")
+            : recordId,
       event,
-      payload,
+      // Payloads must be JSON-safe: they are signed, stored and replayed
+      // (RFC 0002 §3.4). Drizzle columns/SQL fragments are stripped here.
+      payload: toJsonSafe(payload),
       tenantId: tenancyVal !== undefined && tenancyVal !== null ? String(tenancyVal) : null,
       status: "pending",
       attempts: 0,
@@ -604,258 +591,18 @@ export function defineResource<
     tx: DatabaseAdapter<any, any, any>,
     c: Context,
     appContext: AppContext,
-    stmts?: any[]
+    _stmts?: any[]
   ) => {
+    // The one seam (RFC 0002 §3.4): the kernel hands the record to the
+    // consumer sink and to features inside the transaction. Persistence and
+    // delivery are the feature's concern (@honocube/webhooks).
     if (globalConfig?.outbox?.sink) {
       await globalConfig.outbox.sink(outboxEntry, tx, c as any, appContext);
     }
-    if (globalConfig?.outbox?.table) {
-      const outboxTable = globalConfig.outbox.table;
-      const columnNames = tx.getColumnNames(outboxTable);
-
-      let payloadVal: string;
-      if (typeof outboxEntry.payload === "string") {
-        payloadVal = outboxEntry.payload;
-      } else {
-        try {
-          payloadVal = JSON.stringify(outboxEntry.payload);
-        } catch {
-          payloadVal = JSON.stringify(outboxEntry.payload, (_k, v) => {
-            if (typeof v === "object" && v !== null && (typeof v.toQuery === "function" || v.constructor?.name?.includes("SQL") || v.constructor?.name?.includes("Table"))) {
-              return undefined;
-            }
-            return v;
-          });
-        }
-      }
-
-      const row: Record<string, any> = {
-        id: outboxEntry.id,
-        resource: outboxEntry.resource,
-        event: outboxEntry.event,
-        status: outboxEntry.status,
-        attempts: outboxEntry.attempts,
-      };
-
-      const recordIdVal = typeof outboxEntry.recordId === "object" && outboxEntry.recordId !== null
-        ? outboxEntry.recordId
-        : String(outboxEntry.recordId);
-
-      if (columnNames.includes("record_id")) row.record_id = recordIdVal;
-      else if (columnNames.includes("recordId")) row.recordId = recordIdVal;
-      else row.recordId = recordIdVal;
-
-      if (columnNames.includes("payload")) row.payload = payloadVal;
-
-      if (outboxEntry.headers) {
-        if (columnNames.includes("headers")) row.headers = JSON.stringify(outboxEntry.headers);
-      }
-
-      if (columnNames.includes("tenant_id")) row.tenant_id = outboxEntry.tenantId ?? null;
-      else if (columnNames.includes("tenantId")) row.tenantId = outboxEntry.tenantId ?? null;
-
-      if (columnNames.includes("created_at")) row.created_at = outboxEntry.createdAt;
-      else if (columnNames.includes("createdAt")) row.createdAt = outboxEntry.createdAt;
-
-      if (stmts) {
-        stmts.push(tx.insertStmt(outboxTable, row));
-      } else {
-        await tx.insert(outboxTable, row);
-      }
+    for (const feature of getOutboxFeatures()) {
+      await feature.outboxSink!(outboxEntry, tx, c as any, appContext);
     }
   };
-
-  const dispatchWebhooks = async (
-    outboxEntry: OutboxRecord,
-    c: Context,
-    appContext: AppContext
-  ) => {
-    if (globalConfig?.outbox?.autoDispatch === false) {
-      return;
-    }
-
-    const webhookConfig = globalConfig?.webhooks;
-    const webhookManager = globalConfig?.webhookManager;
-    if (!webhookConfig && !webhookManager) {
-      return;
-    }
-
-    const dispatchPromise = (async () => {
-      try {
-        // One endpoint source: a dynamic resolver wins when configured;
-        // otherwise the shared webhook manager registry (seeded from the
-        // config array at createApp time plus anything registered at runtime
-        // via the /webhooks admin routes); otherwise a bare config array.
-        let endpoints: WebhookEndpointConfig[] = [];
-        if (webhookConfig && typeof webhookConfig.endpoints === "function") {
-          endpoints = await webhookConfig.endpoints(c as any, appContext);
-        } else if (webhookManager) {
-          endpoints = webhookManager.getEndpoints().map(toWebhookEndpointConfig);
-        } else if (Array.isArray(webhookConfig?.endpoints)) {
-          endpoints = webhookConfig.endpoints;
-        }
-
-        if (!endpoints || endpoints.length === 0) return;
-
-        const matchingEndpoints = endpoints.filter(
-          (ep) => !ep.disabled && isWebhookEventMatch(ep.events, outboxEntry.resource, outboxEntry.event)
-        );
-
-        if (matchingEndpoints.length === 0) return;
-
-        const adapter = getAdapter(c);
-        let allSuccess = true;
-        let lastError: string | null = null;
-        const currentAttempt = (outboxEntry.attempts ?? 0) + 1;
-
-        for (const ep of matchingEndpoints) {
-          if (ep.filter) {
-            const allowed = await ep.filter(outboxEntry);
-            if (!allowed) continue;
-          }
-
-          const delivery = await dispatchSingleWebhook(ep, outboxEntry, {
-            fetchFn: webhookConfig?.fetch,
-          });
-
-          // One delivery record, three optional sinks: the manager log (what
-          // GET /webhooks/deliveries serves), the consumer callback, and the
-          // consumer table.
-          if (webhookManager) {
-            try {
-              webhookManager.recordDelivery(delivery);
-            } catch (logErr) {
-              if (globalConfig?.logger?.error) {
-                globalConfig.logger.error("Webhook delivery log error:", logErr);
-              }
-            }
-          }
-
-          if (webhookConfig?.deliverySink) {
-            try {
-              await webhookConfig.deliverySink(delivery, c as any, appContext);
-            } catch (sinkErr) {
-              if (globalConfig?.logger?.error) {
-                globalConfig.logger.error("Webhook deliverySink error:", sinkErr);
-              }
-            }
-          }
-
-          if (webhookConfig?.deliveryTable) {
-            try {
-              const deliveryTable = webhookConfig.deliveryTable;
-              const colNames = adapter.getColumnNames(deliveryTable);
-              const deliveryPayload: Record<string, any> = {
-                id: delivery.id,
-                endpointUrl: delivery.endpointUrl,
-                event: delivery.event,
-                attempt: delivery.attempt,
-                durationMs: delivery.durationMs,
-                timestamp: delivery.timestamp,
-              };
-
-              if (delivery.outboxId) {
-                if (colNames.includes("outbox_id")) deliveryPayload.outbox_id = delivery.outboxId;
-                else if (colNames.includes("outboxId")) deliveryPayload.outboxId = delivery.outboxId;
-              }
-
-              if (delivery.statusCode !== null && delivery.statusCode !== undefined) {
-                if (colNames.includes("status_code")) deliveryPayload.status_code = delivery.statusCode;
-                else if (colNames.includes("statusCode")) deliveryPayload.statusCode = delivery.statusCode;
-              }
-
-              if (delivery.error) deliveryPayload.error = delivery.error;
-
-              if (delivery.requestHeaders) {
-                const hVal = JSON.stringify(delivery.requestHeaders);
-                if (colNames.includes("request_headers")) deliveryPayload.request_headers = hVal;
-                else if (colNames.includes("requestHeaders")) deliveryPayload.requestHeaders = hVal;
-              }
-
-              if (delivery.requestPayload) {
-                const pVal = JSON.stringify(delivery.requestPayload);
-                if (colNames.includes("request_payload")) deliveryPayload.request_payload = pVal;
-                else if (colNames.includes("requestPayload")) deliveryPayload.requestPayload = pVal;
-              }
-
-              if (delivery.responseBody) {
-                if (colNames.includes("response_body")) deliveryPayload.response_body = delivery.responseBody;
-                else if (colNames.includes("responseBody")) deliveryPayload.responseBody = delivery.responseBody;
-              }
-
-              await adapter.insert(deliveryTable, deliveryPayload);
-            } catch (tableErr) {
-              if (globalConfig?.logger?.error) {
-                globalConfig.logger.error("Webhook deliveryTable error:", tableErr);
-              }
-            }
-          }
-
-          if (delivery.error || (delivery.statusCode && (delivery.statusCode < 200 || delivery.statusCode >= 300))) {
-            allSuccess = false;
-            lastError = delivery.error ?? ("HTTP " + delivery.statusCode);
-          }
-        }
-
-        if (globalConfig?.outbox?.table) {
-          try {
-            const maxAttempts = webhookConfig?.maxAttempts ?? 3;
-            const newStatus: OutboxStatus = allSuccess
-              ? "delivered"
-              : currentAttempt >= maxAttempts
-              ? "failed"
-              : "pending";
-
-            const nextRetryAt =
-              !allSuccess && currentAttempt < maxAttempts
-                ? new Date(Date.now() + calculateRetryBackoff(currentAttempt, webhookConfig?.retryBackoffMs)).toISOString()
-                : null;
-
-            const columnNames = adapter.getColumnNames(globalConfig.outbox.table);
-            const mappedUpdate: Record<string, any> = {};
-            if (columnNames.includes("status")) mappedUpdate.status = newStatus;
-            if (columnNames.includes("attempts")) mappedUpdate.attempts = currentAttempt;
-            if (columnNames.includes("last_error")) mappedUpdate.last_error = lastError;
-            else if (columnNames.includes("lastError")) mappedUpdate.lastError = lastError;
-            if (columnNames.includes("next_retry_at")) mappedUpdate.next_retry_at = nextRetryAt;
-            else if (columnNames.includes("nextRetryAt")) mappedUpdate.nextRetryAt = nextRetryAt;
-            if (columnNames.includes("updated_at")) mappedUpdate.updated_at = new Date().toISOString();
-            else if (columnNames.includes("updatedAt")) mappedUpdate.updatedAt = new Date().toISOString();
-
-            await adapter.update(globalConfig.outbox.table, outboxEntry.id, mappedUpdate);
-          } catch (updateErr) {
-            if (globalConfig?.logger?.error) {
-              globalConfig.logger.error("Webhook outbox status update error:", updateErr);
-            }
-          }
-        }
-      } catch (err) {
-        if (globalConfig?.logger?.error) {
-          globalConfig.logger.error("Webhook dispatch error:", err);
-        } else {
-          console.error("[HonoCube ERROR] Webhook dispatch error:", err);
-        }
-      }
-    })();
-
-    const mode = webhookConfig?.mode ?? "async";
-    if (mode === "sync") {
-      await dispatchPromise;
-    } else {
-      let executionCtx: any;
-      try {
-        executionCtx = (c as any).executionCtx;
-      } catch {
-        // Hono throws if executionCtx is not present in the runtime
-      }
-      if (executionCtx && typeof executionCtx.waitUntil === "function") {
-        executionCtx.waitUntil(dispatchPromise);
-      } else {
-        dispatchPromise.catch(() => {});
-      }
-    }
-  };
-
 
   // Register parent lock relations if defined
   if (config.workflow?.lockRelations && globalConfig) {
@@ -2664,7 +2411,6 @@ export function defineResource<
       });
 
       if (batchUpdateOutboxEntry) {
-        await dispatchWebhooks(batchUpdateOutboxEntry, c, appContext);
       }
 
       await emitEvent(appContext, "batch-update", validatedData, targetIds);
@@ -2845,7 +2591,6 @@ export function defineResource<
       });
 
       if (batchDeleteOutboxEntry) {
-        await dispatchWebhooks(batchDeleteOutboxEntry, c, appContext);
       }
 
       await emitEvent(appContext, "batch-delete", undefined, targetIds);
@@ -3934,7 +3679,7 @@ function buildDateBucketSql(
         // inserted. Without either, relations cannot be written in a batch and
         // we fall back to the imperative strategy below.
         const hasRelations = !!(config.relations?.many?.length || config.relations?.pivots?.length);
-        const hasOutbox = shouldRecordOutboxEvent("create") && Boolean(globalConfig?.outbox?.table || globalConfig?.outbox?.sink);
+        const hasOutbox = shouldRecordOutboxEvent("create") && Boolean(globalConfig?.outbox?.sink || getOutboxFeatures().length > 0);
         const needsParentId = hasRelations || hasOutbox;
         const explicitParentId = (validated as any).id;
         const batchParentId = !needsParentId
@@ -4066,7 +3811,6 @@ function buildDateBucketSql(
       });
 
       if (createdOutboxEntry) {
-        await dispatchWebhooks(createdOutboxEntry, c, appContext);
       }
 
       await emitEvent(appContext, "create", record);
@@ -4670,7 +4414,6 @@ function buildDateBucketSql(
       }
 
       if (updatedOutboxEntry) {
-        await dispatchWebhooks(updatedOutboxEntry, c, appContext);
       }
 
       await emitEvent(appContext, "update", record);
@@ -4889,7 +4632,6 @@ function buildDateBucketSql(
       });
 
       if (deletedOutboxEntry) {
-        await dispatchWebhooks(deletedOutboxEntry, c, appContext);
       }
 
       await emitEvent(appContext, "delete", undefined, [id]);
@@ -6133,145 +5875,6 @@ export function defineApi<
     });
   }
 
-  // Outbound Webhook Management & Delivery Logging (Issue #143)
-  // One system: the manager is the endpoint registry (shared from createApp
-  // when present) and the outbox pipeline is the only dispatcher. The manager
-  // is not subscribed to the eventBus here — mutation webhooks flow through
-  // dispatchWebhooks alone, so each mutation yields exactly one delivery.
-  const webhookManagerOpt = (versionOrOptions as any)?.webhookManager;
-  const webhookConfig = (versionOrOptions as any)?.webhooks;
-  const shouldEnableWebhooks = Boolean(
-    webhookManagerOpt ||
-    webhookConfig?.enabled !== false ||
-    webhookConfig?.endpoints
-  );
-
-  let webhookManager: WebhookManager | undefined = webhookManagerOpt;
-  if (!webhookManager && shouldEnableWebhooks) {
-    webhookManager = createWebhookManager({
-      initialEndpoints: Array.isArray(webhookConfig?.endpoints)
-        ? seedWebhookEndpoints(webhookConfig.endpoints)
-        : [],
-      fetchFn: webhookConfig?.fetch,
-      maxAttempts: webhookConfig?.maxAttempts,
-      retryBackoffMs: webhookConfig?.retryBackoffMs,
-    });
-  }
-
-  if (webhookManager) {
-    (api as any).webhookManager = webhookManager;
-
-    const webhooksGuard = adminGuard(webhookConfig, "webhooks");
-    api.use("/webhooks", webhooksGuard);
-    api.use("/webhooks/*", webhooksGuard);
-
-    // GET /webhooks
-    api.get("/webhooks", (c) => {
-      const tenantId = (c as any).get?.("tenantId") || c.req.query("tenantId");
-      const endpoints = webhookManager!.getEndpoints(tenantId);
-      return c.json({ data: endpoints });
-    });
-
-    // POST /webhooks
-    api.post("/webhooks", async (c) => {
-      const body = await c.req.json();
-      if (!body.url || !body.secret) {
-        return c.json({ error: "url and secret are required" }, 400);
-      }
-      const tenantId = (c as any).get?.("tenantId") || body.tenantId;
-      const endpoint = webhookManager!.registerEndpoint({
-        ...body,
-        tenantId,
-      });
-      return c.json({ data: endpoint }, 201);
-    });
-
-    // GET /webhooks/deliveries
-    api.get("/webhooks/deliveries", (c) => {
-      const endpointUrl = c.req.query("endpointUrl");
-      const event = c.req.query("event");
-      const status = c.req.query("status") as any;
-      const limit = c.req.query("limit") ? Number(c.req.query("limit")) : 50;
-      const tenantId = (c as any).get?.("tenantId") || c.req.query("tenantId");
-      const deliveries = webhookManager!.getDeliveries({
-        endpointUrl,
-        event,
-        status,
-        limit,
-        tenantId,
-      });
-      return c.json({ data: deliveries });
-    });
-
-    // POST /webhooks/deliveries/clear
-    api.post("/webhooks/deliveries/clear", (c) => {
-      webhookManager!.clearDeliveries();
-      return c.json({ success: true });
-    });
-
-    // GET /webhooks/deliveries/:id
-    api.get("/webhooks/deliveries/:id", (c) => {
-      const id = c.req.param("id");
-      const delivery = webhookManager!.getDelivery(id);
-      if (!delivery) {
-        return c.json({ error: "Webhook delivery not found" }, 404);
-      }
-      return c.json({ data: delivery });
-    });
-
-    // POST /webhooks/deliveries/:id/retry
-    api.post("/webhooks/deliveries/:id/retry", async (c) => {
-      const id = c.req.param("id");
-      const delivery = await webhookManager!.retryDelivery(id);
-      if (!delivery) {
-        return c.json({ error: "Webhook delivery not found" }, 404);
-      }
-      return c.json({ data: delivery });
-    });
-
-    // POST /webhooks/test
-    api.post("/webhooks/test", async (c) => {
-      const body = await c.req.json();
-      if (!body.url || !body.secret) {
-        return c.json({ error: "url and secret are required" }, 400);
-      }
-      const delivery = await webhookManager!.testEndpoint(
-        body,
-        body.event || "ping",
-        body.payload
-      );
-      return c.json({ data: delivery });
-    });
-
-    // GET /webhooks/:id
-    api.get("/webhooks/:id", (c) => {
-      const id = c.req.param("id");
-      const endpoint = webhookManager!.getEndpoint(id);
-      if (!endpoint) {
-        return c.json({ error: "Webhook endpoint not found" }, 404);
-      }
-      return c.json({ data: endpoint });
-    });
-
-    // PUT /webhooks/:id
-    api.put("/webhooks/:id", async (c) => {
-      const id = c.req.param("id");
-      const body = await c.req.json();
-      const updated = webhookManager!.updateEndpoint(id, body);
-      if (!updated) {
-        return c.json({ error: "Webhook endpoint not found" }, 404);
-      }
-      return c.json({ data: updated });
-    });
-
-    // DELETE /webhooks/:id
-    api.delete("/webhooks/:id", (c) => {
-      const id = c.req.param("id");
-      const success = webhookManager!.deleteEndpoint(id);
-      return c.json({ success });
-    });
-  }
-
   // Superadmin User & Tenant Impersonation (Issue #146)
   const impersonationManagerOpt = (versionOrOptions as any)?.impersonationManager;
   const impersonationConfig = (versionOrOptions as any)?.impersonation;
@@ -6702,9 +6305,6 @@ export function defineApi<
     }
     if (automationEngine) {
       (versionedApi as any).automationEngine = automationEngine;
-    }
-    if (webhookManager) {
-      (versionedApi as any).webhookManager = webhookManager;
     }
     if (impersonationManager) {
       (versionedApi as any).impersonationManager = impersonationManager;

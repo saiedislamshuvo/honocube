@@ -56,32 +56,25 @@ describe("Admin routes run the feature authorize hook (Issue #220)", () => {
     expect(logs.status).toBe(403);
   });
 
-  it("guards the webhook routes", async () => {
-    const app = defineApi({} as any, {
-      webhooks: { authorize: deny },
-    } as any);
-
-    const list = await app.request("/webhooks");
-    expect(list.status).toBe(403);
-    const deliveries = await app.request("/webhooks/deliveries");
-    expect(deliveries.status).toBe(403);
-  });
+  // NOTE: /webhooks routes now come from the @honocube/webhooks feature and
+  // are guarded by its own `authorize` option — covered in
+  // packages/webhooks/tests (RFC 0003 Phase 3.2).
 
   it("allows access when the hook returns true", async () => {
     const app = defineApi({} as any, {
-      webhooks: { authorize: allow },
+      notifications: { enabled: true, authorize: allow },
     } as any);
 
-    const hooks = await app.request("/webhooks");
-    expect(hooks.status).toBe(200);
+    const list = await app.request("/notifications");
+    expect(list.status).toBe(200);
   });
 
   it("keeps routes reachable when no hook is configured (existing behaviour)", async () => {
     const app = defineApi({} as any, {
-      webhooks: {},
+      notifications: { enabled: true },
     } as any);
 
-    const hooks = await app.request("/webhooks");
-    expect(hooks.status).toBe(200);
+    const list = await app.request("/notifications");
+    expect(list.status).toBe(200);
   });
 });

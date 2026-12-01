@@ -5,6 +5,7 @@
  */
 
 import type { OutboxRecord } from "./outbox.js";
+import { toJsonSafe } from "./outbox.js";
 
 export interface VerifyWebhookSignatureOptions {
   /**
@@ -59,7 +60,7 @@ export async function signWebhookPayload(
   timestamp?: number
 ): Promise<string> {
   const ts = timestamp ?? Math.floor(Date.now() / 1000);
-  const payloadString = typeof payload === "string" ? payload : JSON.stringify(payload);
+  const payloadString = typeof payload === "string" ? payload : JSON.stringify(toJsonSafe(payload));
   const signedPayload = `${ts}.${payloadString}`;
 
   const subtle = globalThis.crypto?.subtle;
@@ -137,7 +138,7 @@ export async function verifyWebhookSignature(
     return { valid: false, reason: "TIMESTAMP_EXPIRED", timestamp };
   }
 
-  const payloadString = typeof payload === "string" ? payload : JSON.stringify(payload);
+  const payloadString = typeof payload === "string" ? payload : JSON.stringify(toJsonSafe(payload));
   const signedPayload = `${timestamp}.${payloadString}`;
 
   const subtle = globalThis.crypto?.subtle;

@@ -1,0 +1,57 @@
+/**
+ * SQLite / Cloudflare D1 table factories for the webhook package.
+ * The single column contract — `schema/sqlite.sql` is generated from these.
+ */
+
+import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+
+export function declareOutboxTable(name = "webhook_outbox") {
+  return sqliteTable(name, {
+    id: text("id").primaryKey(),
+    resource: text("resource").notNull(),
+    recordId: text("record_id").notNull(),
+    event: text("event").notNull(),
+    payload: text("payload"), // JSON
+    headers: text("headers"), // JSON
+    tenantId: text("tenant_id"),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("last_error"),
+    nextRetryAt: text("next_retry_at"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at"),
+  });
+}
+
+export function declareWebhookDeliveryTable(name = "webhook_deliveries") {
+  return sqliteTable(name, {
+    id: text("id").primaryKey(),
+    outboxId: text("outbox_id"),
+    endpointUrl: text("endpoint_url").notNull(),
+    event: text("event").notNull(),
+    attempt: integer("attempt").notNull().default(1),
+    statusCode: integer("status_code"),
+    durationMs: integer("duration_ms").notNull().default(0),
+    error: text("error"),
+    requestHeaders: text("request_headers"), // JSON
+    requestPayload: text("request_payload"), // JSON
+    responseBody: text("response_body"),
+    timestamp: text("timestamp").notNull(),
+  });
+}
+
+export function declareWebhookEndpointTable(name = "webhook_endpoints") {
+  return sqliteTable(name, {
+    id: text("id").primaryKey(),
+    name: text("name"),
+    description: text("description"),
+    url: text("url").notNull(),
+    secret: text("secret").notNull(),
+    events: text("events"), // JSON array
+    headers: text("headers"), // JSON object
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    tenantId: text("tenant_id"),
+    createdAt: text("created_at"),
+    updatedAt: text("updated_at"),
+  });
+}

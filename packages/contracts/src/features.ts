@@ -7,6 +7,7 @@
  */
 
 import type { AuditEntry } from "./audit.js";
+import type { OutboxRecord } from "./outbox.js";
 
 export interface FeatureContext {
   /** Hono app the feature mounts its admin routes on. */
@@ -27,4 +28,15 @@ export interface Feature {
    * (diffs included). Implementations persist through their own store port.
    */
   auditSink?(entry: AuditEntry): void | Promise<void>;
+  /**
+   * Kernel outbox seam (RFC 0002 §3.4): receives outbox records inside the
+   * mutation transaction. Implementations persist through their own store
+   * port and deliver after commit (e.g. via `c.executionCtx.waitUntil`).
+   */
+  outboxSink?(
+    entry: OutboxRecord,
+    tx: any,
+    c: any,
+    appContext: any
+  ): void | Promise<void>;
 }
