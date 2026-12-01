@@ -29,3 +29,32 @@ export interface OutboxRecord<TPayload = any> {
   createdAt: string;
   updatedAt?: string | null;
 }
+
+/**
+ * Strips non-JSON-safe values (Drizzle columns/SQL fragments, functions,
+ * cycles) from an outbox payload so records can be signed, stored and
+ * replayed. Returns a plain JSON-compatible value.
+ */
+export function toJsonSafe(value: unknown): unknown {
+  if (value === undefined || value === null) return value;
+  const text = JSON.stringify(value, (_k, v) => {
+    if (typeof v === "function" || typeof v === "symbol" || typeof v === "bigint") {
+      return undefined;
+    }
+    if (typeof v === "object" && v !== null) {
+      const name = v.constructor?.name ?? "";
+      if (
+        typeof (v as any).toQuery === "function" ||
+        name.includes("SQL") ||
+        name.includes("Table") ||
+        name.includes("Column")
+      ) {
+        return undefined;
+      }
+    }
+    return v;
+  });
+  // The replacer can drop the top-level value entirely (e.g. a Column) —
+  // stringify then returns undefined rather than a JSON text.
+  return text === undefined ? undefined : JSON.parse(text);
+}

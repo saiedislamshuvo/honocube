@@ -1,0 +1,184 @@
+import { describe, it, expect, vi } from "vitest";
+import { z } from "zod";
+import { createApp } from "@honocube/api";
+import { createWebhookFeature } from "../src/feature.js";
+import {
+  createMemoryOutboxStore,
+  createMemoryDeliveryStore,
+  createMemoryWebhookEndpointStore,
+} from "../src/store.js";
+import {
+  createDrizzleOutboxStore,
+  createDrizzleDeliveryStore,
+} from "../src/drizzle.js";
+import {
+  declareOutboxTable,
+  declareWebhookDeliveryTable,
+} from "../src/schema/sqlite.js";
+import { createTestDb, posts } from "./fixtures.js";
+
+describe("createWebhookFeature — kernel outbox seam + admin routes (Issue #238)", () => {
+  const fetchOk = () => vi.fn(async () => new Response("ok", { status: 200 }));
+
+  it("receives outbox records from the kernel and delivers to matching endpoints", async () => {
+    const { adapter } = await createTestDb();
+    const fetchFn = fetchOk();
+    const outboxStore = createMemoryOutboxStore();
+    const deliveryStore = createMemoryDeliveryStore();
+    const endpointStore = createMemoryWebhookEndpointStore();
+
+    const app = createApp({
+      adapter,
+      outbox: { enabledByDefault: true },
+      features: [
+        createWebhookFeature({
+          endpointStore,
+          outboxStore,
+          deliveryStore,
+          fetchFn: fetchFn as any,
+          mode: "sync",
+          endpoints: [
+            {
+              id: "ep1",
+              url: "https://hooks.test/a",
+              secret: "whsec_a",
+              events: ["posts.create"],
+              enabled: true,
+            },
+          ],
+        }),
+      ],
+    });
+
+    const postsResource = app.defineResource({
+      name: "posts",
+      table: posts,
+      validator: z.object({ title: z.string() }),
+    });
+
+    const res = await postsResource.request("/", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Fires a webhook" }),
+    });
+    expect(res.status).toBe(201);
+
+    // Outbox seam recorded the mutation…
+    expect(outboxStore.entries.length).toBeGreaterThan(0);
+    const entry = outboxStore.entries[0];
+    expect(entry.resource).toBe("posts");
+    expect(entry.event).toBe("create");
+
+    // …and the feature delivered to the matching endpoint.
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    const deliveries = await deliveryStore.list();
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0].endpointUrl).toBe("https://hooks.test/a");
+    expect(deliveries[0].statusCode).toBe(200);
+  });
+
+  it("persists through drizzle stores against the declared schema", async () => {
+    const { adapter, db } = await createTestDb();
+    const outboxStore = createDrizzleOutboxStore({ db, table: declareOutboxTable() });
+    const deliveryStore = createDrizzleDeliveryStore({ db, table: declareWebhookDeliveryTable() });
+    const fetchFn = fetchOk();
+
+    const app = createApp({
+      adapter,
+      outbox: { enabledByDefault: true },
+      features: [
+        createWebhookFeature({
+          outboxStore,
+          deliveryStore,
+          fetchFn: fetchFn as any,
+          mode: "sync",
+          endpoints: [{ id: "ep1", url: "https://hooks.test/b", secret: "s", events: ["*"], enabled: true }],
+        }),
+      ],
+    });
+    const postsResource = app.defineResource({
+      name: "posts",
+      table: posts,
+      validator: z.object({ title: z.string() }),
+    });
+    await postsResource.request("/", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Persisted" }),
+    });
+
+    expect(await outboxStore.listDue!()).toBeDefined();
+    const deliveries = await deliveryStore.list();
+    expect(deliveries).toHaveLength(1);
+  });
+
+  it("serves the /webhooks admin routes from the stores", async () => {
+    const { adapter } = await createTestDb();
+    const endpointStore = createMemoryWebhookEndpointStore();
+    const deliveryStore = createMemoryDeliveryStore();
+    const fetchFn = fetchOk();
+
+    const app = createApp({
+      adapter,
+      features: [
+        createWebhookFeature({ endpointStore, deliveryStore, fetchFn: fetchFn as any, mode: "sync" }),
+      ],
+    });
+    const api = app.defineApi({});
+
+    const create = await api.request("/webhooks", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: "https://hooks.test/c", secret: "whsec_c", events: ["orders.*"] }),
+    });
+    expect(create.status).toBe(201);
+    const created = await create.json();
+
+    const list = await api.request("/webhooks");
+    expect(((await list.json()) as any).data).toHaveLength(1);
+
+    const testRes = await api.request("/webhooks/test", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: "https://hooks.test/c", secret: "whsec_c" }),
+    });
+    expect(testRes.status).toBe(200);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+
+    const deliveries = await api.request("/webhooks/deliveries");
+    expect(((await deliveries.json()) as any).data).toHaveLength(1);
+
+    const del = await api.request(`/webhooks/${(created as any).data.id}`, { method: "DELETE" });
+    expect(del.status).toBe(200);
+    expect(((await (await api.request("/webhooks")).json()) as any).data).toHaveLength(0);
+  });
+
+  it("guards every route with the feature authorize hook", async () => {
+    const { adapter } = await createTestDb();
+    const app = createApp({
+      adapter,
+      features: [createWebhookFeature({ authorize: async () => false })],
+    });
+    const api = app.defineApi({});
+
+    expect((await api.request("/webhooks")).status).toBe(403);
+    expect(
+      (
+        await api.request("/webhooks", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ url: "https://x.test", secret: "s" }),
+        })
+      ).status
+    ).toBe(403);
+    expect((await api.request("/webhooks/deliveries/clear", { method: "POST" })).status).toBe(403);
+  });
+
+  it("registers nothing when no feature is passed (Tier-1 boots clean)", async () => {
+    const { adapter } = await createTestDb();
+    const app = createApp({ adapter });
+    const api = app.defineApi({});
+    expect((await api.request("/webhooks")).status).toBe(404);
+    expect((await api.request("/webhooks/deliveries")).status).toBe(404);
+  });
+});

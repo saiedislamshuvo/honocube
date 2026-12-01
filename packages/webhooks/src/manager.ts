@@ -1,15 +1,13 @@
+import { isWebhookEventMatch } from "@honocube/contracts";
 import {
-  isWebhookEventMatch,
   dispatchSingleWebhook,
   toWebhookEndpointConfig,
-} from "../utils/webhooks.js";
+} from "./pipeline.js";
 import type {
-  EventBus,
-  RealtimeEvent,
   WebhookDeliveryRecord,
   WebhookEndpoint,
   OutboxRecord,
-} from "../types.js";
+} from "@honocube/contracts";
 
 export type {
   WebhookDeliveryFilter,
@@ -282,7 +280,7 @@ export function createWebhookManager(
 
   // Wire up to EventBus if provided
   if (options.eventBus) {
-    options.eventBus.subscribe("*", (realtimeEvent: RealtimeEvent) => {
+    options.eventBus.subscribe("*", (realtimeEvent: any) => {
       // Avoid recursive loops
       if (realtimeEvent.resource === "system" && realtimeEvent.type === "webhook") {
         return;

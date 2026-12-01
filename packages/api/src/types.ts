@@ -4,7 +4,6 @@ import type { DatabaseAdapter, DatabaseStrategy } from "./adapters/base.js";
 import type { ImpersonationManager, ImpersonationSession } from "./impersonation/manager.js";
 import type { DomainManager, DomainMapping, DomainType } from "./domains/manager.js";
 import type { CurrencyManager, CurrencyManagerConfig } from "./currency/manager.js";
-import type { WebhookManager } from "./webhooks/manager.js";
 
 // Shared contracts live in @honocube/contracts (RFC 0003 Phase 2.1). The
 // names below are re-exported here — their one api-side re-export home — so
@@ -1040,13 +1039,9 @@ export interface AppOutboxConfig<
   AppContext = any
 > {
   /**
-   * Database table used to store outbox event entries.
-   */
-  table?: any;
-
-  /**
    * Custom transactional sink / handler to persist or handle outbox records.
-   * Invoked within the active transaction adapter.
+   * Invoked within the active transaction adapter. (RFC 0002 §3.4 — the
+   * kernel ships no outbox table; persistence lives in @honocube/webhooks.)
    */
   sink?: (
     record: OutboxRecord,
@@ -1056,77 +1051,10 @@ export interface AppOutboxConfig<
   ) => Promise<void> | void;
 
   /**
-   * Whether to automatically dispatch webhooks immediately after transaction commit.
-   * Defaults to true if webhook endpoints are configured.
-   */
-  autoDispatch?: boolean;
-
-  /**
-   * Whether outbox recording is enabled by default for all resources when outbox table/sink is configured.
-   * Defaults to true.
+   * Whether outbox recording is enabled by default for all resources when an
+   * outbox sink or feature is configured. Defaults to true.
    */
   enabledByDefault?: boolean;
-}
-
-
-export interface AppWebhookConfig<
-  Env extends Record<string, unknown> = Record<string, unknown>,
-  AppContext = any
-> {
-  /**
-   * Registered webhook subscriber endpoints, or a function resolving them from context.
-   */
-  endpoints?:
-    | WebhookEndpointConfig[]
-    | ((c: Context<{ Bindings: Env }>, appContext: AppContext) => WebhookEndpointConfig[] | Promise<WebhookEndpointConfig[]>);
-
-  /**
-   * Maximum timestamp drift tolerance in seconds for signature verification.
-   * Defaults to 300 (5 minutes).
-   */
-  toleranceSeconds?: number;
-
-  /**
-   * Maximum delivery retry attempts for failed requests. Defaults to 3.
-   */
-  maxAttempts?: number;
-
-  /**
-   * Base retry backoff in milliseconds. Defaults to 1000ms.
-   */
-  retryBackoffMs?: number;
-
-  /**
-   * Custom fetch function (useful for testing or custom proxies/transports).
-   */
-  fetch?: typeof fetch;
-
-  /**
-   * Optional database table used to log webhook delivery attempts and responses.
-   */
-  deliveryTable?: any;
-
-  /**
-   * Optional custom sink / callback to store or report webhook delivery attempts.
-   */
-  deliverySink?: (
-    delivery: WebhookDeliveryRecord,
-    c: Context<{ Bindings: Env }>,
-    appContext: AppContext
-  ) => Promise<void> | void;
-
-  /**
-   * Dispatch mode: "async" (non-blocking via c.executionCtx.waitUntil or background promise)
-   * or "sync" (awaited before sending HTTP response).
-   * Defaults to "async".
-   */
-  mode?: "async" | "sync";
-
-  /**
-   * Guards the /webhooks admin routes. When configured, every admin route
-   * runs this hook and answers 403 when it returns false.
-   */
-  authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
 }
 
 export type {
@@ -1158,7 +1086,6 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
   idempotency?: IdempotencyConfig;
   audit?: AppAuditConfig<Env, AppContext>;
   outbox?: AppOutboxConfig<Env, AppContext>;
-  webhooks?: AppWebhookConfig<Env, AppContext>;
   realtime?: boolean | {
     enabled?: boolean;
     keepAliveIntervalMs?: number;
@@ -1197,7 +1124,6 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
   domainManager?: DomainManager;
   currency?: AppCurrencyConfig<Env, AppContext> | CurrencyManager;
   currencyManager?: CurrencyManager;
-  webhookManager?: WebhookManager;
   /**
    * Optional feature packages (audit, webhooks, …) — the kernel mounts their
    * routes and fans mutation events out to their sinks. (RFC 0003 Phase 3.)
