@@ -1,6 +1,7 @@
 import * as React from "react";
 import { QrCode } from "lucide-react";
-import { Input, QRCode, Button, type QrErrorCorrectionLevel } from "@honocube/ui";
+import { Input, Button } from "@honocube/ui";
+import { QRCode, type QrErrorCorrectionLevel } from "@honocube/ui-extras";
 import type { QRCodeFieldProps } from "@honocube/core";
 import { BarcodeScannerDialog } from "./barcode-scanner-dialog.js";
 
