@@ -1099,13 +1099,6 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
     authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
   };
   notificationEngine?: any;
-  customFields?: {
-    enabled?: boolean;
-    definitions?: any[];
-    store?: any;
-    authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
-  };
-  customFieldsStore?: any;
   automation?: {
     enabled?: boolean;
     rules?: any[];

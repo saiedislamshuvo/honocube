@@ -39,4 +39,15 @@ export interface Feature {
     c: any,
     appContext: any
   ): void | Promise<void>;
+  /**
+   * Kernel write-validation seam: runs on create/update payloads before the
+   * write. Returning `{ valid: false }` rejects the request with 422
+   * (e.g. @honocube/custom-fields validating runtime field definitions).
+   */
+  validateWrite?(
+    data: any,
+    ctx: { resource: string; action: string }
+  ):
+    | { valid: boolean; errors?: Record<string, string> }
+    | Promise<{ valid: boolean; errors?: Record<string, string> }>;
 }
