@@ -1079,6 +1079,12 @@ export interface AppAuditConfig<
    * Defaults to "async".
    */
   mode?: "async" | "sync";
+
+  /**
+   * Guards the /audit-logs admin routes. When configured, every admin route
+   * runs this hook and answers 403 when it returns false.
+   */
+  authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
 }
 
 export type OutboxEvent =
@@ -1283,6 +1289,12 @@ export interface AppWebhookConfig<
    * Defaults to "async".
    */
   mode?: "async" | "sync";
+
+  /**
+   * Guards the /webhooks admin routes. When configured, every admin route
+   * runs this hook and answers 403 when it returns false.
+   */
+  authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
 }
 
 export interface VerifyWebhookSignatureOptions {
@@ -1346,18 +1358,26 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
     rules?: any[];
     store?: any;
     channelHandlers?: Record<string, any>;
+    authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
   };
   notificationEngine?: any;
   customFields?: {
     enabled?: boolean;
     definitions?: any[];
     store?: any;
+    authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
   };
   customFieldsStore?: any;
   automation?: {
     enabled?: boolean;
     rules?: any[];
     actionHandlers?: Record<string, any>;
+    recordCreator?: (
+      collection: string,
+      data: Record<string, unknown>
+    ) => Promise<any> | any;
+    fetch?: typeof fetch;
+    authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
   };
   automationEngine?: any;
   impersonation?: AppImpersonationConfig<Env, AppContext>;
