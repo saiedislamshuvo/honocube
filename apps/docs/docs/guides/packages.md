@@ -1,0 +1,64 @@
+# The Package Map
+
+Honocube is a **kernel with an orbit** (RFC 0002). This page is the map — what each package is, and the versioning policy (RFC 0003 Phase 6.1/6.4).
+
+---
+
+## The map
+
+| Layer | Package | What it is |
+|---|---|---|
+| **Shared contracts** | `@honocube/contracts` | Types, ports (`AuthPort`, `EmailPort`, `FxRatePort`, `DnsProviderPort`, `QueuePort`, `TransportPort`), pure helpers. **Zero dependencies, zero state.** The one definition site. |
+| **Kernel** | `@honocube/api` | Resources, CRUD, relations, query/search, validation, OCC, naming series, workflow state machines, tenancy/RBAC hooks, event bus + outbox seam. **Zero schema, zero vendors** — everything external is a port. |
+| **Admin (headless)** | `@honocube/core` | Collection/form/table state machines, routing, theme-slot contracts. Never imports api runtime (locked by test). |
+| **Admin (UI)** | `@honocube/ui` | Unopinionated shadcn/Radix primitives. |
+| | `@honocube/ui-extras` | Charts, barcode/QR, scanner hardware widgets (eventually Recharts/qrcode — P3). |
+| | `@honocube/app` | The turnkey admin: shell, views, field kit. |
+| **Feature packages** | `@honocube/audit` | Activity log (`AuditLogStore`) |
+| | `@honocube/webhooks` | Outbox + delivery pipeline + endpoint registry |
+| | `@honocube/custom-fields` | Runtime custom fields + write-validation seam |
+| | `@honocube/notifications` | Rules engine + channel adapters (`ChannelSender`) |
+| | `@honocube/automation` | Workflow automation (rules/runs ports, real actions) |
+| | `@honocube/media` | Media metadata + bulk ZIP ingest (fflate) |
+| | `@honocube/import` | CSV/TSV parser, FK-resolution executor, async jobs |
+| | `@honocube/currency` | Currency catalog + FX (no shipped rates) |
+| | `@honocube/domains` | Multi-tenant domain routing + honest DNS verification |
+| | `@honocube/email` | Email template engine + `EmailPort` sending |
+| **Domain packs** | `@honocube/pack-erp` | ERP widgets: `./documents`, `./inventory`, `./org`, `./finance` |
+| **Auth** | `@honocube/auth-better-auth` | Better Auth adapter (sessions, 2FA, OAuth, impersonation are Better Auth's) |
+| **Tooling** | `@honocube/cli` | `honocube generate <feature>` — emits feature schema DDL |
+
+Feature packages mount through one seam:
+
+```ts
+createApp({
+  adapter,
+  auth: createBetterAuthAdapter(betterAuthInstance),
+  features: [
+    createAuditFeature({ store }),
+    createWebhookFeature({ endpoints }),
+    // … nothing is mounted unless listed (RFC 0002 P5)
+  ],
+});
+```
+
+---
+
+## Versioning policy (hybrid)
+
+- **Kernel family** — `@honocube/contracts`, `@honocube/api`, `@honocube/core`, `@honocube/ui`, `@honocube/app` (and `ui-extras`) share **one version train**. They are one typegraph; lockstep avoids a compatibility matrix.
+- **Optional packages** — the feature packages, domain packs, auth adapter and CLI version **independently** (changesets). Their compatibility contract is the peer range on `@honocube/api`/`@honocube/contracts` (`^2`).
+- **Releases are human steps**: publish, tag and version bumps are never agent actions (`AGENTS.md`).
+
+`@honocube/contracts` is the compatibility floor: if two packages agree on contracts major, they compose.
+
+---
+
+## The four consumer modes
+
+Every feature package's tests demonstrate all four (RFC 0002 §3.3) — pick per deployment:
+
+1. **Memory store** — tests, demos, single-isolate.
+2. **Declared schema + Drizzle store** — `declareXTable()` + `honocube generate`.
+3. **Bring-your-own table** — point the store adapter at existing columns (legacy/strangler-fig migrations).
+4. **Custom port** — implement the store interface against anything (KV, Redis, an internal API).
