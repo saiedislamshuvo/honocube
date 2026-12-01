@@ -214,3 +214,112 @@ describe("Low-Code Workflow Automation Engine (Issue #142)", () => {
     expect(delRes.status).toBe(200);
   });
 });
+
+describe("Default automation action handlers are real (Issue #216)", () => {
+  const buildEvent = () => ({
+    type: "create",
+    resource: "orders",
+    data: { id: 7, total: 250 },
+    ids: [7],
+    tenantId: null,
+  } as any);
+
+  const runAction = async (
+    engineOptions: any,
+    action: any
+  ) => {
+    const engine = createAutomationEngine({
+      ...engineOptions,
+      initialRules: [{
+        id: "rule-x",
+        name: "Rule X",
+        enabled: true,
+        resource: "orders",
+        event: "create",
+        actions: [action],
+      }],
+    });
+    const results = await engine.processEvent(buildEvent());
+    return results[0].actionDetails[0].result;
+  };
+
+  it("webhook_post performs a real HTTP POST and reports the status", async () => {
+    const fetchMock = vi.fn(async () => new Response("ok", { status: 200 }));
+    const result = await runAction(
+      { fetchFn: fetchMock as any },
+      {
+        type: "webhook_post",
+        target: "https://example.com/hook",
+        value: { hello: "world" },
+      }
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as any[];
+    expect(String(url)).toBe("https://example.com/hook");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({ hello: "world" });
+    expect(result).toMatchObject({ dispatched: true, statusCode: 200, url: "https://example.com/hook" });
+  });
+
+  it("webhook_post reports failures honestly (non-2xx and network errors)", async () => {
+    const failFetch = vi.fn(async () => new Response("nope", { status: 500 }));
+    const failResult = await runAction(
+      { fetchFn: failFetch as any },
+      { type: "webhook_post", target: "https://example.com/hook" }
+    );
+    expect(failResult).toMatchObject({ dispatched: false, statusCode: 500 });
+
+    const throwFetch = vi.fn(async () => {
+      throw new Error("DNS resolution failed");
+    });
+    const errorResult = await runAction(
+      { fetchFn: throwFetch as any },
+      { type: "webhook_post", target: "https://example.com/hook" }
+    );
+    expect(errorResult).toMatchObject({ dispatched: false, error: "DNS resolution failed" });
+  });
+
+  it("create_record refuses honestly when no record creator is configured", async () => {
+    const result = await runAction(
+      {},
+      { type: "create_record", target: "tasks", value: { title: "Follow up" } }
+    );
+    expect(result).toMatchObject({ created: false, collection: "tasks" });
+    expect(result.reason).toContain("No record creator configured");
+  });
+
+  it("create_record creates a real record through the recordCreator port", async () => {
+    const recordCreator = vi.fn(async (collection: string, data: Record<string, unknown>) => ({
+      id: 101,
+      collection,
+      ...data,
+    }));
+    const result = await runAction(
+      { recordCreator },
+      {
+        type: "create_record",
+        target: "tasks",
+        value: { title: "Follow up on order #{{id}}" },
+      }
+    );
+
+    expect(recordCreator).toHaveBeenCalledWith("tasks", { title: "Follow up on order #7" });
+    expect(result).toMatchObject({
+      created: true,
+      collection: "tasks",
+      data: { id: 101, title: "Follow up on order #7" },
+    });
+  });
+
+  it("create_record reports port failures honestly", async () => {
+    const recordCreator = vi.fn(async () => {
+      throw new Error("Table not found");
+    });
+    const result = await runAction(
+      { recordCreator },
+      { type: "create_record", target: "tasks", value: {} }
+    );
+    expect(result).toMatchObject({ created: false, reason: "Table not found" });
+  });
+});
