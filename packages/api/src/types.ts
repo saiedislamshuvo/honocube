@@ -1139,31 +1139,10 @@ export interface AppWebhookConfig<
   authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
 }
 
-export interface VerifyWebhookSignatureOptions {
-  /**
-   * Maximum allowed timestamp drift in seconds. Defaults to 300.
-   * Set to 0 or Infinity to disable timestamp check.
-   */
-  toleranceSeconds?: number;
-
-  /**
-   * Current timestamp in seconds (defaults to Math.floor(Date.now() / 1000)).
-   */
-  now?: number;
-}
-
-export interface VerifyWebhookSignatureResult {
-  valid: boolean;
-  reason?:
-    | "MISSING_HEADER"
-    | "MALFORMED_HEADER"
-    | "MISSING_SIGNATURE"
-    | "MISSING_TIMESTAMP"
-    | "TIMESTAMP_EXPIRED"
-    | "INVALID_SIGNATURE";
-  timestamp?: number;
-  signature?: string;
-}
+export type {
+  VerifyWebhookSignatureOptions,
+  VerifyWebhookSignatureResult,
+} from "@honocube/contracts";
 
 export interface AppConfig<Env extends Record<string, unknown> = Record<string, unknown>, AppContext = any> {
   adapter: DatabaseAdapter<any, any, any> | ((c: Context<{ Bindings: Env }>) => DatabaseAdapter<any, any, any>);

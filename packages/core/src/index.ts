@@ -522,7 +522,6 @@ export type {
 
 // Runtime User-Defined Custom Fields (Issue #141)
 export {
-  createCustomFieldsStore,
   validateCustomFields,
   injectCustomFieldsIntoCollection,
   extractCustomFields,
@@ -536,10 +535,6 @@ export type {
 } from "./custom-fields/runtime.js";
 
 // Low-Code Workflow Automation Engine (Issue #142)
-export {
-  createAutomationEngine,
-} from "./automation/index.js";
-
 export type {
   AutomationTriggerEvent,
   AutomationActionType,
@@ -555,7 +550,6 @@ export type {
 
 // Declarative Outbound Webhook Management & Delivery Logging (Issue #143)
 export {
-  createWebhookManager,
   generateWebhookSecret,
   isWebhookEventMatch,
   signWebhookPayload,
@@ -571,10 +565,6 @@ export type {
 } from "./webhooks/index.js";
 
 // Comprehensive Activity Logging & Mutation Audit Trail (Issue #144)
-export {
-  createAuditManager,
-} from "./audit/index.js";
-
 export type {
   AuditManager,
   AuditManagerOptions,
