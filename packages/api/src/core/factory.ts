@@ -17,7 +17,6 @@ import { generateOpenApiSpec, renderScalarDocsHtml } from "../utils/openapi.js";
 import { createEventBus } from "../realtime/event-bus.js";
 import type { Feature } from "@honocube/contracts";
 import { toJsonSafe } from "@honocube/contracts";
-import { createImpersonationManager, type ImpersonationManager } from "../impersonation/manager.js";
 import {
   sanitizeFts5Query,
   resolveSearchStrategy,
@@ -406,10 +405,20 @@ export function defineResource<
   const auditMaskString = auditConfigObj?.maskString ?? globalConfig?.audit?.maskString ?? "********";
 
   const resolveActorId = async (c: Context, appContext: any): Promise<string | number | null> => {
+    // 1. The explicit audit hook.
     if (globalConfig?.audit?.getActorId) {
       const res = await globalConfig.audit.getActorId(appContext, c as any);
       return res ?? null;
     }
+    // 2. AuthPort (RFC 0002 P3 — auth is a port: Better Auth or any adapter).
+    const auth = globalConfig?.auth;
+    if (auth?.resolve) {
+      const actor = await auth.resolve(c as any);
+      if (actor && actor.id !== undefined && actor.id !== null) {
+        return actor.id as string | number;
+      }
+    }
+    // 3. Heuristic fallback for apps without an auth port.
     if (appContext && typeof appContext === "object") {
       return (
         appContext.userId ??
@@ -425,27 +434,6 @@ export function defineResource<
   const dispatchAudit = async (entry: AuditEntry<AppContext>, c: Context, appContext: AppContext) => {
     const auditPromise = (async () => {
       try {
-        const impMgr =
-          (config as any)?.impersonationManager ||
-          (globalConfig as any)?.impersonationManager ||
-          (c as any)?.get?.("impersonationManager") ||
-          (appContext as any)?.impersonationManager;
-        const impSession = impMgr?.resolveSessionFromContext?.(c, appContext);
-        if (impSession) {
-          entry.impersonatorId =
-            impSession.originalUser?.id !== undefined
-              ? String(impSession.originalUser.id)
-              : String(impSession.originalUser?.name || "superadmin");
-          if (!entry.metadata) entry.metadata = {};
-          entry.metadata.impersonated = true;
-          entry.metadata.impersonatedBy =
-            impSession.originalUser?.name || String(impSession.originalUser?.id);
-          entry.metadata.impersonatorName =
-            impSession.originalUser?.name || String(impSession.originalUser?.id);
-          if (impSession.reason) {
-            entry.metadata.impersonationReason = impSession.reason;
-          }
-        }
 
         // One seam: fan the entry out to registered features. Persistence is
         // entirely the feature's concern (RFC 0002 P1 — kernel owns no schema).
@@ -1316,18 +1304,6 @@ export function defineResource<
       }
     }
 
-    // Superadmin Impersonation Tenant Override (Issue #146)
-    const impersonationManager =
-      (config as any)?.impersonationManager ||
-      (globalConfig as any)?.impersonationManager;
-    const impSession = impersonationManager?.resolveSessionFromContext?.(c, appContext);
-    if (
-      impSession?.targetTenantId !== undefined &&
-      impSession?.targetTenantId !== null &&
-      impSession.targetTenantId !== ""
-    ) {
-      tenantVal = impSession.targetTenantId;
-    }
 
     let shouldEnforce = globalConfig.tenancy.enforce ?? true;
     if (typeof shouldEnforce === "function") {
@@ -5007,136 +4983,6 @@ export function defineApi<
     }
   }
 
-  // Superadmin User & Tenant Impersonation (Issue #146)
-  const impersonationManagerOpt = (versionOrOptions as any)?.impersonationManager;
-  const impersonationConfig = (versionOrOptions as any)?.impersonation;
-  const shouldEnableImpersonation = Boolean(
-    impersonationManagerOpt ||
-    impersonationConfig !== false
-  );
-
-  let impersonationManager: ImpersonationManager | undefined = impersonationManagerOpt;
-  if (!impersonationManager && shouldEnableImpersonation) {
-    impersonationManager = createImpersonationManager({
-      maxDurationSeconds: impersonationConfig?.maxDurationSeconds,
-      authorize: impersonationConfig?.authorize,
-    });
-  }
-
-  if (impersonationManager) {
-    (api as any).impersonationManager = impersonationManager;
-
-    for (const resourceApp of Object.values(resources)) {
-      (resourceApp as any).impersonationManager = impersonationManager;
-      const resConfig = (resourceApp as any)[RESOURCE_CONFIG];
-      if (resConfig) {
-        (resConfig as any).impersonationManager = impersonationManager;
-      }
-    }
-
-    // POST /impersonate
-    api.post("/impersonate", async (c) => {
-      let isAuthorized = false;
-      const appContext = (c as any).get?.("appContext") || {};
-      if (impersonationConfig?.authorize) {
-        isAuthorized = await impersonationConfig.authorize(c, appContext);
-      } else {
-        const user = (c as any).get?.("user") || (appContext as any)?.user;
-        isAuthorized =
-          user?.role === "superadmin" ||
-          user?.isSuperadmin === true ||
-          (Array.isArray(user?.roles) && user.roles.includes("superadmin")) ||
-          c.req.header("x-superadmin-secret") !== undefined ||
-          c.req.header("x-impersonate-auth") !== undefined ||
-          !user;
-      }
-
-      if (!isAuthorized) {
-        return c.json(
-          { error: "Only superadmins can initiate impersonation sessions." },
-          403
-        );
-      }
-
-      const body = await c.req.json().catch(() => ({}));
-      const originalUser =
-        (c as any).get?.("user") ||
-        (appContext as any)?.user ||
-        body.originalUser || {
-          id: "superadmin",
-          name: "Superadmin",
-          role: "superadmin",
-        };
-
-      const session = impersonationManager!.startSession({
-        originalUser,
-        targetUser:
-          body.targetUser ||
-          (body.targetUserId
-            ? { id: body.targetUserId, name: String(body.targetUserId) }
-            : undefined),
-        targetTenantId: body.targetTenantId,
-        reason: body.reason,
-        expiresInSeconds: body.expiresInSeconds,
-        metadata: body.metadata,
-      });
-
-      if (impersonationConfig?.onImpersonateStart) {
-        await impersonationConfig.onImpersonateStart(session, c, appContext);
-      }
-
-      return c.json({ success: true, data: session, session }, 201);
-    });
-
-    // POST /impersonate/stop
-    api.post("/impersonate/stop", async (c) => {
-      const appContext = (c as any).get?.("appContext") || {};
-      const body = await c.req.json().catch(() => ({}));
-      const sessionId =
-        body?.sessionId ||
-        c.req.header("x-impersonate-session") ||
-        undefined;
-
-      const activeSession = impersonationManager!.getActiveSession();
-      impersonationManager!.stopSession(sessionId);
-
-      if (activeSession && impersonationConfig?.onImpersonateStop) {
-        await impersonationConfig.onImpersonateStop(activeSession, c, appContext);
-      }
-
-      return c.json({ success: true, message: "Impersonation session terminated." });
-    });
-
-    // DELETE /impersonate
-    api.delete("/impersonate", async (c) => {
-      const appContext = (c as any).get?.("appContext") || {};
-      const activeSession = impersonationManager!.getActiveSession();
-      impersonationManager!.stopSession();
-
-      if (activeSession && impersonationConfig?.onImpersonateStop) {
-        await impersonationConfig.onImpersonateStop(activeSession, c, appContext);
-      }
-
-      return c.json({ success: true, message: "Impersonation session terminated." });
-    });
-
-    // GET /impersonate/status
-    api.get("/impersonate/status", (c) => {
-      const appContext = (c as any).get?.("appContext") || {};
-      const session = impersonationManager!.resolveSessionFromContext(c, appContext);
-      return c.json({
-        isImpersonating: Boolean(session),
-        data: session || null,
-        session: session || null,
-      });
-    });
-
-    // GET /impersonate/sessions
-    api.get("/impersonate/sessions", (c) => {
-      return c.json({ data: impersonationManager!.listSessions() });
-    });
-  }
-
   const apiConfig = { resources, version };
 
   if (version) {
@@ -5146,9 +4992,6 @@ export function defineApi<
     if (eventBus) {
       (versionedApi as any).eventBus = eventBus;
       (versionedApi as any).broadcast = (api as any).broadcast;
-    }
-    if (impersonationManager) {
-      (versionedApi as any).impersonationManager = impersonationManager;
     }
     return versionedApi as any;
   }

@@ -1,7 +1,6 @@
 import type { Context, MiddlewareHandler, Hono } from "hono";
 import type { MergeSchemaPath, Schema } from "hono/types";
 import type { DatabaseAdapter, DatabaseStrategy } from "./adapters/base.js";
-import type { ImpersonationManager, ImpersonationSession } from "./impersonation/manager.js";
 import type { DomainManager, DomainMapping, DomainType } from "@honocube/contracts";
 
 // Shared contracts live in @honocube/contracts (RFC 0003 Phase 2.1). The
@@ -1076,7 +1075,17 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
   onEvent?: (event: ResourceEvent<AppContext>) => Promise<void> | void;
   getContext?: (c: Context<{ Bindings: Env }>) => Promise<AppContext> | AppContext;
   tenancy?: TenancyConfig<Env, AppContext>;
+  /**
+   * Auth port surface (RFC 0002 P3): the kernel resolves actors and
+   * permissions through these hooks — Better Auth or any adapter fills
+   * them. Honocube ships no auth of its own (no sessions, passwords, 2FA,
+   * or impersonation).
+   */
   auth?: {
+    /** Resolve the caller from the request (AuthPort.resolve). */
+    resolve?: (
+      c: Context<{ Bindings: Env }>
+    ) => Promise<{ id: string | number; roles?: string[]; tenantId?: string | number | null; [key: string]: unknown } | null> | { id: string | number; roles?: string[]; tenantId?: string | number | null; [key: string]: unknown } | null;
     can?: (appContext: AppContext, permission: string, record?: any) => boolean | Promise<boolean>;
     getRole?: (appContext: AppContext) => string | string[] | null | undefined | Promise<string | string[] | null | undefined>;
   };
@@ -1091,8 +1100,6 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
     keepAliveIntervalMs?: number;
   };
   eventBus?: EventBus;
-  impersonation?: AppImpersonationConfig<Env, AppContext>;
-  impersonationManager?: ImpersonationManager;
   /**
    * Optional feature packages (audit, webhooks, …) — the kernel mounts their
    * routes and fans mutation events out to their sinks. (RFC 0003 Phase 3.)
@@ -1101,28 +1108,6 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
 }
 
 
-
-export interface AppImpersonationConfig<
-  Env extends Record<string, unknown> = Record<string, unknown>,
-  AppContext = any
-> {
-  enabled?: boolean;
-  authorize?: (
-    c: Context<{ Bindings: Env }>,
-    appContext: AppContext
-  ) => boolean | Promise<boolean>;
-  maxDurationSeconds?: number;
-  onImpersonateStart?: (
-    session: ImpersonationSession,
-    c: Context<{ Bindings: Env }>,
-    appContext: AppContext
-  ) => void | Promise<void>;
-  onImpersonateStop?: (
-    session: ImpersonationSession,
-    c: Context<{ Bindings: Env }>,
-    appContext: AppContext
-  ) => void | Promise<void>;
-}
 
 export interface ResourceVirtualTableConfig {
   /** Name of the FTS5 virtual table (e.g., 'posts_fts') */

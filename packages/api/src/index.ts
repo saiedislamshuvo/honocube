@@ -10,5 +10,4 @@ export * from "./utils/rate-limit.js";
 export * from "./utils/openapi.js";
 export * from "./realtime/event-bus.js";
 export * from "./notifications/rules.js";
-export * from "./impersonation/manager.js";
 export * from "./search/engine.js";

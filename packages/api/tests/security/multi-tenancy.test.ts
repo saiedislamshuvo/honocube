@@ -376,7 +376,7 @@ describe("Multi-Tenancy Engine", () => {
     expect(ambErr.error.code).toBe("TENANT_REQUIRED");
   });
 
-  it("supports superadmin bypass and header-based impersonation", async () => {
+  it("supports superadmin bypass and header-based tenant resolution", async () => {
     const { adapter } = await createTestDb();
 
     const app = createApp({ features: [createImportFeature()],
