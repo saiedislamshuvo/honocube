@@ -34,7 +34,7 @@ export function AutomationRuleDialog({
   open,
   onOpenChange,
   rule: initialRule,
-  availableResources = ["tickets", "orders", "tasks", "invoices", "customers"],
+  availableResources = [],
   onSaveRule,
   isSaving = false,
 }: AutomationRuleDialogProps): React.JSX.Element | null {
