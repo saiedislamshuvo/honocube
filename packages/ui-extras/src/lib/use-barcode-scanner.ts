@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback } from "react";
-import type { BarcodeScannerOptions } from "@honocube/core";
+import type { BarcodeScannerOptions } from "@honocube/contracts";
 
 /**
  * Play a high-pitch beep for positive scan feedback

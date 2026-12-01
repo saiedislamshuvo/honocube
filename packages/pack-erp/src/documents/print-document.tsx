@@ -13,8 +13,8 @@ import { Barcode, QRCode } from "@honocube/ui-extras";
 import type {
   PaperSize,
   PrintDocumentProps,
-} from "@honocube/core";
-import { exportDocumentToPdf, downloadPdf } from "../pdf/pdf-engine.js";
+} from "../types.js";
+import { exportDocumentToPdf, downloadPdf } from "./pdf-engine.js";
 
 // ---------------------------------------------------------------------------
 // Helpers: Print Styles Generator

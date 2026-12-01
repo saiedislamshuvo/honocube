@@ -29,3 +29,7 @@ export { Barcode, type BarcodeProps, type BarcodeFormat } from "./components/bar
 export { QRCode, type QRCodeProps, type QRCodeImageSettings, type QrErrorCorrectionLevel } from "./components/qr-code.js";
 export { encodeBarcode, type EncodedBarcode } from "./lib/barcode-encoder.js";
 export { encodeQRCode, type QrMatrix } from "./lib/qrcode-encoder.js";
+export { useBarcodeScanner, playScanBeep } from "./lib/use-barcode-scanner.js";
+export { BarcodeCameraScanner } from "./components/barcode-camera-scanner.js";
+export { BarcodeScannerDialog } from "./components/barcode-scanner-dialog.js";
+export type { BarcodeScannerOptions, BarcodeCameraScannerProps, BarcodeScannerDialogProps } from "@honocube/contracts";

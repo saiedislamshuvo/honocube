@@ -13,7 +13,7 @@ import type {
   PaperSize,
   PrintDocumentLayout,
   PrintDocumentDialogProps,
-} from "@honocube/core";
+} from "../types.js";
 import { PrintDocument } from "./print-document.js";
 
 export function PrintDocumentDialog({

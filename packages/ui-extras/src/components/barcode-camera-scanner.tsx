@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { Camera, SwitchCamera, Zap, AlertCircle, Check } from "lucide-react";
 import { Button, Input } from "@honocube/ui";
-import type { BarcodeCameraScannerProps } from "@honocube/core";
-import { playScanBeep } from "./use-barcode-scanner.js";
+import type { BarcodeCameraScannerProps } from "@honocube/contracts";
+import { playScanBeep } from "../lib/use-barcode-scanner.js";
 
 interface BarcodeDetectorInstance {
   detect: (source: ImageBitmapSource) => Promise<Array<{ rawValue: string }>>;

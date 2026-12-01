@@ -9,9 +9,9 @@ import {
   Button,
 } from "@honocube/ui";
 import { ScanBarcode, X } from "lucide-react";
-import type { BarcodeScannerDialogProps } from "@honocube/core";
-import { BarcodeCameraScanner } from "../scanner/barcode-camera-scanner.js";
-import { useBarcodeScanner } from "../scanner/use-barcode-scanner.js";
+import type { BarcodeScannerDialogProps } from "@honocube/contracts";
+import { BarcodeCameraScanner } from "./barcode-camera-scanner.js";
+import { useBarcodeScanner } from "../lib/use-barcode-scanner.js";
 
 export function BarcodeScannerDialog({
   open,

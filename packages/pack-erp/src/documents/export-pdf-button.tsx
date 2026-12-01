@@ -1,7 +1,9 @@
 import React, { useState } from "react";
 import { Button } from "@honocube/ui";
 import { FileDown, Loader2 } from "lucide-react";
-import type { ExportPdfButtonProps } from "@honocube/core";
+import type {
+  ExportPdfButtonProps,
+} from "../types.js";
 
 export function ExportPdfButton({
   onExport,

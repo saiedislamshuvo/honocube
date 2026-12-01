@@ -239,34 +239,11 @@ export type {
   SpreadsheetCellChange,
   SpreadsheetColumn,
   SpreadsheetViewProps,
-  PaperSize,
-  PrintOrientation,
-  PrintDocumentLayout,
-  PrintCompanyInfo,
-  PrintCustomerInfo,
-  PrintDocumentItem,
-  PrintDocumentTotal,
-  PrintDocumentProps,
-  PrintDocumentDialogProps,
-  PdfPaperSize,
-  PdfOrientation,
-  PdfFont,
-  PdfRgbColor,
-  PdfMargin,
-  PdfTableColumn,
-  PdfTableOptions,
-  PdfDocumentOptions,
-  ExportPdfButtonProps,
-  PdfPreviewDialogProps,
   BarcodeScannerOptions,
   BarcodeCameraScannerProps,
   BarcodeScannerDialogProps,
-  VerificationItem,
-  ScanVerificationWidgetProps,
   RealtimeIndicatorProps,
   RealtimeToastNotifierProps,
-  CompanyHierarchyTreeProps,
-  MasterDataSyncDialogProps,
   BulkMediaIngestDialogProps,
   BulkMediaIngestButtonProps,
   NotificationBellProps,
@@ -279,16 +256,13 @@ export type {
   WebhookDeliveriesViewProps,
   AuditTrailViewProps,
   NavigationMenuBuilderDialogProps,
-  SidebarCustomizerProps,
+  SidebarCustomizerProps,
   ForeignKeySelectorProps,
   EmailTemplateEditorDialogProps,
   EmailTemplatesManagerProps,
   TokenPickerProps,
   CustomDomainDialogProps,
   DomainSettingsViewProps,
-  CurrencyConverterWidgetProps,
-  ExchangeRateDialogProps,
-  CurrencySettingsViewProps,
 } from "./views/types.js";
 
 // Utilities & Formatting
@@ -441,22 +415,6 @@ export type {
   RealtimeClient,
   RealtimeProviderProps,
 } from "./realtime/client.js";
-
-// Multi-Company Holding Hierarchy & Master Data (Issue #137)
-export {
-  buildCompanyTree,
-  getSubsidiaryIds,
-  getAncestorCompanyIds,
-  isDescendantCompany,
-  flattenCompanyTree,
-} from "./company/hierarchy.js";
-
-export type {
-  Company,
-  CompanyTreeNode,
-  MasterDataSyncOptions,
-  MasterDataSyncResult,
-} from "./company/hierarchy.js";
 
 
 // Event-Driven Notification Rules Engine & Multi-Channel Dispatch (Issue #140)

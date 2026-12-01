@@ -18,12 +18,12 @@ import {
   CardTitle,
   cn,
 } from "@honocube/ui";
+import type { CompanyHierarchyTreeProps } from "../types.js";
 import {
   buildCompanyTree,
   type Company,
   type CompanyTreeNode,
-  type CompanyHierarchyTreeProps,
-} from "@honocube/core";
+} from "./hierarchy.js";
 
 export function CompanyHierarchyTree({
   companies,
