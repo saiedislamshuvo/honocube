@@ -51,6 +51,7 @@ const sidebars: SidebarsConfig = {
         'guides/multi-tenancy-and-rbac',
         'guides/computed-fields-and-naming-series',
         'guides/custom-actions',
+        'guides/theme-contract',
         'guides/validation-errors',
         'guides/llm-integration',
       ],

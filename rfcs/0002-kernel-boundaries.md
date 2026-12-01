@@ -351,3 +351,11 @@ RFC 0001's phased roadmap (§7) is superseded by RFC 0003 where they conflict.
    resurrection.
 5. **FTS virtual tables** — folded into decision 1: yes, generated DDL via the
    same generator, as derived artifacts.
+6. **UI specials leave `@honocube/ui` (2.5)** — the interactive chart
+   components (~1,015 lines of hand-rolled SVG) and the hand-rolled
+   barcode/QR encoders move out of the "unopinionated shadcn primitives"
+   package into **`@honocube/ui-extras`** during the Phase 5 admin split, with
+   delegation to real libraries (Recharts / qrcode) as the eventual end state
+   per P3. Decision recorded here so Phase 5 does not re-litigate it; the move
+   itself is intentionally deferred to Phase 5 with the rest of the admin
+   split.
