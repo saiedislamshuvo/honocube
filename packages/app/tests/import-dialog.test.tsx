@@ -6,7 +6,7 @@ import { ImportDialog } from "../src/views/import-dialog.js";
 import { ImportButton } from "../src/views/import-button.js";
 import { TableToolbar } from "../src/views/table-toolbar.js";
 
-describe("Declarative CSV & Excel Import Dialog Engine", () => {
+describe("Declarative CSV & TSV Import Dialog Engine", () => {
   const dummyCollection = defineCollection({
     name: "products",
     label: "Products",

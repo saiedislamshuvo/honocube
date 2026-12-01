@@ -294,7 +294,7 @@ export function ImportDialog<TCollection extends Collection<any>>({
               <span>{`Import ${collection.label || "Records"}`}</span>
             </h3>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Bulk ingest CSV and spreadsheet data with declarative column mapping and foreign key resolution.
+              Bulk ingest CSV and TSV data with declarative column mapping and foreign key resolution.
             </p>
           </div>
           <div className="flex items-center gap-1.5 text-xs font-medium">
@@ -336,7 +336,7 @@ export function ImportDialog<TCollection extends Collection<any>>({
                 <span>{`Import ${collection.label || "Records"}`}</span>
               </DialogTitle>
               <DialogDescription className="text-xs text-muted-foreground mt-0.5">
-                Bulk ingest CSV and spreadsheet data with declarative column mapping and foreign key resolution.
+                Bulk ingest CSV and TSV data with declarative column mapping and foreign key resolution.
               </DialogDescription>
             </div>
             {/* Step Indicator Badges */}
@@ -428,7 +428,7 @@ export function ImportDialog<TCollection extends Collection<any>>({
                 <div>
                   <h4 className="text-sm font-semibold">Map Columns to Resource Fields</h4>
                   <p className="text-xs text-muted-foreground">
-                    Match source spreadsheet headers with destination collection fields.
+                    Match source file headers with destination collection fields.
                   </p>
                 </div>
                 <Badge variant="secondary" className="text-xs">
@@ -440,7 +440,7 @@ export function ImportDialog<TCollection extends Collection<any>>({
                 <Table>
                   <TableHeader>
                     <TableRow className="bg-muted/50">
-                      <TableHead className="w-1/3 text-xs">Spreadsheet Column</TableHead>
+                      <TableHead className="w-1/3 text-xs">Source Column</TableHead>
                       <TableHead className="w-12 text-center text-xs">Map To</TableHead>
                       <TableHead className="text-xs">Target Field</TableHead>
                     </TableRow>
