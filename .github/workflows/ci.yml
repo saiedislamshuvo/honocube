@@ -1,0 +1,76 @@
+# HonoCube CI — the RFC 0001 §6 regression matrix + RFC 0002 §6 boundaries
+# (RFC 0003 Phase 6.2). Suite-to-matrix mapping:
+#
+#   Matrix A — core CRUD, relations, batch:        api (resources/relations/batch suites)
+#   Matrix B — execution strategies:               api (database-strategies, occ-headers)
+#   Matrix C — query, filter, search:              api (deep-search, cursor-pagination, query-aggregations, full-text-search)
+#   Matrix D — security, scoping, validation:      api (security/* incl. kernel-boundaries),
+#                                                  core (no-api-imports)
+#   Feature packages — the Phase 3 extractions:    audit, webhooks, custom-fields,
+#                                                  notifications, automation, media,
+#                                                  import, currency, domains, email
+#   Admin layer:                                   app, core, ui, ui-extras
+#   Auth adapter:                                  auth-better-auth
+#
+# Any red suite maps to a matrix category above.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: yarn
+
+      - name: Install
+        run: yarn install --frozen-lockfile
+
+      - name: Build (all packages)
+        run: node node_modules/turbo/bin/turbo run build
+
+      - name: Typecheck (all packages)
+        run: node node_modules/turbo/bin/turbo run check-types
+
+      - name: Kernel + security (Matrix A-D)
+        run: yarn workspace @honocube/api test
+
+      - name: Headless layer (core charter)
+        run: yarn workspace @honocube/core test
+
+      - name: Admin layer
+        run: yarn workspace @honocube/app test
+
+      - name: Primitives
+        run: yarn workspace @honocube/ui test
+
+      - name: UI extras
+        run: yarn workspace @honocube/ui-extras test
+
+      - name: Feature packages
+        run: |
+          yarn workspace @honocube/audit test
+          yarn workspace @honocube/webhooks test
+          yarn workspace @honocube/custom-fields test
+          yarn workspace @honocube/notifications test
+          yarn workspace @honocube/automation test
+          yarn workspace @honocube/media test
+          yarn workspace @honocube/import test
+          yarn workspace @honocube/currency test
+          yarn workspace @honocube/domains test
+          yarn workspace @honocube/email test
+
+      - name: Domain packs
+        run: yarn workspace @honocube/pack-erp test
+
+      - name: Auth adapter
+        run: yarn workspace @honocube/auth-better-auth test
