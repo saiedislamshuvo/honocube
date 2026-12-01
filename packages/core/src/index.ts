@@ -561,28 +561,6 @@ export type {
   ImpersonationState,
 } from "./impersonation/types.js";
 
-// Customizable Transactional Email Templates & Dynamic Tokens (Issue #149)
-export {
-  extractTokens,
-  validateTemplateSyntax,
-  htmlToPlainText,
-  renderEmailContent,
-  wrapInEmailLayout,
-  renderEmailTemplate,
-  STANDARD_EMAIL_TOKENS,
-  DEFAULT_EMAIL_LAYOUT,
-  DEFAULT_EMAIL_TEMPLATES,
-} from "./email/templates.js";
-
-export type {
-  EmailTemplateCategory,
-  EmailTokenDefinition,
-  EmailTemplateLocaleOverride,
-  EmailTemplate,
-  EmailLayout,
-  RenderedEmail,
-  EmailRenderOptions,
-} from "./email/templates.js";
 
 // Custom Domain & Subdomain Routing (Issue #150)
 export {

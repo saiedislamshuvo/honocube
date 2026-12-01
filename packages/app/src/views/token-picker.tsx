@@ -9,11 +9,11 @@ import {
   PopoverTrigger,
   Badge,
 } from "@honocube/ui";
+import type { TokenPickerProps } from "@honocube/core";
 import {
   STANDARD_EMAIL_TOKENS,
-  type TokenPickerProps,
   type EmailTokenDefinition,
-} from "@honocube/core";
+} from "@honocube/email";
 
 /**
  * Interactive Token Picker Popover.

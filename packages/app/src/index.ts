@@ -7,6 +7,8 @@ export const VERSION = "2.0.2";
 
 // Pure Headless Data Layer, State Machines & Contracts (from @honocube/core)
 export * from "@honocube/core";
+// Email template engine (from @honocube/email)
+export * from "@honocube/email";
 
 // Enterprise Views
 export { TableView } from "./views/table-view.js";

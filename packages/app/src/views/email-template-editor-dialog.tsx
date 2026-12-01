@@ -29,16 +29,16 @@ import {
   Badge,
   Switch,
 } from "@honocube/ui";
+import type { EmailTemplateEditorDialogProps } from "@honocube/core";
 import {
   renderEmailTemplate,
   validateTemplateSyntax,
   STANDARD_EMAIL_TOKENS,
   DEFAULT_EMAIL_LAYOUT,
-  type EmailTemplateEditorDialogProps,
   type EmailTemplate,
   type EmailTemplateCategory,
   type RenderedEmail,
-} from "@honocube/core";
+} from "@honocube/email";
 import { TokenPicker } from "./token-picker.js";
 
 const DEFAULT_SAMPLE_DATA: Record<string, any> = {
