@@ -1091,14 +1091,6 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
     keepAliveIntervalMs?: number;
   };
   eventBus?: EventBus;
-  notifications?: {
-    enabled?: boolean;
-    rules?: any[];
-    store?: any;
-    channelHandlers?: Record<string, any>;
-    authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
-  };
-  notificationEngine?: any;
   automation?: {
     enabled?: boolean;
     rules?: any[];
