@@ -4,6 +4,20 @@ An end-to-end full-stack Enterprise CRM and ERP showcase application built on **
 
 Modeled directly after the UX paradigms of **Twenty CRM** (Kanban pipelines, contact directory) and **ERPNext** (Naming series, child line-items with automated rollups, multi-step approval workflow state machines).
 
+> **ERP-class app on the kernel** (RFC 0002 §4.5) — this showcase is the
+> canonical proof of the architecture: it assembles the kernel and the
+> orbiting packages the way a production ERP would, with **no forked
+> framework code**:
+>
+> | Layer | Packages | Used here for |
+> |---|---|---|
+> | Kernel | `@honocube/api` | resources, relations, naming series, workflow state machines, tenancy hooks |
+> | Shared contracts | `@honocube/contracts` | types, ports, pure helpers |
+> | Admin | `@honocube/core` / `ui` / `ui-extras` / `app` | workspace shell, views, charts, scanning |
+> | Feature packages | `@honocube/audit`, `webhooks`, `custom-fields`, `notifications`, `automation`, `media`, `import`, `currency`, `domains`, `email` | opt-in features via `createApp({ features: [...] })` |
+> | Domain packs | `@honocube/pack-erp` | documents / inventory / org / finance widgets |
+> | Auth | `@honocube/auth-better-auth` | Better Auth adapter (sessions, 2FA, OAuth, impersonation) |
+
 ---
 
 ## Architecture Overview
