@@ -102,14 +102,14 @@ export interface AutomationEngineOptions {
 }
 
 export interface AutomationEngine {
-  addRule(rule: AutomationRule): AutomationRule;
-  getRules(resource?: string): AutomationRule[];
-  getRule(id: string): AutomationRule | undefined;
-  updateRule(id: string, updates: Partial<AutomationRule>): AutomationRule | undefined;
-  removeRule(id: string): boolean;
+  addRule(rule: AutomationRule): AutomationRule | Promise<AutomationRule>;
+  getRules(resource?: string): AutomationRule[] | Promise<AutomationRule[]>;
+  getRule(id: string): (AutomationRule | undefined) | Promise<AutomationRule | undefined>;
+  updateRule(id: string, updates: Partial<AutomationRule>): (AutomationRule | undefined) | Promise<AutomationRule | undefined>;
+  removeRule(id: string): boolean | Promise<boolean>;
   registerActionHandler(type: AutomationActionType | string, handler: ActionHandler): void;
-  getExecutionLogs(limit?: number): AutomationExecutionResult[];
-  clearExecutionLogs(): void;
+  getExecutionLogs(limit?: number): AutomationExecutionResult[] | Promise<AutomationExecutionResult[]>;
+  clearExecutionLogs(): void | Promise<void>;
   processEvent(event: RealtimeEvent): Promise<AutomationExecutionResult[]>;
   testRule(
     rule: AutomationRule,

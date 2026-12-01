@@ -2,43 +2,39 @@ import {
   evaluateCondition,
   interpolateTemplate,
   getNestedValue,
-} from "../notifications/rules.js";
-
-// Automation contracts live in @honocube/contracts (RFC 0003 Phase 2.1);
-// re-exported so the public @honocube/api surface is unchanged.
-export type {
-  AutomationTriggerEvent,
-  AutomationActionType,
-  AutomationCondition,
-  AutomationActionConfig,
-  AutomationRule,
-  AutomationActionResult,
-  AutomationExecutionResult,
-  ActionHandler,
-  AutomationEngineOptions,
-  AutomationEngine,
 } from "@honocube/contracts";
-
 import type {
   AutomationRule,
   AutomationActionConfig,
   AutomationActionResult,
-  ActionHandler,
   AutomationExecutionResult,
   AutomationEngineOptions,
   AutomationEngine,
+  ActionHandler,
+  RealtimeEvent,
 } from "@honocube/contracts";
-import type { RealtimeEvent } from "@honocube/contracts";
+import type { AutomationRuleStore, AutomationRunStore } from "./store.js";
+import {
+  createMemoryAutomationRuleStore,
+  createMemoryAutomationRunStore,
+} from "./store.js";
+
+export interface AutomationEngineExOptions extends AutomationEngineOptions {
+  /** Persistence port for rules (memory by default). */
+  ruleStore?: AutomationRuleStore;
+  /** Persistence port for execution logs (memory by default). */
+  runStore?: AutomationRunStore;
+}
 
 /**
  * Creates a low-code workflow automation engine for conditional trigger-condition-action execution.
  */
 export function createAutomationEngine(
-  options: AutomationEngineOptions = {}
+  options: AutomationEngineExOptions = {}
 ): AutomationEngine {
-  const rules = new Map<string, AutomationRule>();
+  const ruleStore = options.ruleStore ?? createMemoryAutomationRuleStore(options.initialRules ?? []);
+  const runStore = options.runStore ?? createMemoryAutomationRunStore(options.maxLogsLimit || 500);
   const actionHandlers = new Map<string, ActionHandler>();
-  const executionLogs: AutomationExecutionResult[] = [];
   const maxLogs = options.maxLogsLimit || 500;
   const eventBus = options.eventBus;
   const notificationEngine = options.notificationEngine;
@@ -172,21 +168,23 @@ export function createAutomationEngine(
     }
   }
 
-  // Register initial rules
-  if (options.initialRules) {
+  // Register initial rules (memory store is pre-seeded; custom stores get them here)
+  if (options.initialRules && !options.ruleStore) {
+    // already seeded by createMemoryAutomationRuleStore
+  } else if (options.initialRules) {
     for (const rule of options.initialRules) {
-      rules.set(rule.id, rule);
+      ruleStore.add(rule);
     }
   }
 
   const engine: AutomationEngine = {
     addRule(rule) {
-      rules.set(rule.id, rule);
+      ruleStore.add(rule);
       return rule;
     },
 
     getRules(resource) {
-      const all = Array.from(rules.values());
+      const all = ruleStore.list() as AutomationRule[];
       if (resource && resource !== "*") {
         return all.filter((r) => r.resource === "*" || r.resource === resource);
       }
@@ -194,19 +192,19 @@ export function createAutomationEngine(
     },
 
     getRule(id) {
-      return rules.get(id);
+      return ruleStore.get(id);
     },
 
     updateRule(id, updates) {
-      const existing = rules.get(id);
+      const existing = ruleStore.get(id) as AutomationRule | undefined;
       if (!existing) return undefined;
       const updated = { ...existing, ...updates };
-      rules.set(id, updated);
+      ruleStore.update(id, updated);
       return updated;
     },
 
     removeRule(id) {
-      return rules.delete(id);
+      return ruleStore.delete(id);
     },
 
     registerActionHandler(type, handler) {
@@ -214,18 +212,18 @@ export function createAutomationEngine(
     },
 
     getExecutionLogs(limit = 100) {
-      return executionLogs.slice(0, limit);
+      return runStore.list(limit) as AutomationExecutionResult[];
     },
 
     clearExecutionLogs() {
-      executionLogs.length = 0;
+      runStore.clear();
     },
 
     async processEvent(event) {
       const record = event.data || {};
       const results: AutomationExecutionResult[] = [];
 
-      for (const rule of rules.values()) {
+      for (const rule of ruleStore.list() as AutomationRule[]) {
         if (!rule.enabled) continue;
 
         // 1. Resource match
@@ -314,10 +312,7 @@ export function createAutomationEngine(
           tenantId: event.tenantId,
         };
 
-        executionLogs.unshift(executionLog);
-        if (executionLogs.length > maxLogs) {
-          executionLogs.pop();
-        }
+        runStore.record(executionLog);
 
         results.push(executionLog);
       }

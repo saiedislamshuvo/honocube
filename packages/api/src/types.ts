@@ -1091,18 +1091,6 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
     keepAliveIntervalMs?: number;
   };
   eventBus?: EventBus;
-  automation?: {
-    enabled?: boolean;
-    rules?: any[];
-    actionHandlers?: Record<string, any>;
-    recordCreator?: (
-      collection: string,
-      data: Record<string, unknown>
-    ) => Promise<any> | any;
-    fetch?: typeof fetch;
-    authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
-  };
-  automationEngine?: any;
   impersonation?: AppImpersonationConfig<Env, AppContext>;
   impersonationManager?: ImpersonationManager;
   domains?: AppDomainConfig<Env, AppContext> | DomainManager;
