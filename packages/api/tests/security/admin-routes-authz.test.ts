@@ -39,21 +39,32 @@ describe("Admin routes run the feature authorize hook (Issue #220)", () => {
   // are guarded by its own `authorize` option — covered in
   // packages/webhooks/tests (RFC 0003 Phase 3.2).
 
-  it("allows access when the hook returns true", async () => {
+  // NOTE: /domains routes now come from the @honocube/domains feature —
+  // covered in packages/domains/tests (RFC 0003 Phase 3.9).
+
+  it("guards the factory impersonation route with its authorize hook", async () => {
     const app = defineApi({} as any, {
-      domains: { authorize: allow },
+      impersonation: { authorize: deny },
     } as any);
 
-    const list = await app.request("/domains");
-    expect(list.status).toBe(200);
+    const res = await app.request("/impersonate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ targetUserId: "u1" }),
+    });
+    expect(res.status).toBe(403);
   });
 
-  it("keeps routes reachable when no hook is configured (existing behaviour)", async () => {
+  it("allows access when the hook returns true", async () => {
     const app = defineApi({} as any, {
-      domains: {},
+      impersonation: { authorize: allow },
     } as any);
 
-    const list = await app.request("/domains");
-    expect(list.status).toBe(200);
+    const res = await app.request("/impersonate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ targetUserId: "u1", originalUser: { id: "admin", name: "Admin" } }),
+    });
+    expect(res.status).not.toBe(403);
   });
 });

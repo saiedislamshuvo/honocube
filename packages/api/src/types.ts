@@ -2,7 +2,7 @@ import type { Context, MiddlewareHandler, Hono } from "hono";
 import type { MergeSchemaPath, Schema } from "hono/types";
 import type { DatabaseAdapter, DatabaseStrategy } from "./adapters/base.js";
 import type { ImpersonationManager, ImpersonationSession } from "./impersonation/manager.js";
-import type { DomainManager, DomainMapping, DomainType } from "./domains/manager.js";
+import type { DomainManager, DomainMapping, DomainType } from "@honocube/contracts";
 
 // Shared contracts live in @honocube/contracts (RFC 0003 Phase 2.1). The
 // names below are re-exported here — their one api-side re-export home — so
@@ -282,9 +282,10 @@ export interface TenancyConfig<
   hierarchy?: TenancyHierarchyConfig<Env, AppContext>;
 
   /**
-   * Domain manager or domain configuration for host-based multi-tenant routing.
+   * Domain manager for host-based multi-tenant routing (create it with
+   * `@honocube/domains` — the kernel consumes it as a port).
    */
-  domains?: AppDomainConfig<Env, AppContext> | DomainManager;
+  domains?: DomainManager;
   domainManager?: DomainManager;
 }
 
@@ -1092,35 +1093,14 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
   eventBus?: EventBus;
   impersonation?: AppImpersonationConfig<Env, AppContext>;
   impersonationManager?: ImpersonationManager;
-  domains?: AppDomainConfig<Env, AppContext> | DomainManager;
-  domainManager?: DomainManager;
   /**
    * Optional feature packages (audit, webhooks, …) — the kernel mounts their
    * routes and fans mutation events out to their sinks. (RFC 0003 Phase 3.)
    */
   features?: Feature[];
 }
-
 
-export interface AppDomainConfig<
-  Env extends Record<string, unknown> = Record<string, unknown>,
-  AppContext = any
-> {
-  enabled?: boolean;
-  rootDomain?: string;
-  cnameTarget?: string;
-  reservedSubdomains?: string[];
-  initialDomains?: DomainMapping[];
-  verifyDns?: (
-    domain: string,
-    token: string,
-    type: DomainType
-  ) => Promise<{ verified: boolean; error?: string }> | { verified: boolean; error?: string };
-  authorize?: (
-    c: Context<{ Bindings: Env }>,
-    appContext: AppContext
-  ) => boolean | Promise<boolean>;
-}
+
 
 export interface AppImpersonationConfig<
   Env extends Record<string, unknown> = Record<string, unknown>,
