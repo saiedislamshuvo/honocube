@@ -19,20 +19,9 @@ describe("Admin routes run the feature authorize hook (Issue #220)", () => {
       body: JSON.stringify(body),
     }) as RequestInit;
 
-  it("guards the audit-log routes, including injection and clearing", async () => {
-    const app = defineApi({} as any, {
-      audit: { authorize: deny },
-    } as any);
-
-    for (const [path, init] of [
-      ["/audit-logs", postJson("/audit-logs", { action: "create" })],
-      ["/audit-logs/clear", postJson("/audit-logs/clear")],
-      ["/audit-logs", { method: "GET" } as RequestInit],
-    ] as const) {
-      const res = await app.request(path, init as any);
-      expect(res.status, `${path} must be guarded`).toBe(403);
-    }
-  });
+  // NOTE: /audit-logs routes now come from the @honocube/audit feature and are
+  // guarded by its own `authorize` option — covered in packages/audit/tests
+  // (RFC 0003 Phase 3.1).
 
   it("guards the notification and notification-rules routes", async () => {
     const app = defineApi({} as any, {
@@ -80,22 +69,19 @@ describe("Admin routes run the feature authorize hook (Issue #220)", () => {
 
   it("allows access when the hook returns true", async () => {
     const app = defineApi({} as any, {
-      audit: { authorize: allow },
       webhooks: { authorize: allow },
     } as any);
 
-    const audit = await app.request("/audit-logs");
-    expect(audit.status).toBe(200);
     const hooks = await app.request("/webhooks");
     expect(hooks.status).toBe(200);
   });
 
   it("keeps routes reachable when no hook is configured (existing behaviour)", async () => {
     const app = defineApi({} as any, {
-      audit: {},
+      webhooks: {},
     } as any);
 
-    const audit = await app.request("/audit-logs");
-    expect(audit.status).toBe(200);
+    const hooks = await app.request("/webhooks");
+    expect(hooks.status).toBe(200);
   });
 });

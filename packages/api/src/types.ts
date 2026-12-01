@@ -30,9 +30,13 @@ import type {
   WebhookEndpointConfig,
   WebhookEndpoint,
   WebhookDeliveryRecord,
+  Feature,
+  FeatureContext,
 } from "@honocube/contracts";
 
 export type {
+  Feature,
+  FeatureContext,
   RealtimeEvent,
   AppCache,
   RateLimitResult,
@@ -981,20 +985,6 @@ export interface AppAuditConfig<
   AppContext = any
 > {
   /**
-   * Database table used to store audit log entries.
-   */
-  table?: any;
-
-  /**
-   * Custom sink / handler to persist or dispatch audit entries.
-   */
-  store?: (
-    entry: AuditEntry<AppContext>,
-    c: Context<{ Bindings: Env }>,
-    appContext: AppContext
-  ) => Promise<void> | void;
-
-  /**
    * Resolves the actor identifier from the application context.
    * Defaults to checking appContext.userId ?? appContext.user?.id ?? appContext.actorId.
    */
@@ -1208,6 +1198,11 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
   currency?: AppCurrencyConfig<Env, AppContext> | CurrencyManager;
   currencyManager?: CurrencyManager;
   webhookManager?: WebhookManager;
+  /**
+   * Optional feature packages (audit, webhooks, …) — the kernel mounts their
+   * routes and fans mutation events out to their sinks. (RFC 0003 Phase 3.)
+   */
+  features?: Feature[];
 }
 
 export interface AppCurrencyConfig<

@@ -20,7 +20,7 @@ import { createNotificationEngine } from "../notifications/engine.js";
 import { createCustomFieldsStore, validateCustomFields } from "../custom-fields/store.js";
 import { createAutomationEngine } from "../automation/engine.js";
 import { createWebhookManager, type WebhookManager } from "../webhooks/manager.js";
-import { createAuditManager, type AuditManager } from "../audit/manager.js";
+import type { Feature } from "@honocube/contracts";
 import { createImpersonationManager, type ImpersonationManager } from "../impersonation/manager.js";
 import { createDomainManager, type DomainManager } from "../domains/manager.js";
 import { createCurrencyManager, type CurrencyManager } from "../currency/manager.js";
@@ -214,6 +214,9 @@ export function createApp<Env extends Record<string, unknown> = Record<string, u
         if (!(finalOpts as any).webhookManager && appConfig.webhookManager) {
           (finalOpts as any).webhookManager = appConfig.webhookManager;
         }
+        if (!(finalOpts as any).features && appConfig.features) {
+          (finalOpts as any).features = appConfig.features;
+        }
         if (!(finalOpts as any).webhooks && (appConfig as any).webhooks) {
           (finalOpts as any).webhooks = (appConfig as any).webhooks;
         }
@@ -223,6 +226,8 @@ export function createApp<Env extends Record<string, unknown> = Record<string, u
           domainManager: appConfig.domainManager,
           currencyManager: appConfig.currencyManager,
           webhookManager: appConfig.webhookManager,
+          webhooks: (appConfig as any).webhooks,
+          features: appConfig.features,
         } as any as V;
       }
       return defineApi<Env, TResources, V>(resources, finalOpts);
@@ -415,17 +420,28 @@ export function defineResource<
   (config as any).versionControl = versionControl;
 
   const methods = new Set(config.methods ?? ["list", "detail", "create", "update", "delete"]);
-  // Audit Configuration Resolution
-  const isAuditEnabled = Boolean(
-    config.audit === true ||
-    (typeof config.audit === "object" && config.audit.enabled !== false) ||
-    (config.audit === undefined &&
-      (Boolean(globalConfig?.audit?.table || globalConfig?.audit?.store) ||
-       Boolean((globalConfig as any)?.auditManager) ||
-       Boolean((globalConfig?.audit as any)?.manager) ||
-       (globalConfig as any)?.audit === true ||
-       Boolean((globalConfig?.audit as any)?.enabled !== false)))
-  );
+  // Audit Configuration Resolution — the kernel computes the entry (diffs,
+  // masking, actor) and fans it out to features' auditSink (RFC 0003 Phase
+  // 3.1). Persistence lives in @honocube/audit or a custom feature.
+  // Sinks resolve at call time: createApp features arrive via globalConfig,
+  // and defineApi attaches its features to the resource config afterwards.
+  const getAuditFeatures = (): Feature[] => {
+    // The same feature instance may arrive via createApp (globalConfig) and
+    // via the defineApi resConfig attach — dedupe by identity.
+    const all = new Set<Feature>([
+      ...((globalConfig?.features as Feature[] | undefined) ?? []),
+      ...(((config as any).features as Feature[] | undefined) ?? []),
+    ]);
+    return [...all].filter((f) => typeof f.auditSink === "function");
+  };
+
+  const isAuditEnabled = () =>
+    Boolean(
+      config.audit === true ||
+        (typeof config.audit === "object" && config.audit.enabled !== false) ||
+        (config.audit === undefined &&
+          (getAuditFeatures().length > 0 || Boolean(globalConfig?.audit)))
+    );
 
   const auditConfigObj = typeof config.audit === "object" ? config.audit : undefined;
 
@@ -446,7 +462,7 @@ export function defineResource<
       (typeof config.audit === "object" && config.audit.enabled === false);
     if (isExplicitlyDisabled) return false;
 
-    const enabled = isAuditEnabled || Boolean((config as any)?.auditManager);
+    const enabled = isAuditEnabled();
     return enabled && allowedAuditActions.has(action);
   };
 
@@ -504,38 +520,10 @@ export function defineResource<
           }
         }
 
-        const mgr =
-          (config as any)?.auditManager ||
-          (c as any)?.get?.("auditManager") ||
-          (globalConfig as any)?.auditManager ||
-          (globalConfig?.audit as any)?.manager ||
-          (appContext as any)?.auditManager;
-
-        if (mgr && typeof mgr.record === "function") {
-          mgr.record(entry);
-        }
-
-        if (globalConfig?.audit?.store) {
-          await globalConfig.audit.store(entry, c as any, appContext);
-        }
-
-        if (globalConfig?.audit?.table) {
-          const adapter = getAdapter(c);
-          const auditPayload: Record<string, any> = {
-            resource: entry.resource,
-            recordId: String(entry.recordId),
-            action: entry.action,
-            actorId: entry.actorId !== null && entry.actorId !== undefined ? String(entry.actorId) : null,
-            tenantId: entry.tenantId !== null && entry.tenantId !== undefined ? String(entry.tenantId) : null,
-            diff: entry.diff ? JSON.stringify(entry.diff) : null,
-            oldData: entry.oldData ? JSON.stringify(entry.oldData) : null,
-            newData: entry.newData ? JSON.stringify(entry.newData) : null,
-            metadata: entry.metadata ? JSON.stringify(entry.metadata) : null,
-            ip: entry.ip ?? null,
-            userAgent: entry.userAgent ?? null,
-            timestamp: entry.timestamp,
-          };
-          await adapter.insert(globalConfig.audit.table, auditPayload);
+        // One seam: fan the entry out to registered features. Persistence is
+        // entirely the feature's concern (RFC 0002 P1 — kernel owns no schema).
+        for (const feature of getAuditFeatures()) {
+          await feature.auditSink!(entry);
         }
       } catch (err) {
         if (globalConfig?.logger?.error) {
@@ -5813,6 +5801,31 @@ export function defineApi<
     };
   };
 
+  // Feature mount seam (RFC 0003 Phase 3): optional packages register their
+  // routes and sinks here. Nothing is mounted unless a feature is passed
+  // (createApp forwards `features` through its defineApi options).
+  const features: Feature[] = (versionOrOptions as any)?.features ?? [];
+  for (const feature of features) {
+    feature.register({
+      app: api,
+      eventBus,
+      resources: resources as Record<string, any>,
+    });
+  }
+  if (features.length > 0) {
+    // Make the sinks visible to resources built standalone (the same
+    // call-time config lookup the old audit manager used).
+    for (const resourceApp of Object.values(resources)) {
+      const resConfig = (resourceApp as any)[RESOURCE_CONFIG];
+      if (resConfig) {
+        (resConfig as any).features = [
+          ...(((resConfig as any).features as Feature[] | undefined) ?? []),
+          ...features,
+        ];
+      }
+    }
+  }
+
   // Event-Driven Notification Engine & Endpoints (Issue #140)
   const notificationEngineOpt = (versionOrOptions as any)?.notificationEngine;
   const notificationsConfig = (versionOrOptions as any)?.notifications;
@@ -6259,103 +6272,6 @@ export function defineApi<
     });
   }
 
-  // Comprehensive Activity Logging & Mutation Audit Trail (Issue #144)
-  const auditManagerOpt = (versionOrOptions as any)?.auditManager;
-  const auditConfig = (versionOrOptions as any)?.audit;
-  const shouldEnableAudit = Boolean(
-    auditManagerOpt ||
-    auditConfig !== false
-  );
-
-  let auditManager: AuditManager | undefined = auditManagerOpt;
-  if (!auditManager && shouldEnableAudit) {
-    auditManager = createAuditManager({
-      maxLogSize: auditConfig?.maxLogSize,
-    });
-  }
-
-  if (auditManager) {
-    (api as any).auditManager = auditManager;
-
-    // Attach auditManager to all resource apps & configs so mutations are recorded
-    for (const resourceApp of Object.values(resources)) {
-      (resourceApp as any).auditManager = auditManager;
-      const resConfig = (resourceApp as any)[RESOURCE_CONFIG];
-      if (resConfig) {
-        (resConfig as any).auditManager = auditManager;
-      }
-    }
-
-    const auditLogsGuard = adminGuard(auditConfig, "audit logs");
-    api.use("/audit-logs", auditLogsGuard);
-    api.use("/audit-logs/*", auditLogsGuard);
-
-    // GET /audit-logs
-    api.get("/audit-logs", (c) => {
-      const resource = c.req.query("resource");
-      const recordId = c.req.query("recordId");
-      const action = c.req.query("action");
-      const actorId = c.req.query("actorId");
-      const tenantId = (c as any).get?.("tenantId") || c.req.query("tenantId");
-      const limit = c.req.query("limit") ? Number(c.req.query("limit")) : 50;
-      const entries = auditManager!.getEntries({
-        resource,
-        recordId,
-        action,
-        actorId,
-        tenantId,
-        limit,
-      });
-      return c.json({ data: entries });
-    });
-
-    // GET /audit-logs/resource/:resource/:recordId
-    api.get("/audit-logs/resource/:resource/:recordId", (c) => {
-      const resource = c.req.param("resource");
-      const recordId = c.req.param("recordId");
-      const trail = auditManager!.getRecordTrail(resource, recordId);
-      return c.json({ data: trail });
-    });
-
-    // GET /audit-logs/:id
-    api.get("/audit-logs/:id", (c) => {
-      const id = c.req.param("id");
-      const entry = auditManager!.getEntry(id);
-      if (!entry) {
-        return c.json({ error: "Audit log entry not found" }, 404);
-      }
-      return c.json({ data: entry });
-    });
-
-    // POST /audit-logs
-    api.post("/audit-logs", async (c) => {
-      const body = await c.req.json();
-      if (!body.resource || !body.action) {
-        return c.json({ error: "resource and action are required" }, 400);
-      }
-      const tenantId = (c as any).get?.("tenantId") || body.tenantId;
-      const ip =
-        c.req.header("x-forwarded-for") ||
-        c.req.header("cf-connecting-ip") ||
-        null;
-      const userAgent = c.req.header("user-agent") || null;
-      const recorded = auditManager!.record({
-        recordId: "manual",
-        ...body,
-        tenantId,
-        ip: body.ip ?? ip,
-        userAgent: body.userAgent ?? userAgent,
-      });
-      return c.json({ data: recorded }, 201);
-    });
-
-    // POST /audit-logs/clear
-    api.post("/audit-logs/clear", (c) => {
-      auditManager!.clear();
-      return c.json({ success: true });
-    });
-  }
-
   // Superadmin User & Tenant Impersonation (Issue #146)
   const impersonationManagerOpt = (versionOrOptions as any)?.impersonationManager;
   const impersonationConfig = (versionOrOptions as any)?.impersonation;
@@ -6789,9 +6705,6 @@ export function defineApi<
     }
     if (webhookManager) {
       (versionedApi as any).webhookManager = webhookManager;
-    }
-    if (auditManager) {
-      (versionedApi as any).auditManager = auditManager;
     }
     if (impersonationManager) {
       (versionedApi as any).impersonationManager = impersonationManager;

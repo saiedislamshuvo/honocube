@@ -1,0 +1,93 @@
+{
+  "name": "@honocube/audit",
+  "version": "0.1.0",
+  "description": "Activity logging and mutation audit trail for HonoCube — port-first, opt-in, zero schema imposed by the kernel.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./schema/sqlite": {
+      "types": "./dist/schema/sqlite.d.ts",
+      "import": "./dist/schema/sqlite.js",
+      "default": "./dist/schema/sqlite.js"
+    },
+    "./schema/postgres": {
+      "types": "./dist/schema/postgres.d.ts",
+      "import": "./dist/schema/postgres.js",
+      "default": "./dist/schema/postgres.js"
+    },
+    "./schema/mysql": {
+      "types": "./dist/schema/mysql.d.ts",
+      "import": "./dist/schema/mysql.js",
+      "default": "./dist/schema/mysql.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "schema",
+    "LICENSE",
+    "README.md",
+    "package.json"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/saiedislamshuvo/honocube.git",
+    "directory": "packages/audit"
+  },
+  "homepage": "https://honocube.com",
+  "bugs": {
+    "url": "https://github.com/saiedislamshuvo/honocube/issues"
+  },
+  "keywords": [
+    "honocube",
+    "audit",
+    "activity-log",
+    "headless"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "tsc",
+    "check-types": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@honocube/contracts": "*"
+  },
+  "peerDependencies": {
+    "drizzle-orm": ">=0.45.0"
+  },
+  "peerDependenciesMeta": {
+    "drizzle-orm": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@honocube/api": "*",
+    "@libsql/client": "^0.18.0",
+    "@repo/eslint-config": "*",
+    "@repo/typescript-config": "*",
+    "@types/node": "^22.13.9",
+    "@vitest/coverage-v8": "^5.0.5",
+    "drizzle-orm": "^0.45.2",
+    "eslint": "^9.39.1",
+    "typescript": "6.0.3",
+    "vite": "^8.3.5",
+    "vitest": "^5.0.5",
+    "zod": "^4.0.0"
+  }
+}
