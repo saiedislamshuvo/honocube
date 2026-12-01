@@ -4,74 +4,30 @@
  * domain ownership verification, and SSL status tracking.
  */
 
-export type DomainType = "subdomain" | "custom_domain";
-export type DomainStatus = "pending" | "verified" | "active" | "failed";
-export type SslStatus = "provisioning" | "active" | "failed" | "expired";
+// Domain contracts and helpers live in @honocube/contracts (RFC 0003 Phase
+// 2.1); re-exported so the public @honocube/api surface is unchanged.
+import type {
+  DomainType,
+  DomainStatus,
+  SslStatus,
+  DnsRecordInstruction,
+  DomainMapping,
+  DomainManagerOptions,
+  DomainResolution,
+  DomainManager,
+} from "@honocube/contracts";
 
-export interface DnsRecordInstruction {
-  type: "CNAME" | "TXT" | "A";
-  name: string;
-  value: string;
-  status: "valid" | "pending" | "missing";
-  description?: string;
-}
+export type {
+  DomainType,
+  DomainStatus,
+  SslStatus,
+  DnsRecordInstruction,
+  DomainMapping,
+  DomainManagerOptions,
+  DomainResolution,
+  DomainManager,
+} from "@honocube/contracts";
 
-export interface DomainMapping {
-  id: string;
-  tenantId: string | number;
-  domain: string; // e.g. "acme.honocube.app" or "portal.acme.com"
-  type: DomainType;
-  status: DomainStatus;
-  isPrimary: boolean;
-  verificationToken: string;
-  dnsRecords: DnsRecordInstruction[];
-  sslStatus: SslStatus;
-  verifiedAt?: string;
-  createdAt: string;
-  updatedAt: string;
-  error?: string;
-}
-
-export interface DomainManagerOptions {
-  rootDomain?: string; // e.g. "honocube.app" or "localhost"
-  cnameTarget?: string; // e.g. "cname.honocube.app"
-  reservedSubdomains?: string[];
-  initialDomains?: DomainMapping[];
-  verifyDns?: (
-    domain: string,
-    token: string,
-    type: DomainType
-  ) => Promise<{ verified: boolean; error?: string }> | { verified: boolean; error?: string };
-  authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
-}
-
-export interface DomainResolution {
-  tenantId: string | number | null;
-  type: DomainType | "root" | "unknown";
-  domain: string;
-  subdomain?: string;
-  mapping?: DomainMapping;
-}
-
-export interface DomainManager {
-  registerDomain: (params: {
-    tenantId: string | number;
-    domain: string;
-    isPrimary?: boolean;
-    type?: DomainType;
-  }) => DomainMapping;
-  getDomain: (domainOrId: string) => DomainMapping | undefined;
-  listDomains: (tenantId?: string | number) => DomainMapping[];
-  verifyDomain: (
-    domainOrId: string
-  ) => Promise<{ verified: boolean; mapping: DomainMapping; error?: string }>;
-  removeDomain: (domainOrId: string) => boolean;
-  setPrimaryDomain: (tenantId: string | number, domainOrId: string) => DomainMapping | undefined;
-  resolveTenantFromHost: (host: string) => Promise<DomainResolution>;
-  extractSubdomain: (host: string) => string | null;
-  isReservedSubdomain: (subdomain: string) => boolean;
-  clear: () => void;
-}
 
 export const DEFAULT_RESERVED_SUBDOMAINS = [
   "www",

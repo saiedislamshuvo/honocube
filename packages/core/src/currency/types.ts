@@ -2,7 +2,7 @@
  * Multi-Currency Management & Foreign Exchange Rate Conversion (Issue #152).
  *
  * Re-export shim: the single definitions (types, constants, and the pure
- * conversion/formatting algorithms) live in `@honocube/api`'s currency module.
+ * conversion/formatting algorithms) live in `@honocube/contracts`'s currency module.
  * This file keeps the `@honocube/core` public surface unchanged.
  *
  * (RFC 0003 Phase 1.4 — Phase 2 moves shared types to `@honocube/contracts`.)
@@ -16,7 +16,7 @@ export {
   getExchangeRate,
   formatMoney,
   convertCurrency,
-} from "@honocube/api";
+} from "@honocube/contracts";
 
 export type {
   CurrencyDefinition,
@@ -25,4 +25,4 @@ export type {
   CurrencyFormatOptions,
   ConversionResult,
   CurrencyManagerConfig,
-} from "@honocube/api";
+} from "@honocube/contracts";

@@ -63,6 +63,9 @@
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run"
   },
+  "dependencies": {
+    "@honocube/contracts": "*"
+  },
   "peerDependencies": {
     "drizzle-orm": ">=0.45.0",
     "hono": ">=4.0.0",

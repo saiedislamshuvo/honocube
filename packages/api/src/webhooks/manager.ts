@@ -11,47 +11,17 @@ import type {
   OutboxRecord,
 } from "../types.js";
 
-export interface WebhookDeliveryFilter {
-  endpointUrl?: string;
-  event?: string;
-  status?: "all" | "success" | "failure";
-  limit?: number;
-  tenantId?: string;
-}
+export type {
+  WebhookDeliveryFilter,
+  WebhookManagerOptions,
+  WebhookManager,
+} from "@honocube/contracts";
 
-export interface WebhookManagerOptions {
-  initialEndpoints?: WebhookEndpoint[];
-  maxLogSize?: number;
-  eventBus?: EventBus;
-  fetchFn?: typeof fetch;
-  maxAttempts?: number;
-  retryBackoffMs?: number;
-}
-
-export interface WebhookManager {
-  getEndpoints: (tenantId?: string) => WebhookEndpoint[];
-  getEndpoint: (id: string) => WebhookEndpoint | undefined;
-  registerEndpoint: (endpoint: WebhookEndpoint) => WebhookEndpoint;
-  updateEndpoint: (id: string, updates: Partial<WebhookEndpoint>) => WebhookEndpoint | undefined;
-  deleteEndpoint: (id: string) => boolean;
-  getDeliveries: (filter?: WebhookDeliveryFilter) => WebhookDeliveryRecord[];
-  getDelivery: (id: string) => WebhookDeliveryRecord | undefined;
-  recordDelivery: (delivery: WebhookDeliveryRecord) => void;
-  clearDeliveries: () => void;
-  testEndpoint: (
-    endpoint: Partial<WebhookEndpoint> & { url: string; secret: string },
-    eventName?: string,
-    payload?: any
-  ) => Promise<WebhookDeliveryRecord>;
-  retryDelivery: (deliveryId: string) => Promise<WebhookDeliveryRecord | null>;
-  dispatch: (event: {
-    event: string;
-    resource?: string;
-    recordId?: string | number;
-    payload?: any;
-    tenantId?: string;
-  }) => Promise<WebhookDeliveryRecord[]>;
-}
+import type {
+  WebhookDeliveryFilter,
+  WebhookManagerOptions,
+  WebhookManager,
+} from "@honocube/contracts";
 
 export function generateWebhookSecret(prefix = "whsec_"): string {
   if (typeof crypto !== "undefined" && crypto.getRandomValues) {

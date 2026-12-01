@@ -8,7 +8,7 @@ import type { AvailableTransition } from "../workflow/types.js";
 import type { InAppNotification, NotificationRule } from "../notifications/rules.js";
 import type { CustomFieldDefinition } from "../custom-fields/runtime.js";
 import type { AutomationRule, AutomationExecutionResult } from "../automation/index.js";
-import type { WebhookEndpoint, WebhookDeliveryRecord, AuditEntry, DomainMapping } from "@honocube/api";
+import type { WebhookEndpoint, WebhookDeliveryRecord, AuditEntry, DomainMapping } from "@honocube/contracts";
 import type { NavigationMenuConfig } from "../navigation/menu.js";
 import type { ImpersonationSession } from "../impersonation/types.js";
 import type { ShellTenant } from "../shell/types.js";

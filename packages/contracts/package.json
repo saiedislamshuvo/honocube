@@ -1,0 +1,59 @@
+{
+  "name": "@honocube/contracts",
+  "version": "2.0.2",
+  "description": "Shared types, ports and pure helpers for HonoCube — the one definition site consumed by @honocube/api and @honocube/core.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md",
+    "package.json"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/saiedislamshuvo/honocube.git",
+    "directory": "packages/contracts"
+  },
+  "homepage": "https://honocube.com",
+  "bugs": {
+    "url": "https://github.com/saiedislamshuvo/honocube/issues"
+  },
+  "keywords": [
+    "honocube",
+    "contracts",
+    "types",
+    "ports",
+    "headless"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "tsc",
+    "check-types": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0"
+  },
+  "devDependencies": {
+    "@repo/eslint-config": "*",
+    "@repo/typescript-config": "*",
+    "@types/node": "^22.13.9",
+    "eslint": "^9.39.1",
+    "typescript": "6.0.3"
+  }
+}

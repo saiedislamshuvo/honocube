@@ -1,37 +1,19 @@
-export type CustomFieldType =
-  | "text"
-  | "number"
-  | "date"
-  | "boolean"
-  | "select"
-  | "textarea";
+// Custom-field contracts and the pure validator live in @honocube/contracts
+// (RFC 0003 Phase 2.1); re-exported so the public @honocube/api surface is
+// unchanged.
+import type {
+  CustomFieldType,
+  CustomFieldDefinition,
+  CustomFieldsStore,
+} from "@honocube/contracts";
 
-export interface CustomFieldDefinition {
-  id: string;
-  collection: string; // Target collection name, e.g. "orders", "customers"
-  name: string; // Machine identifier, e.g. "warrantyMonths", "serialNumber"
-  label: string; // Human label, e.g. "Warranty Months"
-  type: CustomFieldType;
-  options?: string[]; // Allowed options for "select" type
-  defaultValue?: any;
-  placeholder?: string;
-  description?: string;
-  required?: boolean;
-  position?: number;
-  tenantId?: string;
-}
+export type {
+  CustomFieldType,
+  CustomFieldDefinition,
+  CustomFieldsStore,
+} from "@honocube/contracts";
 
-export interface CustomFieldsStore {
-  list(collection?: string, tenantId?: string): CustomFieldDefinition[];
-  get(id: string): CustomFieldDefinition | undefined;
-  create(definition: CustomFieldDefinition): CustomFieldDefinition;
-  update(
-    id: string,
-    updates: Partial<CustomFieldDefinition>
-  ): CustomFieldDefinition | undefined;
-  delete(id: string): boolean;
-  clear(): void;
-}
+export { validateCustomFields } from "@honocube/contracts";
 
 /**
  * Creates an in-memory storage manager for runtime custom field definitions.
@@ -88,75 +70,5 @@ export function createCustomFieldsStore(
     clear() {
       store.clear();
     },
-  };
-}
-
-/**
- * Validates a map of custom field values against custom field definitions.
- */
-export function validateCustomFields(
-  definitions: CustomFieldDefinition[],
-  values: Record<string, any> = {}
-): { valid: boolean; errors: Record<string, string> } {
-  const errors: Record<string, string> = {};
-
-  for (const def of definitions) {
-    const val = values[def.name];
-
-    // 1. Required check
-    if (def.required) {
-      if (val === undefined || val === null || val === "") {
-        errors[def.name] = `${def.label} is required.`;
-        continue;
-      }
-    }
-
-    if (val === undefined || val === null || val === "") {
-      continue;
-    }
-
-    // 2. Type checks
-    switch (def.type) {
-      case "number": {
-        const num = Number(val);
-        if (isNaN(num)) {
-          errors[def.name] = `${def.label} must be a valid number.`;
-        }
-        break;
-      }
-
-      case "date": {
-        const d = new Date(val);
-        if (isNaN(d.getTime())) {
-          errors[def.name] = `${def.label} must be a valid date.`;
-        }
-        break;
-      }
-
-      case "boolean": {
-        if (typeof val !== "boolean" && val !== "true" && val !== "false" && val !== 0 && val !== 1) {
-          errors[def.name] = `${def.label} must be a boolean.`;
-        }
-        break;
-      }
-
-      case "select": {
-        if (def.options && def.options.length > 0) {
-          const strVal = String(val);
-          if (!def.options.includes(strVal)) {
-            errors[def.name] = `${def.label} must be one of: ${def.options.join(", ")}.`;
-          }
-        }
-        break;
-      }
-
-      default:
-        break;
-    }
-  }
-
-  return {
-    valid: Object.keys(errors).length === 0,
-    errors,
   };
 }

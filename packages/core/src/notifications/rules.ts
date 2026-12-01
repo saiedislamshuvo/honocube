@@ -5,7 +5,7 @@ export {
   evaluateRule,
   renderNotification,
   formatRelativeTime,
-} from "@honocube/api";
+} from "@honocube/contracts";
 
 export type {
   NotificationSeverity,
@@ -17,4 +17,4 @@ export type {
   NotificationRule,
   InAppNotification,
   DispatchedNotification,
-} from "@honocube/api";
+} from "@honocube/contracts";

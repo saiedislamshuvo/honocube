@@ -6,6 +6,54 @@ import type { DomainManager, DomainMapping, DomainType } from "./domains/manager
 import type { CurrencyManager, CurrencyManagerConfig } from "./currency/manager.js";
 import type { WebhookManager } from "./webhooks/manager.js";
 
+// Shared contracts live in @honocube/contracts (RFC 0003 Phase 2.1). The
+// names below are re-exported here — their one api-side re-export home — so
+// `export * from "./types.js"` keeps the public surface unchanged. Imported
+// as well because the api-only interfaces below reference them.
+import type {
+  RealtimeEvent,
+  AppCache,
+  RateLimitResult,
+  RateLimitStore,
+  RateLimiter,
+  AppStorage,
+  IdempotencyResponse,
+  IdempotencyRecord,
+  IdempotencyStorage,
+  NamingSeriesCounter,
+  AuditFieldDiff,
+  AuditAction,
+  AuditEntry,
+  OutboxEvent,
+  OutboxStatus,
+  OutboxRecord,
+  WebhookEndpointConfig,
+  WebhookEndpoint,
+  WebhookDeliveryRecord,
+} from "@honocube/contracts";
+
+export type {
+  RealtimeEvent,
+  AppCache,
+  RateLimitResult,
+  RateLimitStore,
+  RateLimiter,
+  AppStorage,
+  IdempotencyResponse,
+  IdempotencyRecord,
+  IdempotencyStorage,
+  NamingSeriesCounter,
+  AuditFieldDiff,
+  AuditAction,
+  AuditEntry,
+  OutboxEvent,
+  OutboxStatus,
+  OutboxRecord,
+  WebhookEndpointConfig,
+  WebhookEndpoint,
+  WebhookDeliveryRecord,
+} from "@honocube/contracts";
+
 export type ApiErrorStatus = 400 | 401 | 403 | 404 | 409 | 412 | 422 | 429 | 500;
 
 /**
@@ -114,41 +162,6 @@ export interface AppLogger {
   debug: (message: string, ...meta: any[]) => void;
 }
 
-export interface AppCache {
-  get: (key: string) => any | Promise<any>;
-  set: (key: string, value: any, ttl?: number) => void | Promise<void>;
-  delete: (key: string) => void | Promise<void>;
-  clear: (prefix: string) => void | Promise<void>;
-}
-
-export interface RateLimitResult {
-  allowed: boolean;
-  limit: number;
-  remaining: number;
-  reset: number;
-  retryAfter?: number;
-}
-
-export interface RateLimitStore {
-  increment(
-    key: string,
-    cost: number,
-    limit: number,
-    windowMs: number
-  ): Promise<RateLimitResult> | RateLimitResult;
-  reset?(key: string): Promise<void> | void;
-  clear?(): Promise<void> | void;
-}
-
-export interface RateLimiter {
-  check: (key: string, limit: number, window: string) => boolean | Promise<boolean>;
-  increment?: (
-    key: string,
-    cost: number,
-    limit: number,
-    windowMs: number
-  ) => Promise<RateLimitResult> | RateLimitResult;
-}
 
 export interface RateLimitConfig<
   Env extends Record<string, unknown> = Record<string, unknown>,
@@ -163,11 +176,6 @@ export interface RateLimitConfig<
   cost?: (c: Context<{ Bindings: Env }>) => number;
 }
 
-export interface AppStorage {
-  upload: (file: any, options: { folder?: string; name: string }) => Promise<string>;
-  delete: (path: string) => Promise<void>;
-}
-
 export interface ResourceEvent<AppContext = any> {
   type: "create" | "update" | "delete" | "batch-update" | "batch-delete" | "import";
   resource: string;
@@ -176,16 +184,6 @@ export interface ResourceEvent<AppContext = any> {
   appContext: AppContext;
 }
 
-export interface RealtimeEvent<T = any> {
-  id: string;
-  type: "create" | "update" | "delete" | "batch-update" | "batch-delete" | "import" | "custom" | string;
-  resource: string;
-  data?: T;
-  ids?: (string | number)[];
-  tenantId?: string;
-  timestamp: number;
-  meta?: Record<string, unknown>;
-}
 
 export type EventBusSubscriber = (event: RealtimeEvent) => void;
 
@@ -407,26 +405,6 @@ export type ComputedFieldDefinition<TRecord = any, AppContext = any, TResult = a
 
 
 
-export interface IdempotencyResponse {
-  status: number;
-  headers?: Record<string, string>;
-  body: any;
-}
-
-export interface IdempotencyRecord {
-  status: "in_flight" | "completed";
-  fingerprint: string;
-  response?: IdempotencyResponse;
-  createdAt: number;
-  expiresAt: number;
-}
-
-export interface IdempotencyStorage {
-  get(key: string): Promise<IdempotencyRecord | null | undefined> | IdempotencyRecord | null | undefined;
-  set(key: string, record: IdempotencyRecord, ttlMs: number): Promise<void> | void;
-  delete?(key: string): Promise<void> | void;
-  clear?(): Promise<void> | void;
-}
 
 export interface IdempotencyConfig {
   enabled?: boolean;
@@ -698,9 +676,6 @@ export interface ResourceImportConfig<TTable = any> {
   foreignKeys?: Record<string, ResourceImportForeignKeyConfig<TTable>>;
 }
 
-export interface NamingSeriesCounter {
-  getNext: (prefix: string, tenantId?: string, tx?: any) => Promise<number> | number;
-}
 
 export interface NamingSeriesConfig<AppContext = any, _TRecord = any> {
   /**
@@ -958,36 +933,6 @@ export interface WorkflowConfig<AppContext = any, TRecord = any> {
   };
 }
 
-export interface AuditFieldDiff {
-  field: string;
-  from: unknown;
-  to: unknown;
-}
-
-export type AuditAction =
-  | "create"
-  | "update"
-  | "delete"
-  | "batch-update"
-  | "batch-delete"
-  | "transition";
-
-export interface AuditEntry<_AppContext = any> {
-  id?: string | number;
-  resource: string;
-  recordId: string | number;
-  action: AuditAction;
-  actorId?: string | number | null;
-  impersonatorId?: string | number | null;
-  tenantId?: string | number | null;
-  diff?: AuditFieldDiff[];
-  oldData?: Record<string, unknown> | null;
-  newData?: Record<string, unknown> | null;
-  metadata?: Record<string, unknown>;
-  ip?: string | null;
-  userAgent?: string | null;
-  timestamp: string;
-}
 
 export interface AuditConfig<AppContext = any, TRecord = any> {
   /**
@@ -1087,32 +1032,6 @@ export interface AppAuditConfig<
   authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
 }
 
-export type OutboxEvent =
-  | "create"
-  | "update"
-  | "delete"
-  | "batch-update"
-  | "batch-delete"
-  | "transition"
-  | string;
-
-export type OutboxStatus = "pending" | "processing" | "delivered" | "failed";
-
-export interface OutboxRecord<TPayload = any> {
-  id: string;
-  resource: string;
-  recordId: string | number;
-  event: OutboxEvent;
-  payload: TPayload;
-  headers?: Record<string, string>;
-  tenantId?: string | number | null;
-  status: OutboxStatus;
-  attempts: number;
-  lastError?: string | null;
-  nextRetryAt?: string | null;
-  createdAt: string;
-  updatedAt?: string | null;
-}
 
 export interface ResourceOutboxConfig {
   /**
@@ -1159,83 +1078,6 @@ export interface AppOutboxConfig<
   enabledByDefault?: boolean;
 }
 
-export interface WebhookEndpointConfig {
-  /**
-   * Webhook subscriber destination URL.
-   */
-  url: string;
-
-  /**
-   * Cryptographic secret key used to compute the HMAC-SHA256 signature.
-   */
-  secret: string;
-
-  /**
-   * Events to subscribe to. Supports exact matches ("orders.create", "orders.transition"),
-   * wildcards ("orders.*", "*"), or bare action names ("create", "update").
-   * Defaults to ["*"] (all events).
-   */
-  events?: string[];
-
-  /**
-   * Optional custom HTTP headers to include with the webhook POST request.
-   */
-  headers?: Record<string, string>;
-
-  /**
-   * Optional synchronous or asynchronous predicate filter. If returns false, delivery is skipped.
-   */
-  filter?: (record: OutboxRecord) => boolean | Promise<boolean>;
-
-  /**
-   * Whether this endpoint is temporarily disabled.
-   */
-  disabled?: boolean;
-}
-
-/**
- * A registered webhook endpoint: the dispatch configuration plus registry
- * metadata. This is the single endpoint type for both the outbox pipeline
- * (via `toWebhookEndpointConfig`) and the runtime endpoint registry.
- */
-export interface WebhookEndpoint extends WebhookEndpointConfig {
-  /**
-   * Stable registry identifier.
-   */
-  id: string;
-
-  /**
-   * Human-readable label.
-   */
-  name?: string;
-
-  description?: string;
-
-  /**
-   * Registry-level enabled flag (inverse of `WebhookEndpointConfig.disabled`,
-   * which is the dispatch-level view).
-   */
-  enabled: boolean;
-
-  createdAt?: string;
-  updatedAt?: string;
-  tenantId?: string;
-}
-
-export interface WebhookDeliveryRecord {
-  id: string;
-  outboxId?: string;
-  endpointUrl: string;
-  event: string;
-  attempt: number;
-  statusCode?: number | null;
-  durationMs: number;
-  error?: string | null;
-  requestHeaders?: Record<string, string>;
-  requestPayload?: any;
-  responseBody?: string | null;
-  timestamp: string;
-}
 
 export interface AppWebhookConfig<
   Env extends Record<string, unknown> = Record<string, unknown>,

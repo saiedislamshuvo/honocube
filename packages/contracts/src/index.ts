@@ -1,0 +1,20 @@
+/**
+ * @honocube/contracts — the one definition site for types, ports and pure
+ * helpers shared by `@honocube/api` and `@honocube/core`.
+ *
+ * Zero dependencies, zero state. (RFC 0002 P1/P2, RFC 0003 Phase 2.1.)
+ */
+
+export * from "./errors.js";
+export * from "./realtime.js";
+export * from "./ports.js";
+export * from "./outbox.js";
+export * from "./audit.js";
+export * from "./automation.js";
+export * from "./webhooks.js";
+export * from "./custom-fields.js";
+export * from "./domains.js";
+export * from "./currency.js";
+export * from "./template.js";
+export * from "./notifications.js";
+export * from "./impersonation.js";

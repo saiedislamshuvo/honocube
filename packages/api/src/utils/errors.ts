@@ -1,4 +1,7 @@
 import { ApiErrorStatus, StandardSchemaV1 } from "../types.js";
+import type { ErrorEnvelope } from "@honocube/contracts";
+
+export type { ErrorEnvelope } from "@honocube/contracts";
 
 export class ApiError extends Error {
   constructor(
@@ -39,15 +42,6 @@ export class ApiError extends Error {
   static internal(message = "Internal Server Error") {
     return new ApiError(500, "INTERNAL_ERROR", message);
   }
-}
-
-export interface ErrorEnvelope {
-  success: false;
-  error: {
-    code: string;
-    message: string;
-    details?: any;
-  };
 }
 
 /**

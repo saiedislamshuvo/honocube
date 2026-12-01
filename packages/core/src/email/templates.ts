@@ -4,9 +4,9 @@
  * multi-locale overrides, layouts, loops, and conditional blocks.
  */
 
-// Single copy of the lookup rule lives in @honocube/api's template util
+// Single copy of the lookup rule lives in @honocube/contracts's template util
 // (RFC 0003 Phase 1.5; Phase 2 moves shared utils to @honocube/contracts).
-import { getNestedValue } from "@honocube/api";
+import { getNestedValue } from "@honocube/contracts";
 
 export type EmailTemplateCategory =
   | "transactional"

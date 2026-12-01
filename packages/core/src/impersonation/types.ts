@@ -2,14 +2,14 @@
  * Superadmin User & Tenant Impersonation (Issue #146).
  *
  * `ImpersonationUser` and `ImpersonationSession` are re-exported from
- * `@honocube/api` (RFC 0003 Phase 1.4 — one definition site). The helpers below
+ * `@honocube/contracts` (RFC 0003 Phase 1.4 — one definition site). The helpers below
  * are client-side only and have no api counterpart.
  */
 
 import type {
   ImpersonationUser,
   ImpersonationSession,
-} from "@honocube/api";
+} from "@honocube/contracts";
 
 export type { ImpersonationUser, ImpersonationSession };
 
