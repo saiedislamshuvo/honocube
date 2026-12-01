@@ -110,8 +110,6 @@ export { WebhookDeliveriesView } from "./views/webhook-deliveries-view.js";
 export { AuditTrailView } from "./views/audit-trail-view.js";
 export { SidebarCustomizer } from "./views/sidebar-customizer.js";
 export { NavigationMenuBuilderDialog } from "./views/navigation-menu-builder-dialog.js";
-export { ImpersonationBanner } from "./shell/impersonation-banner.js";
-export { ImpersonationDialog } from "./views/impersonation-dialog.js";
 export { ForeignKeySelector } from "./views/foreign-key-selector.js";
 export { TokenPicker } from "./views/token-picker.js";
 export { EmailTemplateEditorDialog } from "./views/email-template-editor-dialog.js";

@@ -279,9 +279,7 @@ export type {
   WebhookDeliveriesViewProps,
   AuditTrailViewProps,
   NavigationMenuBuilderDialogProps,
-  SidebarCustomizerProps,
-  ImpersonationBannerProps,
-  ImpersonationDialogProps,
+  SidebarCustomizerProps,
   ForeignKeySelectorProps,
   EmailTemplateEditorDialogProps,
   EmailTemplatesManagerProps,
@@ -549,17 +547,6 @@ export type {
   NavigationMenuConfig,
 } from "./navigation/menu.js";
 
-// Superadmin User & Tenant Impersonation (Issue #146)
-export {
-  isImpersonating,
-  formatImpersonationTitle,
-} from "./impersonation/types.js";
-
-export type {
-  ImpersonationUser,
-  ImpersonationSession,
-  ImpersonationState,
-} from "./impersonation/types.js";
 
 
 // Custom Domain & Subdomain Routing (Issue #150)
