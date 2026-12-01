@@ -478,25 +478,6 @@ export type {
   MasterDataSyncResult,
 } from "./company/hierarchy.js";
 
-// Bulk ZIP Media Ingestion (Issue #139)
-export {
-  getMimeTypeFromFilename,
-  extractIdentifierFromFilename,
-  decompressDeflateRaw,
-  extractZipArchive,
-  matchMediaToRecords,
-  createMockZipArchive,
-} from "./media/zip-ingest.js";
-
-export type {
-  ZipArchiveEntry,
-  IngestedMediaEntry,
-  IdentifierPattern,
-  IdentifierExtractOptions,
-  MediaRecordMatch,
-  BulkMediaMatchResult,
-  BulkMediaIngestOptions,
-} from "./media/zip-ingest.js";
 
 // Event-Driven Notification Rules Engine & Multi-Channel Dispatch (Issue #140)
 export {
