@@ -16,7 +16,6 @@ import { createMemoryRateLimitStore, parseWindow } from "../utils/rate-limit.js"
 import { generateOpenApiSpec, renderScalarDocsHtml } from "../utils/openapi.js";
 import { createEventBus } from "../realtime/event-bus.js";
 import { createNotificationEngine } from "../notifications/engine.js";
-import { createCustomFieldsStore, validateCustomFields } from "../custom-fields/store.js";
 import { createAutomationEngine } from "../automation/engine.js";
 import type { Feature } from "@honocube/contracts";
 import { toJsonSafe } from "@honocube/contracts";
@@ -539,6 +538,27 @@ export function defineResource<
       (Boolean(globalConfig?.outbox?.sink) || getOutboxFeatures().length > 0) &&
       globalConfig?.outbox?.enabledByDefault !== false)
   );
+
+  // Write-validation seam (RFC 0003 Phase 3.3): features validate payloads
+  // before the write; a `{ valid: false }` result rejects with 422.
+  const runWriteValidation = async (data: any, action: string) => {
+    const all = new Set<Feature>([
+      ...((globalConfig?.features as Feature[] | undefined) ?? []),
+      ...(((config as any).features as Feature[] | undefined) ?? []),
+    ]);
+    for (const feature of all) {
+      if (typeof feature.validateWrite !== "function") continue;
+      const res = await feature.validateWrite(data, { resource: config.name, action });
+      if (res && res.valid === false) {
+        throw new ApiError(
+          422,
+          "WRITE_VALIDATION_FAILED",
+          "Write validation failed.",
+          res.errors
+        );
+      }
+    }
+  };
 
   const outboxConfigObj = typeof config.outbox === "object" ? config.outbox : undefined;
 
@@ -3605,6 +3625,7 @@ function buildDateBucketSql(
         
         // Sanitize write payload (FLAC)
         data = await sanitizeWritePayload(data, appContext);
+        await runWriteValidation(data, "create");
 
         // Document Workflow: Stamp initial state
         if (config.workflow) {
@@ -3925,6 +3946,7 @@ function buildDateBucketSql(
 
       // Sanitize write payload (FLAC)
       body = await sanitizeWritePayload(body, appContext, existingRecord);
+      await runWriteValidation(body, "update");
 
       let workflowAfterHook: (() => Promise<void>) | null = null;
       let workflowMatchingTransition: any = null;
@@ -5696,86 +5718,6 @@ export function defineApi<
   }
 
   // Runtime User-Defined Custom Fields (Issue #141)
-  const customFieldsStoreOpt = (versionOrOptions as any)?.customFieldsStore;
-  const customFieldsConfig = (versionOrOptions as any)?.customFields;
-  const shouldEnableCustomFields = Boolean(
-    customFieldsStoreOpt || customFieldsConfig?.enabled || customFieldsConfig?.definitions
-  );
-
-  let customFieldsStore: any = customFieldsStoreOpt;
-  if (!customFieldsStore && shouldEnableCustomFields) {
-    customFieldsStore =
-      customFieldsConfig?.store || createCustomFieldsStore(customFieldsConfig?.definitions);
-  }
-
-  if (customFieldsStore) {
-    (api as any).customFieldsStore = customFieldsStore;
-
-    const customFieldsGuard = adminGuard(customFieldsConfig, "custom fields");
-    api.use("/custom-fields", customFieldsGuard);
-    api.use("/custom-fields/*", customFieldsGuard);
-
-    // GET /custom-fields
-    api.get("/custom-fields", (c) => {
-      const collection = c.req.query("collection");
-      const tenantId = c.req.query("tenantId");
-      const items = customFieldsStore.list(collection, tenantId);
-      return c.json({ data: items, meta: { total: items.length } });
-    });
-
-    // POST /custom-fields
-    api.post("/custom-fields", async (c) => {
-      const body = await c.req.json();
-      if (!body.collection || !body.name || !body.label || !body.type) {
-        return c.json(
-          { error: "collection, name, label, and type are required" },
-          400
-        );
-      }
-      const created = customFieldsStore.create(body);
-      return c.json({ data: created }, 201);
-    });
-
-    // GET /custom-fields/:id
-    api.get("/custom-fields/:id", (c) => {
-      const id = c.req.param("id");
-      const item = customFieldsStore.get(id);
-      if (!item) {
-        return c.json({ error: "Custom field not found" }, 404);
-      }
-      return c.json({ data: item });
-    });
-
-    // PUT /custom-fields/:id
-    api.put("/custom-fields/:id", async (c) => {
-      const id = c.req.param("id");
-      const body = await c.req.json();
-      const updated = customFieldsStore.update(id, body);
-      if (!updated) {
-        return c.json({ error: "Custom field not found" }, 404);
-      }
-      return c.json({ data: updated });
-    });
-
-    // DELETE /custom-fields/:id
-    api.delete("/custom-fields/:id", (c) => {
-      const id = c.req.param("id");
-      const success = customFieldsStore.delete(id);
-      return c.json({ success });
-    });
-
-    // POST /custom-fields/validate
-    api.post("/custom-fields/validate", async (c) => {
-      const body = await c.req.json();
-      const collection = body.collection;
-      const values = body.values || {};
-      const tenantId = body.tenantId || c.req.query("tenantId");
-      const definitions = customFieldsStore.list(collection, tenantId);
-      const validation = validateCustomFields(definitions, values);
-      return c.json(validation);
-    });
-  }
-
   // Low-Code Workflow Automation Engine (Issue #142)
   const automationEngineOpt = (versionOrOptions as any)?.automationEngine;
   const automationConfig = (versionOrOptions as any)?.automation;
@@ -6299,9 +6241,6 @@ export function defineApi<
     }
     if (notificationEngine) {
       (versionedApi as any).notificationEngine = notificationEngine;
-    }
-    if (customFieldsStore) {
-      (versionedApi as any).customFieldsStore = customFieldsStore;
     }
     if (automationEngine) {
       (versionedApi as any).automationEngine = automationEngine;

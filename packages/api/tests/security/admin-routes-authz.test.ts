@@ -34,16 +34,9 @@ describe("Admin routes run the feature authorize hook (Issue #220)", () => {
     expect(addRule.status).toBe(403);
   });
 
-  it("guards the custom-fields routes", async () => {
-    const app = defineApi({} as any, {
-      customFields: { enabled: true, authorize: deny },
-    } as any);
-
-    const list = await app.request("/custom-fields");
-    expect(list.status).toBe(403);
-    const create = await app.request("/custom-fields", postJson("/custom-fields", {}));
-    expect(create.status).toBe(403);
-  });
+  // NOTE: /custom-fields routes now come from the @honocube/custom-fields
+  // feature and are guarded by its own `authorize` option — covered in
+  // packages/custom-fields/tests (RFC 0003 Phase 3.3).
 
   it("guards the automation routes", async () => {
     const app = defineApi({} as any, {
