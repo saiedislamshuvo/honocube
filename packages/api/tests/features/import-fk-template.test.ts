@@ -3,10 +3,11 @@ import { z } from "zod";
 import { createApp } from "../../src/core/factory.js";
 import { createTestDb, posts, users } from "../fixtures/db.js";
 
+import { createImportFeature } from "../../../import/src/index.js";
 describe("Declarative Import Engine: Template Generation & Foreign Key Resolution", () => {
   it("generates CSV and JSON templates via GET /import/template", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter });
+    const app = createApp({ features: [createImportFeature()], adapter });
 
     const postsResource = app.defineResource({
       name: "posts",
@@ -62,7 +63,7 @@ describe("Declarative Import Engine: Template Generation & Foreign Key Resolutio
 
   it("resolves foreign keys in POST /import/preview and POST /import/execute via relations.one", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter });
+    const app = createApp({ features: [createImportFeature()], adapter });
 
     // Seed users
     const alice: any = await adapter.insert(users, { name: "Alice Smith", email: "alice@example.com" });
@@ -133,7 +134,7 @@ describe("Declarative Import Engine: Template Generation & Foreign Key Resolutio
 
   it("supports explicit foreign key resolution rules via config.import.foreignKeys", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter });
+    const app = createApp({ features: [createImportFeature()], adapter });
 
     // Seed user with email or name
     const charlie: any = await adapter.insert(users, { name: "Charlie Brown", email: "charlie@example.com" });

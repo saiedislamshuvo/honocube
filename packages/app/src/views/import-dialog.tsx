@@ -32,17 +32,19 @@ import {
   TableCell,
 } from "@honocube/ui";
 import {
+  useApiClient,
+  toHumanLabel,
+  type Collection,
+} from "@honocube/core";
+import {
   parseCsv,
   generateCsvTemplate,
   downloadCsvFile,
   importInChunks,
-  useApiClient,
-  toHumanLabel,
-  type Collection,
   type ParsedCsvResult,
   type ImportInChunksProgress,
   type ImportInChunksSummary,
-} from "@honocube/core";
+} from "@honocube/import";
 
 export type ImportStep = "upload" | "mapping" | "preview" | "executing" | "complete";
 

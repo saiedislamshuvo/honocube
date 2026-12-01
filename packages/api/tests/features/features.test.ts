@@ -3,10 +3,11 @@ import { z } from "zod";
 import { createApp } from "../../src/core/factory.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 
+import { createImportFeature } from "../../../import/src/index.js";
 describe("Enterprise & Core Features", () => {
   it("enforces optimistic concurrency control (OCC)", async () => {
     const { adapter } = await createTestDb();
-    const { defineResource } = createApp({ adapter });
+    const { defineResource } = createApp({ features: [createImportFeature()], adapter });
 
     const postsResource = defineResource({
       name: "posts",
@@ -54,7 +55,7 @@ describe("Enterprise & Core Features", () => {
 
   it("handles soft deletes seamlessly", async () => {
     const { adapter } = await createTestDb();
-    const { defineResource } = createApp({ adapter });
+    const { defineResource } = createApp({ features: [createImportFeature()], adapter });
 
     const postsResource = defineResource({
       name: "posts",
@@ -90,7 +91,7 @@ describe("Enterprise & Core Features", () => {
 
   it("supports search (q) and advanced comparison operators", async () => {
     const { adapter } = await createTestDb();
-    const { defineResource } = createApp({ adapter });
+    const { defineResource } = createApp({ features: [createImportFeature()], adapter });
 
     const postsResource = defineResource({
       name: "posts",
@@ -150,7 +151,7 @@ describe("Enterprise & Core Features", () => {
 
   it("handles data import with row chunk limits and updates existing records", async () => {
     const { adapter } = await createTestDb();
-    const { defineResource } = createApp({ adapter });
+    const { defineResource } = createApp({ features: [createImportFeature()], adapter });
 
     const postsResource = defineResource({
       name: "posts",

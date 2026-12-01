@@ -3,10 +3,11 @@ import { z } from "zod";
 import { createApp } from "../../src/core/factory.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 
+import { createImportFeature } from "../../../import/src/index.js";
 describe("Configurable Naming Series Engine", () => {
   it("generates standard sequential series numbers on create (INV-{YYYY}-{#####})", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter });
+    const app = createApp({ features: [createImportFeature()], adapter });
 
     const currentYear = new Date().getFullYear();
 
@@ -57,7 +58,7 @@ describe("Configurable Naming Series Engine", () => {
 
   it("supports date tokens {YY}, {MM}, and {DD}", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter });
+    const app = createApp({ features: [createImportFeature()], adapter });
 
     const now = new Date();
     const YY = String(now.getFullYear()).slice(-2);
@@ -92,7 +93,7 @@ describe("Configurable Naming Series Engine", () => {
     const { adapter } = await createTestDb();
 
     let currentTenant = "tenant-A";
-    const app = createApp<{ Bindings: Record<string, unknown> }, { tenantId: string }>({
+    const app = createApp<{ Bindings: Record<string, unknown> }, { tenantId: string }>({ features: [createImportFeature()],
       adapter,
       getContext: () => ({ tenantId: currentTenant }),
       tenancy: {
@@ -153,7 +154,7 @@ describe("Configurable Naming Series Engine", () => {
 
   it("evaluates dynamic pattern function based on payload attributes", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter });
+    const app = createApp({ features: [createImportFeature()], adapter });
 
     const postsResource = app.defineResource({
       name: "posts",
@@ -197,7 +198,7 @@ describe("Configurable Naming Series Engine", () => {
 
   it("interpolates dynamic payload field placeholders like {title}", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter });
+    const app = createApp({ features: [createImportFeature()], adapter });
 
     const postsResource = app.defineResource({
       name: "posts",
@@ -225,7 +226,7 @@ describe("Configurable Naming Series Engine", () => {
 
   it("overrides client-supplied value when allowManual is false (default)", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter });
+    const app = createApp({ features: [createImportFeature()], adapter });
 
     const postsResource = app.defineResource({
       name: "posts",
@@ -259,7 +260,7 @@ describe("Configurable Naming Series Engine", () => {
 
   it("preserves client-supplied value when allowManual is true", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter });
+    const app = createApp({ features: [createImportFeature()], adapter });
 
     const postsResource = app.defineResource({
       name: "posts",
@@ -312,7 +313,7 @@ describe("Configurable Naming Series Engine", () => {
       },
     };
 
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       namingSeries: {
         counter: mockCounter,
@@ -355,7 +356,7 @@ describe("Configurable Naming Series Engine", () => {
 
   it("integrates seamlessly with slug query endpoint (GET /slug/:slug)", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter });
+    const app = createApp({ features: [createImportFeature()], adapter });
 
     const postsResource = app.defineResource({
       name: "posts",
@@ -392,7 +393,7 @@ describe("Configurable Naming Series Engine", () => {
 
   it("assigns sequential series numbers to rows during batch import", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter });
+    const app = createApp({ features: [createImportFeature()], adapter });
 
     const postsResource = app.defineResource({
       name: "posts",

@@ -57,7 +57,7 @@ export type {
   WebhookDeliveryRecord,
 } from "@honocube/contracts";
 
-export type ApiErrorStatus = 400 | 401 | 403 | 404 | 409 | 412 | 422 | 429 | 500;
+export type ApiErrorStatus = 400 | 401 | 403 | 404 | 409 | 412 | 422 | 429 | 500 | 501;
 
 /**
  * The Standard Schema interface (version 1).

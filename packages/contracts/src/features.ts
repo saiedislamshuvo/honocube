@@ -50,4 +50,37 @@ export interface Feature {
   ):
     | { valid: boolean; errors?: Record<string, string> }
     | Promise<{ valid: boolean; errors?: Record<string, string> }>;
+  /**
+   * Import-execution seam: the kernel's per-resource import routes delegate
+   * row processing here (e.g. @honocube/import's FK-resolution engine).
+   */
+  importExecutor?(ctx: {
+    c: any;
+    isPreview: boolean;
+    config: any;
+    getAdapter: (c: any) => any;
+    getContext: (c: any) => Promise<any> | any;
+    checkRateLimit: (c: any, appContext: any) => Promise<void> | void;
+    checkAccess: (appContext: any, action: string) => Promise<void> | void;
+    resolveTenancy: (c: any, appContext: any, adapter: any) => Promise<any> | any;
+    runTransaction: (c: any, fn: (tx: any) => Promise<any>) => Promise<any>;
+    sanitizeWritePayload: (data: any, appContext: any, existing?: any) => Promise<any> | any;
+    syncSearch?: (action: string, record: any, tx: any) => Promise<void> | void;
+    ApiError: any;
+  }): Promise<any>;
+  /** Import-template seam: generates the CSV/JSON template for a resource. */
+  importTemplate?(req: {
+    c: any;
+    config: any;
+    format?: string;
+    withSample?: boolean;
+    getAdapter: (c: any) => any;
+    getContext: (c: any) => Promise<any> | any;
+    checkRateLimit: (c: any, appContext: any) => Promise<void> | void;
+    checkAccess: (appContext: any, action: string) => Promise<void> | void;
+    getTimestampFields: () => any;
+    versionControl: any;
+    methods: Set<string> | { has: (m: string) => boolean };
+    ApiError: any;
+  }): Promise<any> | any;
 }

@@ -4,12 +4,13 @@ import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
 import { createApp } from "../../src/core/factory.js";
 import { createTestDb, posts, users, tags, postTags, comments } from "../fixtures/db.js";
 
+import { createImportFeature } from "../../../import/src/index.js";
 describe("Framework Edge Cases & Deep Branch Coverage", () => {
   it("covers isDefaultNotFound, custom 404 responses, and default logger methods", async () => {
     const { adapter } = await createTestDb();
 
     // 1. App with default logger
-    const defaultApp = createApp({ adapter });
+    const defaultApp = createApp({ features: [createImportFeature()], adapter });
     const defaultRes = defaultApp.defineResource({
       name: "users",
       table: users,
@@ -29,7 +30,7 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
     expect(crashRes.status).toBe(500);
 
     // 2. Custom finalized 404 and 200 responses in middleware to hit all branches of isDefaultNotFound
-    const custom404App = createApp({
+    const custom404App = createApp({ features: [createImportFeature()],
       adapter,
       middleware: [
         async (c, next) => {
@@ -87,7 +88,7 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
     const { adapter } = await createTestDb();
 
     // 1. search configured but fields is empty -> cols.id = -1 (line 640)
-    const app = createApp({ adapter });
+    const app = createApp({ features: [createImportFeature()], adapter });
     const emptySearchRes = app.defineResource({
       name: "posts",
       table: posts,
@@ -101,7 +102,7 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
     expect(searchJson.data.length).toBe(0);
 
     // 2. Custom strategy fallback in runTransaction (line 726)
-    const customStratApp = createApp({ adapter, strategy: "custom" as any });
+    const customStratApp = createApp({ features: [createImportFeature()], adapter, strategy: "custom" as any });
     const stratRes = customStratApp.defineResource({
       name: "posts",
       table: posts,
@@ -118,7 +119,7 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
 
   it("covers imperative create with afterCreate hook and imperative update 404 without OCC", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter, strategy: "transaction" });
+    const app = createApp({ features: [createImportFeature()], adapter, strategy: "transaction" });
 
     let afterCreateCalled = false;
     const postsResource = app.defineResource({
@@ -168,7 +169,7 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
       metaValue: text("meta_value").notNull(),
     });
 
-    const app = createApp({ adapter, strategy: "transaction" });
+    const app = createApp({ features: [createImportFeature()], adapter, strategy: "transaction" });
 
     const postsResource = app.defineResource({
       name: "posts",
@@ -294,7 +295,7 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
 
   it("covers import under strategy: 'none' for creates, updates, and OCC failure", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter, strategy: "none" }); // Exercises non-batch import lines 1623-1643 and 1721-1743
+    const app = createApp({ features: [createImportFeature()], adapter, strategy: "none" }); // Exercises non-batch import lines 1623-1643 and 1721-1743
 
     const tag1: any = await adapter.insert(tags, { name: "NoneTag1" });
     const tag2: any = await adapter.insert(tags, { name: "NoneTag2" });
@@ -389,7 +390,7 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
 
   it("covers finalize null relation and processUploads with primitives", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter });
+    const app = createApp({ features: [createImportFeature()], adapter });
 
     // 1. Finalize null: record with null author queried with with: { author: true } (line 204)
     const orphanPost: any = await adapter.insert(posts, { title: "Orphan Post", authorId: null });
@@ -431,7 +432,7 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
 
   it("covers import with relations updates in batch mode and timestamps", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp<{ Bindings: Record<string, unknown> }, { tenantId: string }>({
+    const app = createApp<{ Bindings: Record<string, unknown> }, { tenantId: string }>({ features: [createImportFeature()],
       adapter,
       getContext: () => ({ tenantId: "t-import" }),
     });
