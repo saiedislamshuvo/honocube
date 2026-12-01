@@ -31,16 +31,9 @@ describe("Admin routes run the feature authorize hook (Issue #220)", () => {
   // feature and are guarded by its own `authorize` option — covered in
   // packages/custom-fields/tests (RFC 0003 Phase 3.3).
 
-  it("guards the automation routes", async () => {
-    const app = defineApi({} as any, {
-      automation: { enabled: true, authorize: deny },
-    } as any);
-
-    const list = await app.request("/automations");
-    expect(list.status).toBe(403);
-    const logs = await app.request("/automations/logs");
-    expect(logs.status).toBe(403);
-  });
+  // NOTE: /automations routes now come from the @honocube/automation feature
+  // and are guarded by its own `authorize` option — covered in
+  // packages/automation/tests (RFC 0003 Phase 3.5).
 
   // NOTE: /webhooks routes now come from the @honocube/webhooks feature and
   // are guarded by its own `authorize` option — covered in
@@ -48,19 +41,19 @@ describe("Admin routes run the feature authorize hook (Issue #220)", () => {
 
   it("allows access when the hook returns true", async () => {
     const app = defineApi({} as any, {
-      automation: { enabled: true, authorize: allow },
+      domains: { authorize: allow },
     } as any);
 
-    const list = await app.request("/automations");
+    const list = await app.request("/domains");
     expect(list.status).toBe(200);
   });
 
   it("keeps routes reachable when no hook is configured (existing behaviour)", async () => {
     const app = defineApi({} as any, {
-      automation: { enabled: true },
+      domains: {},
     } as any);
 
-    const list = await app.request("/automations");
+    const list = await app.request("/domains");
     expect(list.status).toBe(200);
   });
 });

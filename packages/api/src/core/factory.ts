@@ -15,7 +15,6 @@ import { createMemoryIdempotencyStorage, computeFingerprint } from "../utils/ide
 import { createMemoryRateLimitStore, parseWindow } from "../utils/rate-limit.js";
 import { generateOpenApiSpec, renderScalarDocsHtml } from "../utils/openapi.js";
 import { createEventBus } from "../realtime/event-bus.js";
-import { createAutomationEngine } from "../automation/engine.js";
 import type { Feature } from "@honocube/contracts";
 import { toJsonSafe } from "@honocube/contracts";
 import { createImpersonationManager, type ImpersonationManager } from "../impersonation/manager.js";
@@ -5589,107 +5588,6 @@ export function defineApi<
     }
   }
 
-  // Low-Code Workflow Automation Engine (Issue #142)
-  const automationEngineOpt = (versionOrOptions as any)?.automationEngine;
-  const automationConfig = (versionOrOptions as any)?.automation;
-  const shouldEnableAutomation = Boolean(
-    automationEngineOpt || automationConfig?.enabled || automationConfig?.rules
-  );
-
-  let automationEngine: any = automationEngineOpt;
-  if (!automationEngine && shouldEnableAutomation) {
-    automationEngine = createAutomationEngine({
-      eventBus,
-      // Notification dispatch is consumer-supplied until @honocube/automation
-      // (Phase 3.5) wires it through the notifications package.
-      notificationEngine: (versionOrOptions as any)?.notificationEngine,
-      initialRules: automationConfig?.rules,
-      actionHandlers: automationConfig?.actionHandlers,
-      recordCreator: automationConfig?.recordCreator,
-      fetchFn: automationConfig?.fetch,
-    });
-  } else if (automationEngine && eventBus && !automationEngine._eventBusAttached) {
-    automationEngine._eventBusAttached = true;
-    eventBus.subscribe("*", (event: any) => {
-      if (event.resource === "notifications" || event.resource === "automations") return;
-      automationEngine.processEvent(event);
-    });
-  }
-
-  if (automationEngine) {
-    (api as any).automationEngine = automationEngine;
-
-    const automationsGuard = adminGuard(automationConfig, "automations");
-    api.use("/automations", automationsGuard);
-    api.use("/automations/*", automationsGuard);
-
-    // GET /automations
-    api.get("/automations", (c) => {
-      const resource = c.req.query("resource");
-      const rules = automationEngine.getRules(resource);
-      return c.json({ data: rules });
-    });
-
-    // POST /automations
-    api.post("/automations", async (c) => {
-      const body = await c.req.json();
-      if (!body.name || !body.resource || !body.actions) {
-        return c.json({ error: "name, resource, and actions are required" }, 400);
-      }
-      if (!body.id) {
-        body.id = `auto_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      }
-      const created = automationEngine.addRule(body);
-      return c.json({ data: created }, 201);
-    });
-
-    // GET /automations/logs
-    api.get("/automations/logs", (c) => {
-      const limit = c.req.query("limit") ? Number(c.req.query("limit")) : 50;
-      const logs = automationEngine.getExecutionLogs(limit);
-      return c.json({ data: logs });
-    });
-
-    // GET /automations/:id
-    api.get("/automations/:id", (c) => {
-      const id = c.req.param("id");
-      const rule = automationEngine.getRule(id);
-      if (!rule) {
-        return c.json({ error: "Automation rule not found" }, 404);
-      }
-      return c.json({ data: rule });
-    });
-
-    // PUT /automations/:id
-    api.put("/automations/:id", async (c) => {
-      const id = c.req.param("id");
-      const body = await c.req.json();
-      const updated = automationEngine.updateRule(id, body);
-      if (!updated) {
-        return c.json({ error: "Automation rule not found" }, 404);
-      }
-      return c.json({ data: updated });
-    });
-
-    // DELETE /automations/:id
-    api.delete("/automations/:id", (c) => {
-      const id = c.req.param("id");
-      const success = automationEngine.removeRule(id);
-      return c.json({ success });
-    });
-
-    // POST /automations/test
-    api.post("/automations/test", async (c) => {
-      const body = await c.req.json();
-      const { rule, mockPayload } = body;
-      if (!rule) {
-        return c.json({ error: "rule definition required" }, 400);
-      }
-      const result = automationEngine.testRule(rule, mockPayload || {});
-      return c.json(result);
-    });
-  }
-
   // Superadmin User & Tenant Impersonation (Issue #146)
   const impersonationManagerOpt = (versionOrOptions as any)?.impersonationManager;
   const impersonationConfig = (versionOrOptions as any)?.impersonation;
@@ -6111,9 +6009,6 @@ export function defineApi<
     if (eventBus) {
       (versionedApi as any).eventBus = eventBus;
       (versionedApi as any).broadcast = (api as any).broadcast;
-    }
-    if (automationEngine) {
-      (versionedApi as any).automationEngine = automationEngine;
     }
     if (impersonationManager) {
       (versionedApi as any).impersonationManager = impersonationManager;
