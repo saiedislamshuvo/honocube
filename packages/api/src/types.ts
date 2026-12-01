@@ -3,7 +3,6 @@ import type { MergeSchemaPath, Schema } from "hono/types";
 import type { DatabaseAdapter, DatabaseStrategy } from "./adapters/base.js";
 import type { ImpersonationManager, ImpersonationSession } from "./impersonation/manager.js";
 import type { DomainManager, DomainMapping, DomainType } from "./domains/manager.js";
-import type { BackupManager, BackupManagerConfig } from "./backup/manager.js";
 import type { CurrencyManager, CurrencyManagerConfig } from "./currency/manager.js";
 import type { WebhookManager } from "./webhooks/manager.js";
 
@@ -1365,18 +1364,9 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
   impersonationManager?: ImpersonationManager;
   domains?: AppDomainConfig<Env, AppContext> | DomainManager;
   domainManager?: DomainManager;
-  backups?: AppBackupConfig<Env, AppContext> | BackupManager;
-  backupManager?: BackupManager;
   currency?: AppCurrencyConfig<Env, AppContext> | CurrencyManager;
   currencyManager?: CurrencyManager;
   webhookManager?: WebhookManager;
-}
-
-export interface AppBackupConfig<
-  _Env extends Record<string, unknown> = Record<string, unknown>,
-  _AppContext = any
-> extends BackupManagerConfig {
-  enabled?: boolean;
 }
 
 export interface AppCurrencyConfig<
