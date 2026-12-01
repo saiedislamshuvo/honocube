@@ -14,11 +14,15 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@honocube/ui";
+import type {
+  ExchangeRateDialogProps,
+} from "../types.js";
 import {
   STANDARD_CURRENCIES,
-  type CurrencyDefinition,
-  type ExchangeRateDialogProps,
-} from "@honocube/core";
+} from "@honocube/contracts";
+import type {
+  CurrencyDefinition,
+} from "@honocube/contracts";
 
 export function ExchangeRateDialog({
   open,

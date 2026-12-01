@@ -25,10 +25,14 @@ import {
 import {
   STANDARD_CURRENCIES,
   DEFAULT_EXCHANGE_RATES,
-  type CurrencyDefinition,
-  type ExchangeRate,
-  type CurrencySettingsViewProps,
-} from "@honocube/core";
+} from "@honocube/contracts";
+import type {
+  CurrencyDefinition,
+  ExchangeRate,
+} from "@honocube/contracts";
+import type {
+  CurrencySettingsViewProps,
+} from "../types.js";
 import { ExchangeRateDialog } from "./exchange-rate-dialog.js";
 import { CurrencyConverterWidget } from "./currency-converter-widget.js";
 

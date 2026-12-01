@@ -7,7 +7,7 @@ import type {
   PdfTableOptions,
   PdfDocumentOptions,
   PrintDocumentProps,
-} from "@honocube/core";
+} from "../types.js";
 
 // ---------------------------------------------------------------------------
 // Standard Dimensions (in PDF points, 72 pt = 1 inch)

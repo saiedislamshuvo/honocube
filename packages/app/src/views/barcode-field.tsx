@@ -3,7 +3,7 @@ import { ScanBarcode } from "lucide-react";
 import { Input, Button } from "@honocube/ui";
 import { Barcode, type BarcodeFormat } from "@honocube/ui-extras";
 import type { BarcodeFieldProps } from "@honocube/core";
-import { BarcodeScannerDialog } from "./barcode-scanner-dialog.js";
+import { BarcodeScannerDialog } from "@honocube/ui-extras";
 
 export const BarcodeField: React.FC<BarcodeFieldProps> = ({
   id,
@@ -98,7 +98,7 @@ export const BarcodeField: React.FC<BarcodeFieldProps> = ({
       <BarcodeScannerDialog
         open={scannerOpen}
         onOpenChange={setScannerOpen}
-        onScan={(scanned) => onChange(scanned)}
+        onScan={(scanned: string) => onChange(scanned)}
         title="Scan Barcode"
       />
     </div>

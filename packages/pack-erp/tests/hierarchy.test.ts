@@ -6,7 +6,7 @@ import {
   isDescendantCompany,
   flattenCompanyTree,
   type Company,
-} from "../src/index.js";
+} from "../src/org/hierarchy.js";
 
 describe("Company Hierarchy Engine (Issue #137)", () => {
   const companies: Company[] = [

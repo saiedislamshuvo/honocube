@@ -8,9 +8,12 @@ import {
   PackageCheck,
 } from "lucide-react";
 import { Button, Input, Badge } from "@honocube/ui";
-import type { VerificationItem, ScanVerificationWidgetProps } from "@honocube/core";
-import { useBarcodeScanner, playScanBeep } from "../scanner/use-barcode-scanner.js";
-import { BarcodeScannerDialog } from "./barcode-scanner-dialog.js";
+import type {
+  VerificationItem,
+  ScanVerificationWidgetProps,
+} from "../types.js";
+import { useBarcodeScanner, playScanBeep } from "@honocube/ui-extras";
+import { BarcodeScannerDialog } from "@honocube/ui-extras";
 
 export function ScanVerificationWidget({
   items: initialItems,

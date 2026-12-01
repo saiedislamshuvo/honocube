@@ -11,7 +11,9 @@ import {
   DialogFooter,
   Badge,
 } from "@honocube/ui";
-import type { MasterDataSyncDialogProps } from "@honocube/core";
+import type {
+  MasterDataSyncDialogProps,
+} from "../types.js";
 
 export function MasterDataSyncDialog({
   open,

@@ -1,0 +1,99 @@
+{
+  "name": "@honocube/pack-erp",
+  "version": "0.1.0",
+  "description": "ERP domain pack for HonoCube — documents, inventory, org and finance widgets.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./documents": {
+      "types": "./dist/documents/index.d.ts",
+      "import": "./dist/documents/index.js",
+      "default": "./dist/documents/index.js"
+    },
+    "./inventory": {
+      "types": "./dist/inventory/index.d.ts",
+      "import": "./dist/inventory/index.js",
+      "default": "./dist/inventory/index.js"
+    },
+    "./org": {
+      "types": "./dist/org/index.d.ts",
+      "import": "./dist/org/index.js",
+      "default": "./dist/org/index.js"
+    },
+    "./finance": {
+      "types": "./dist/finance/index.d.ts",
+      "import": "./dist/finance/index.js",
+      "default": "./dist/finance/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "schema",
+    "LICENSE",
+    "README.md",
+    "package.json"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/saiedislamshuvo/honocube.git",
+    "directory": "packages/pack-erp"
+  },
+  "homepage": "https://honocube.com",
+  "bugs": {
+    "url": "https://github.com/saiedislamshuvo/honocube/issues"
+  },
+  "keywords": [
+    "honocube",
+    "erp",
+    "domain-pack",
+    "admin"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "tsc",
+    "check-types": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@honocube/contracts": "*",
+    "@honocube/ui": "*",
+    "@honocube/ui-extras": "*"
+  },
+  "peerDependencies": {
+    "react": "^18.0.0 || ^19.0.0",
+    "react-dom": "^18.0.0 || ^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "drizzle-orm": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@honocube/api": "*",
+    "@repo/eslint-config": "*",
+    "@repo/typescript-config": "*",
+    "@types/node": "^22.13.9",
+    "@vitest/coverage-v8": "^5.0.5",
+    "eslint": "^9.39.1",
+    "typescript": "6.0.3",
+    "vite": "^8.3.5",
+    "vitest": "^5.0.5",
+    "zod": "^4.0.0"
+  }
+}

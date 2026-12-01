@@ -19,10 +19,14 @@ import {
   formatMoney,
   STANDARD_CURRENCIES,
   DEFAULT_EXCHANGE_RATES,
-  type CurrencyDefinition,
-  type ExchangeRate,
-  type CurrencyConverterWidgetProps,
-} from "@honocube/core";
+} from "@honocube/contracts";
+import type {
+  CurrencyDefinition,
+  ExchangeRate,
+} from "@honocube/contracts";
+import type {
+  CurrencyConverterWidgetProps,
+} from "../types.js";
 
 export function CurrencyConverterWidget({
   currencies: customCurrencies,

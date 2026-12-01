@@ -9,8 +9,10 @@ import {
   Button,
 } from "@honocube/ui";
 import { Download, FileText } from "lucide-react";
-import type { PdfPreviewDialogProps } from "@honocube/core";
-import { downloadBlob } from "../pdf/pdf-engine.js";
+import type {
+  PdfPreviewDialogProps,
+} from "../types.js";
+import { downloadBlob } from "./pdf-engine.js";
 
 export function PdfPreviewDialog({
   open,

@@ -3,7 +3,7 @@ import { QrCode } from "lucide-react";
 import { Input, Button } from "@honocube/ui";
 import { QRCode, type QrErrorCorrectionLevel } from "@honocube/ui-extras";
 import type { QRCodeFieldProps } from "@honocube/core";
-import { BarcodeScannerDialog } from "./barcode-scanner-dialog.js";
+import { BarcodeScannerDialog } from "@honocube/ui-extras";
 
 export const QRCodeField: React.FC<QRCodeFieldProps> = ({
   id,
@@ -96,7 +96,7 @@ export const QRCodeField: React.FC<QRCodeFieldProps> = ({
       <BarcodeScannerDialog
         open={scannerOpen}
         onOpenChange={setScannerOpen}
-        onScan={(scanned) => onChange(scanned)}
+        onScan={(scanned: string) => onChange(scanned)}
         title="Scan QR Code"
       />
     </div>

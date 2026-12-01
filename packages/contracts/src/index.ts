@@ -20,3 +20,4 @@ export * from "./notifications.js";
 export * from "./features.js";
 export * from "./email.js";
 export * from "./charts.js";
+export * from "./scanner.js";
