@@ -34,7 +34,7 @@ export function NotificationRuleDialog({
   open,
   onOpenChange,
   rule: initialRule,
-  availableResources = ["orders", "inventory", "customers", "invoices", "tasks"],
+  availableResources = [],
   onSaveRule,
   isSaving = false,
 }: NotificationRuleDialogProps): React.JSX.Element | null {

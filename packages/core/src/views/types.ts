@@ -1110,6 +1110,11 @@ export interface PdfTableOptions {
   margins?: PdfMargin | number;
   showPageNumbers?: boolean;
   showTimestamp?: boolean;
+  /**
+   * Optional footer line. Drawn only when provided — honocube ships no
+   * branded default footer (RFC 0002 P4).
+   */
+  footerText?: string;
   filename?: string;
   headerBgColor?: PdfRgbColor;
   headerTextColor?: PdfRgbColor;

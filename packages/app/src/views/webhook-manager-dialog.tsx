@@ -33,7 +33,7 @@ export function WebhookManagerDialog({
   open,
   onOpenChange,
   endpoint: initialEndpoint,
-  availableResources = ["posts", "orders", "tickets", "users", "invoices"],
+  availableResources = [],
   onSaveEndpoint,
   onTestEndpoint,
   isSaving = false,

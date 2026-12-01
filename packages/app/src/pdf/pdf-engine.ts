@@ -650,13 +650,15 @@ export function exportTableToPdf(options: PdfTableOptions): Uint8Array {
       lineWidth: 0.5,
     });
 
-    activePage.drawText("HonoCube Enterprise Report", {
-      x: margins.left,
-      topY: footerY,
-      size: 7,
-      font: "Helvetica",
-      color: [0.55, 0.6, 0.65],
-    });
+    if (options.footerText) {
+      activePage.drawText(options.footerText, {
+        x: margins.left,
+        topY: footerY,
+        size: 7,
+        font: "Helvetica",
+        color: [0.55, 0.6, 0.65],
+      });
+    }
 
     if (options.showPageNumbers !== false) {
       activePage.drawText(`Page ${pageNum}`, {
@@ -767,14 +769,16 @@ export function exportDocumentToPdf(
   let currentY = margins.top;
 
   // 1. Corporate Header
-  const companyName = docProps.company?.name || "HonoCube Enterprise";
-  page.drawText(companyName, {
-    x: margins.left,
-    topY: currentY,
-    size: 15,
-    font: "Helvetica-Bold",
-    color: [0.08, 0.12, 0.2],
-  });
+  const companyName = docProps.company?.name || "";
+  if (companyName) {
+    page.drawText(companyName, {
+      x: margins.left,
+      topY: currentY,
+      size: 15,
+      font: "Helvetica-Bold",
+      color: [0.08, 0.12, 0.2],
+    });
+  }
 
   // Document Title & Number (Top-Right)
   page.drawText(documentTitle, {

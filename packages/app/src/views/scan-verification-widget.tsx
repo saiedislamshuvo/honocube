@@ -16,7 +16,7 @@ export function ScanVerificationWidget({
   items: initialItems,
   onItemVerified,
   onComplete,
-  title = "Warehouse Pick & Pack Verification",
+  title = "Scan Verification",
   className = "",
 }: ScanVerificationWidgetProps): React.JSX.Element {
   const [items, setItems] = useState<VerificationItem[]>(initialItems);
