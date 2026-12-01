@@ -8,7 +8,8 @@ import {
   Receipt,
   Truck,
 } from "lucide-react";
-import { Button, Badge, Barcode, QRCode, cn } from "@honocube/ui";
+import { Button, Badge, cn } from "@honocube/ui";
+import { Barcode, QRCode } from "@honocube/ui-extras";
 import type {
   PaperSize,
   PrintDocumentProps,

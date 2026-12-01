@@ -7,39 +7,7 @@
 export { cn } from "./lib/utils.js";
 
 // Visual Code & Identification Primitives
-export {
-  Barcode,
-  type BarcodeProps,
-  type BarcodeFormat,
-} from "./components/barcode.js";
-export {
-  QRCode,
-  type QRCodeProps,
-  type QrErrorCorrectionLevel,
-  type QRCodeImageSettings,
-} from "./components/qr-code.js";
-export { encodeBarcode, type EncodedBarcode } from "./lib/barcode-encoder.js";
-export { encodeQRCode, type QrMatrix } from "./lib/qrcode-encoder.js";
 
-// Interactive Analytics & Chart Primitives
-export {
-  LineChart,
-  AreaChart,
-  BarChart,
-  DonutChart,
-  Sparkline,
-  ChartLegend,
-  DEFAULT_CHART_COLORS,
-  type ChartSeries,
-  type ChartDataPoint,
-  type BaseChartProps,
-  type LineChartProps,
-  type AreaChartProps,
-  type BarChartProps,
-  type PieChartItem,
-  type DonutChartProps,
-  type SparklineProps,
-} from "./components/charts.js";
 
 // Action & Feedback Components
 export { Button, buttonVariants, type ButtonProps } from "./components/button.js";

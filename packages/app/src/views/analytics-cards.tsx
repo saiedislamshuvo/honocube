@@ -8,9 +8,9 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-  Sparkline,
   cn,
 } from "@honocube/ui";
+import { Sparkline } from "@honocube/ui-extras";
 import type { AnalyticsChartCardProps, MetricCardProps } from "@honocube/core";
 
 /**

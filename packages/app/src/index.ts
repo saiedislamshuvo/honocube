@@ -157,7 +157,7 @@ export {
   Sparkline,
   ChartLegend,
   DEFAULT_CHART_COLORS,
-} from "@honocube/ui";
+} from "@honocube/ui-extras";
 
 // Media Library & Asset Management
 export {
