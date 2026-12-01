@@ -1,3 +1,18 @@
+# HonoCube Architecture (post-extraction layout)
+
+HonoCube is a kernel with an orbit (RFC 0002):
+
+- `@honocube/contracts` — types, ports (AuthPort/EmailPort/FxRatePort/DnsProviderPort/QueuePort/TransportPort), pure helpers. Zero dependencies.
+- `@honocube/api` — the kernel: resources, CRUD, relations, query/search, validation, OCC, naming series, workflow states, tenancy/RBAC hooks, event bus + outbox seam. Zero schema, zero vendors.
+- Feature packages (opt-in via `createApp({ features: [...] })`; nothing mounted by default): `@honocube/audit`, `@honocube/webhooks`, `@honocube/custom-fields`, `@honocube/notifications`, `@honocube/automation`, `@honocube/media`, `@honocube/import`, `@honocube/currency`, `@honocube/domains`, `@honocube/email`.
+- Admin layer: `@honocube/core` (headless + theme contracts), `@honocube/ui` (shadcn primitives), `@honocube/ui-extras` (charts/barcode/scanner), `@honocube/app` (turnkey admin).
+- Domain packs: `@honocube/pack-erp` (`./documents`, `./inventory`, `./org`, `./finance`).
+- Auth: `@honocube/auth-better-auth` — Better Auth fills `AppConfig.auth`; honocube ships no sessions/2FA/impersonation.
+- Tooling: `@honocube/cli` — `honocube generate <feature>` emits schema DDL.
+
+Persistence rule: every feature's storage is a **port** (memory / Drizzle via declareXTable / bring-your-own / custom). The kernel never owns a table.
+
+---
 # HonoCube API Framework Documentation
 
 HonoCube API is a lightweight, declarative resource-based backend framework built on top of Hono and Drizzle ORM. It is designed to rapidly build RESTful APIs with built-in validation, relations, caching, database execution strategies, and rate limiting.

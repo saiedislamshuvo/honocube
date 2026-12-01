@@ -53,6 +53,8 @@ const sidebars: SidebarsConfig = {
         'guides/custom-actions',
         'guides/theme-contract',
         'guides/better-auth',
+        'guides/packages',
+        'guides/backup-ops',
         'guides/validation-errors',
         'guides/llm-integration',
       ],
