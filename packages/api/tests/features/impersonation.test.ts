@@ -240,3 +240,48 @@ describe("Superadmin User & Tenant Impersonation (Issue #146)", () => {
   });
 });
 
+describe("Stateless impersonation headers are opt-in (Issue #222)", () => {
+  const fakeContext = (
+    headers: Record<string, string>,
+    user?: { id: string; name: string; role: string }
+  ) => ({
+    req: {
+      header: (name: string) => headers[name.toLowerCase()],
+      query: () => undefined,
+    },
+    get: (key: string) => (key === "user" ? user : undefined),
+  });
+
+  it("ignores x-impersonate-* headers by default", () => {
+    const manager = createImpersonationManager();
+    const c = fakeContext(
+      { "x-impersonate-user": "victim", "x-impersonate-tenant": "t1" },
+      { id: "attacker", name: "Attacker", role: "user" }
+    );
+
+    expect(manager.resolveSessionFromContext(c as any)).toBeUndefined();
+  });
+
+  it("synthesizes a session from headers only when explicitly enabled, with a real user", () => {
+    const manager = createImpersonationManager({ allowStatelessHeaders: true });
+    const user = { id: "admin_1", name: "Admin", role: "superadmin" };
+    const c = fakeContext(
+      { "x-impersonate-user": "target_user", "x-impersonate-tenant": "t9" },
+      user
+    );
+
+    const session = manager.resolveSessionFromContext(c as any);
+    expect(session).toBeDefined();
+    expect(session!.originalUser.id).toBe("admin_1");
+    expect(session!.targetUser?.id).toBe("target_user");
+    expect(session!.targetTenantId).toBe("t9");
+  });
+
+  it("never fabricates a superadmin fallback user", () => {
+    const manager = createImpersonationManager({ allowStatelessHeaders: true });
+    const c = fakeContext({ "x-impersonate-user": "victim" }); // no user in context
+
+    expect(manager.resolveSessionFromContext(c as any)).toBeUndefined();
+  });
+});
+
