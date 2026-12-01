@@ -1,3 +1,5 @@
+import { unzipSync, inflateSync } from "fflate";
+
 export interface ZipArchiveEntry {
   filename: string;
   compressedSize: number;
@@ -149,90 +151,22 @@ export function extractIdentifierFromFilename(
  * Cross-platform decompressor for raw Deflate (ZIP method 8) byte streams.
  */
 export async function decompressDeflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
-  if (typeof DecompressionStream !== "undefined") {
-    try {
-      const stream = new Blob([compressed as any]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-      const buffer = await new Response(stream).arrayBuffer();
-      return new Uint8Array(buffer);
-    } catch {
-      // fallback
-    }
-  }
-
-  // Node.js fallback
-  try {
-    const proc = (globalThis as any).process;
-    if (proc && typeof proc.getBuiltinModule === "function") {
-      const zlib = proc.getBuiltinModule("zlib");
-      return new Uint8Array(zlib.inflateRawSync(compressed));
-    }
-    const req = (globalThis as any).require;
-    if (typeof req === "function") {
-      const zlib = req("zlib");
-      return new Uint8Array(zlib.inflateRawSync(compressed));
-    }
-  } catch {
-    // fallback
-  }
-
-  return compressed;
+  return inflateSync(compressed);
 }
 
 /**
  * Parses and extracts all media files from a ZIP archive Uint8Array.
  * Filters out OS metadata (e.g. __MACOSX, .DS_Store, Thumbs.db) and directories.
+ * Implemented on fflate (RFC 0003 Phase 3.6 — no hand-rolled inflate).
  */
 export async function extractZipArchive(
   zipBytes: Uint8Array,
   options: IdentifierExtractOptions = {}
 ): Promise<IngestedMediaEntry[]> {
-  const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
-
-  // 1. Locate End of Central Directory (EOCD) signature (0x06054b50)
-  let eocdOffset = -1;
-  const maxSearchLength = Math.min(65557, zipBytes.length);
-  for (let i = zipBytes.length - 22; i >= zipBytes.length - maxSearchLength; i--) {
-    if (view.getUint32(i, true) === 0x06054b50) {
-      eocdOffset = i;
-      break;
-    }
-  }
-
-  if (eocdOffset === -1) {
-    throw new Error("Invalid ZIP archive: End of Central Directory record not found.");
-  }
-
-  const totalEntries = view.getUint16(eocdOffset + 10, true);
-  const centralDirSize = view.getUint32(eocdOffset + 12, true);
-  const centralDirOffset = view.getUint32(eocdOffset + 16, true);
-
-  if (centralDirOffset + centralDirSize > zipBytes.length) {
-    throw new Error("Invalid ZIP archive: Central Directory extends beyond file boundaries.");
-  }
-
+  const files = unzipSync(new Uint8Array(zipBytes));
   const entries: IngestedMediaEntry[] = [];
-  let currentOffset = centralDirOffset;
-  const decoder = new TextDecoder();
 
-  for (let i = 0; i < totalEntries; i++) {
-    if (currentOffset + 46 > zipBytes.length) break;
-    const sig = view.getUint32(currentOffset, true);
-    if (sig !== 0x02014b50) break;
-
-    const compressionMethod = view.getUint16(currentOffset + 10, true);
-    const compressedSize = view.getUint32(currentOffset + 20, true);
-    const uncompressedSize = view.getUint32(currentOffset + 24, true);
-    const filenameLength = view.getUint16(currentOffset + 28, true);
-    const extraFieldLength = view.getUint16(currentOffset + 30, true);
-    const commentLength = view.getUint16(currentOffset + 32, true);
-    const localHeaderOffset = view.getUint32(currentOffset + 42, true);
-
-    const nameBytes = zipBytes.subarray(currentOffset + 46, currentOffset + 46 + filenameLength);
-    const filename = decoder.decode(nameBytes);
-
-    currentOffset += 46 + filenameLength + extraFieldLength + commentLength;
-
-    // Filter out directories and OS hidden metadata
+  for (const [filename, uncompressedData] of Object.entries(files)) {
     if (
       filename.endsWith("/") ||
       filename.endsWith("\\") ||
@@ -243,64 +177,42 @@ export async function extractZipArchive(
       continue;
     }
 
-    // Locate file data in Local File Header (sig: 0x04034b50)
-    if (localHeaderOffset + 30 <= zipBytes.length) {
-      const localSig = view.getUint32(localHeaderOffset, true);
-      if (localSig === 0x04034b50) {
-        const localNameLen = view.getUint16(localHeaderOffset + 26, true);
-        const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
-        const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
-        const compressedData = zipBytes.subarray(dataStart, dataStart + compressedSize);
+    const basename = filename.split("/").pop()!.split("\\").pop()!;
+    const ext = basename.includes('.') ? basename.split('.').pop()!.toLowerCase() : '';
+    const mimeType = getMimeTypeFromFilename(basename);
+    const parsedId = extractIdentifierFromFilename(basename, options);
 
-        let uncompressedData: Uint8Array;
-        if (compressionMethod === 0) {
-          uncompressedData = compressedData;
-        } else if (compressionMethod === 8) {
-          uncompressedData = await decompressDeflateRaw(compressedData);
-        } else {
-          // Unsupported compression, store raw
-          uncompressedData = compressedData;
-        }
-
-        const basename = filename.split("/").pop()!.split("\\").pop()!;
-        const ext = basename.includes(".") ? basename.split(".").pop()!.toLowerCase() : "";
-        const mimeType = getMimeTypeFromFilename(basename);
-        const parsedId = extractIdentifierFromFilename(basename, options);
-
-        // Generate data URL preview for images
-        let previewUrl: string | undefined = undefined;
-        if (mimeType.startsWith("image/") && uncompressedData.length > 0) {
-          try {
-            const globalBuf = (globalThis as any).Buffer;
-            if (typeof globalBuf !== "undefined") {
-              const b64 = globalBuf.from(uncompressedData).toString("base64");
-              previewUrl = `data:${mimeType};base64,${b64}`;
-            } else if (typeof btoa !== "undefined") {
-              let binary = "";
-              for (let b = 0; b < uncompressedData.byteLength; b++) {
-                binary += String.fromCharCode(uncompressedData[b]!);
-              }
-              previewUrl = `data:${mimeType};base64,${btoa(binary)}`;
-            }
-          } catch {
-            // ignore preview generation error
+    let previewUrl: string | undefined = undefined;
+    if (mimeType.startsWith("image/") && uncompressedData.length > 0) {
+      try {
+        const globalBuf = (globalThis as any).Buffer;
+        if (typeof globalBuf !== "undefined") {
+          const b64 = globalBuf.from(uncompressedData).toString("base64");
+          previewUrl = `data:${mimeType};base64,${b64}`;
+        } else if (typeof btoa !== "undefined") {
+          let binary = "";
+          for (let b = 0; b < uncompressedData.byteLength; b++) {
+            binary += String.fromCharCode(uncompressedData[b]!);
           }
+          previewUrl = `data:${mimeType};base64,${btoa(binary)}`;
         }
-
-        entries.push({
-          filename,
-          basename,
-          extension: ext,
-          mimeType,
-          size: uncompressedSize || uncompressedData.length,
-          identifier: parsedId.identifier,
-          variant: parsedId.variant,
-          sequence: parsedId.sequence,
-          data: uncompressedData,
-          previewUrl,
-        });
+      } catch {
+        // ignore preview generation error
       }
     }
+
+    entries.push({
+      filename,
+      basename,
+      extension: ext,
+      mimeType,
+      size: uncompressedData.length,
+      identifier: parsedId.identifier,
+      variant: parsedId.variant,
+      sequence: parsedId.sequence,
+      data: uncompressedData,
+      previewUrl,
+    });
   }
 
   return entries;

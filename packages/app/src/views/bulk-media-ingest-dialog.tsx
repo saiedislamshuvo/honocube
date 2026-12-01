@@ -22,14 +22,16 @@ import {
   Badge,
 } from "@honocube/ui";
 import {
+  formatFileSize,
+  type BulkMediaIngestDialogProps,
+} from "@honocube/core";
+import {
   extractZipArchive,
   matchMediaToRecords,
-  formatFileSize,
   type IngestedMediaEntry,
   type BulkMediaMatchResult,
   type IdentifierPattern,
-  type BulkMediaIngestDialogProps,
-} from "@honocube/core";
+} from "@honocube/media";
 
 export type BulkMediaStep = "upload" | "configure" | "preview" | "complete";
 
