@@ -5793,6 +5793,26 @@ export function defineApi<
     });
   }
 
+  // Shared guard for framework-admin routes: every admin route runs the
+  // feature's `authorize` hook when one is configured (RFC 0003 Phase 1.9).
+  const adminGuard = (
+    featureConfig:
+      | { authorize?: (c: any, appContext: any) => boolean | Promise<boolean> }
+      | undefined,
+    label: string
+  ) => {
+    return async (c: Context, next: () => Promise<void>): Promise<Response | void> => {
+      if (featureConfig?.authorize) {
+        const appContext = (c as any).get?.("appContext") || {};
+        const ok = await featureConfig.authorize(c, appContext);
+        if (!ok) {
+          return c.json({ error: `Unauthorized to manage ${label}.` }, 403);
+        }
+      }
+      await next();
+    };
+  };
+
   // Event-Driven Notification Engine & Endpoints (Issue #140)
   const notificationEngineOpt = (versionOrOptions as any)?.notificationEngine;
   const notificationsConfig = (versionOrOptions as any)?.notifications;
@@ -5818,6 +5838,12 @@ export function defineApi<
 
   if (notificationEngine) {
     (api as any).notificationEngine = notificationEngine;
+
+    const notificationsGuard = adminGuard(notificationsConfig, "notifications");
+    api.use("/notifications", notificationsGuard);
+    api.use("/notifications/*", notificationsGuard);
+    api.use("/notification-rules", notificationsGuard);
+    api.use("/notification-rules/*", notificationsGuard);
 
     // GET /notifications
     api.get("/notifications", (c) => {
@@ -5930,6 +5956,10 @@ export function defineApi<
   if (customFieldsStore) {
     (api as any).customFieldsStore = customFieldsStore;
 
+    const customFieldsGuard = adminGuard(customFieldsConfig, "custom fields");
+    api.use("/custom-fields", customFieldsGuard);
+    api.use("/custom-fields/*", customFieldsGuard);
+
     // GET /custom-fields
     api.get("/custom-fields", (c) => {
       const collection = c.req.query("collection");
@@ -6018,6 +6048,10 @@ export function defineApi<
 
   if (automationEngine) {
     (api as any).automationEngine = automationEngine;
+
+    const automationsGuard = adminGuard(automationConfig, "automations");
+    api.use("/automations", automationsGuard);
+    api.use("/automations/*", automationsGuard);
 
     // GET /automations
     api.get("/automations", (c) => {
@@ -6113,6 +6147,10 @@ export function defineApi<
 
   if (webhookManager) {
     (api as any).webhookManager = webhookManager;
+
+    const webhooksGuard = adminGuard(webhookConfig, "webhooks");
+    api.use("/webhooks", webhooksGuard);
+    api.use("/webhooks/*", webhooksGuard);
 
     // GET /webhooks
     api.get("/webhooks", (c) => {
@@ -6247,6 +6285,10 @@ export function defineApi<
         (resConfig as any).auditManager = auditManager;
       }
     }
+
+    const auditLogsGuard = adminGuard(auditConfig, "audit logs");
+    api.use("/audit-logs", auditLogsGuard);
+    api.use("/audit-logs/*", auditLogsGuard);
 
     // GET /audit-logs
     api.get("/audit-logs", (c) => {
