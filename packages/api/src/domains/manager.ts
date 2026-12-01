@@ -271,8 +271,14 @@ export function createDomainManager(options: DomainManagerOptions = {}): DomainM
       verified = res.verified;
       error = res.error;
     } else {
-      // Default: simulated verification validates challenge token and marks valid
-      verified = true;
+      // Honest default: with no DNS provider configured, nothing was checked,
+      // so nothing is claimed. The mapping stays "pending".
+      return {
+        verified: false,
+        mapping,
+        error:
+          "DNS verification requires a provider. Pass createDomainManager({ verifyDns }).",
+      };
     }
 
     const now = new Date().toISOString();

@@ -77,7 +77,9 @@ describe("Custom Domain & Subdomain Routing (Issue #150)", () => {
     });
 
     it("verifies domains and updates status and SSL certificates", async () => {
-      const manager = createDomainManager();
+      const manager = createDomainManager({
+        verifyDns: async () => ({ verified: true }),
+      });
       const mapping = manager.registerDomain({
         tenantId: "tenant_1",
         domain: "portal.acme.com",
@@ -90,6 +92,36 @@ describe("Custom Domain & Subdomain Routing (Issue #150)", () => {
       expect(result.mapping.status).toBe("active");
       expect(result.mapping.sslStatus).toBe("active");
       expect(result.mapping.verifiedAt).toBeDefined();
+    });
+
+    it("refuses to verify without a DNS provider instead of pretending (Issue #218)", async () => {
+      const manager = createDomainManager();
+      const mapping = manager.registerDomain({
+        tenantId: "tenant_1",
+        domain: "portal.acme.com",
+      });
+
+      const result = await manager.verifyDomain(mapping.id);
+      expect(result.verified).toBe(false);
+      expect(result.error).toContain("DNS verification requires a provider");
+      // Nothing was checked, so nothing is claimed: the mapping stays pending.
+      expect(result.mapping.status).toBe("pending");
+      expect(result.mapping.verifiedAt).toBeUndefined();
+    });
+
+    it("reports DNS provider failures honestly", async () => {
+      const manager = createDomainManager({
+        verifyDns: async () => ({ verified: false, error: "TXT record not found" }),
+      });
+      const mapping = manager.registerDomain({
+        tenantId: "tenant_1",
+        domain: "portal.acme.com",
+      });
+
+      const result = await manager.verifyDomain(mapping.id);
+      expect(result.verified).toBe(false);
+      expect(result.mapping.status).toBe("failed");
+      expect(result.mapping.error).toBe("TXT record not found");
     });
 
     it("manages primary domain designation per tenant", () => {
@@ -116,6 +148,7 @@ describe("Custom Domain & Subdomain Routing (Issue #150)", () => {
     it("resolves tenants from request hosts with fallback conventions", async () => {
       const manager = createDomainManager({
         rootDomain: "honocube.app",
+        verifyDns: async () => ({ verified: true }),
       });
 
       manager.registerDomain({
@@ -157,6 +190,7 @@ describe("Custom Domain & Subdomain Routing (Issue #150)", () => {
         {
           domains: {
             rootDomain: "honocube.app",
+            verifyDns: async () => ({ verified: true }),
           },
         } as any
       );
@@ -220,6 +254,7 @@ describe("Custom Domain & Subdomain Routing (Issue #150)", () => {
 
       const domainManager = createDomainManager({
         rootDomain: "honocube.app",
+        verifyDns: async () => ({ verified: true }),
       });
       domainManager.registerDomain({
         tenantId: "tenant_alpha",

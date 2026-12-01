@@ -54,6 +54,11 @@ export interface CurrencyManagerConfig {
   baseCurrency?: string;
   currencies?: CurrencyDefinition[];
   exchangeRates?: ExchangeRate[];
+  /**
+   * Port used by `refreshRates()` to fetch real exchange rates.
+   * Without it, `refreshRates()` refuses honestly.
+   */
+  rateProvider?: FxRatePort;
   onRateUpdated?: (rate: ExchangeRate) => void | Promise<void>;
   onBaseCurrencyChanged?: (newBase: string, oldBase: string) => void | Promise<void>;
   authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
@@ -79,17 +84,21 @@ export const STANDARD_CURRENCIES: Record<string, CurrencyDefinition> = {
 
 export const DEFAULT_BASE_CURRENCY = "USD";
 
-export const DEFAULT_EXCHANGE_RATES: ExchangeRate[] = [
-  { from: "EUR", to: "USD", rate: 1.085, inverseRate: 1 / 1.085, source: "Default", updatedAt: new Date().toISOString() },
-  { from: "GBP", to: "USD", rate: 1.275, inverseRate: 1 / 1.275, source: "Default", updatedAt: new Date().toISOString() },
-  { from: "JPY", to: "USD", rate: 0.0065, inverseRate: 1 / 0.0065, source: "Default", updatedAt: new Date().toISOString() },
-  { from: "CAD", to: "USD", rate: 0.735, inverseRate: 1 / 0.735, source: "Default", updatedAt: new Date().toISOString() },
-  { from: "AUD", to: "USD", rate: 0.655, inverseRate: 1 / 0.655, source: "Default", updatedAt: new Date().toISOString() },
-  { from: "CHF", to: "USD", rate: 1.120, inverseRate: 1 / 1.120, source: "Default", updatedAt: new Date().toISOString() },
-  { from: "CNY", to: "USD", rate: 0.138, inverseRate: 1 / 0.138, source: "Default", updatedAt: new Date().toISOString() },
-  { from: "INR", to: "USD", rate: 0.012, inverseRate: 1 / 0.012, source: "Default", updatedAt: new Date().toISOString() },
-  { from: "SGD", to: "USD", rate: 0.750, inverseRate: 1 / 0.750, source: "Default", updatedAt: new Date().toISOString() },
-];
+/**
+ * No built-in exchange rates are shipped: rates are real-world data and go
+ * stale the moment they are hardcoded. Pass `exchangeRates`, use `setRate`,
+ * or configure a `rateProvider` and call `refreshRates()`. Conversions
+ * without a rate path fail honestly instead of using made-up numbers.
+ */
+export const DEFAULT_EXCHANGE_RATES: ExchangeRate[] = [];
+
+/**
+ * Port for fetching real exchange rates (e.g. from an FX API).
+ * Honocube ships no rates itself — see `DEFAULT_EXCHANGE_RATES`.
+ */
+export type FxRatePort = (
+  baseCurrency: string
+) => Promise<ExchangeRate[]> | ExchangeRate[];
 
 /**
  * Resolve currency details by code with standard ISO fallback.
@@ -258,6 +267,11 @@ export interface CurrencyManager {
   getRate: (from: string, to: string) => number | undefined;
   setRate: (from: string, to: string, rate: number, source?: string) => Promise<ExchangeRate> | ExchangeRate;
   deleteRate: (from: string, to: string) => boolean;
+  /**
+   * Fetches real rates through the configured `rateProvider` port and merges
+   * them. Throws when no provider is configured — honocube ships no pretend rates.
+   */
+  refreshRates: () => Promise<ExchangeRate[]>;
   convert: (amount: number, from: string, to: string) => ConversionResult;
   normalizeToBase: (amount: number, from: string) => { amount: number; baseAmount: number; rate: number; from: string; baseCurrency: string };
   formatAmount: (amount: number, currencyCode?: string, options?: CurrencyFormatOptions) => string;
@@ -437,6 +451,29 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
     return deleted || invDeleted;
   };
 
+  const refreshRates = async (): Promise<ExchangeRate[]> => {
+    if (!config.rateProvider) {
+      throw new Error(
+        "No rate provider configured. Pass createCurrencyManager({ rateProvider }) or set rates explicitly."
+      );
+    }
+    const fetched = await config.rateProvider(baseCurrency);
+    const now = new Date().toISOString();
+    for (const r of fetched || []) {
+      const f = r.from.toUpperCase().trim();
+      const t = r.to.toUpperCase().trim();
+      rates.set(`${f}:${t}`, {
+        ...r,
+        from: f,
+        to: t,
+        rate: r.rate,
+        inverseRate: r.inverseRate ?? (r.rate > 0 ? 1 / r.rate : 0),
+        updatedAt: r.updatedAt || now,
+      });
+    }
+    return listRates();
+  };
+
   const convert = (amount: number, from: string, to: string): ConversionResult => {
     const result = convertCurrency(amount, from, to, listRates(), baseCurrency);
     return { ...result, updatedAt: new Date().toISOString() };
@@ -482,6 +519,7 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
     getRate,
     setRate,
     deleteRate,
+    refreshRates,
     convert,
     normalizeToBase,
     formatAmount,

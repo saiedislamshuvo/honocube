@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createCurrencyManager,
   createApp,
+  DEFAULT_EXCHANGE_RATES,
   type CurrencyDefinition,
 } from "../../src/index.js";
 
@@ -194,5 +195,47 @@ describe("Multi-Currency Management & Foreign Exchange Engine (Issue #152)", () 
       });
       expect(deleteRes.status).toBe(200);
     });
+  });
+});
+
+describe("Honest FX defaults and the rateProvider port (Issue #218)", () => {
+  it("ships no built-in exchange rates", () => {
+    expect(DEFAULT_EXCHANGE_RATES).toEqual([]);
+    const manager = createCurrencyManager();
+    expect(manager.listRates()).toEqual([]);
+  });
+
+  it("fails honestly when converting without any rate path", () => {
+    const manager = createCurrencyManager();
+    expect(() => manager.convert(100, "EUR", "USD")).toThrow(
+      "Exchange rate path not found"
+    );
+  });
+
+  it("refreshRates fetches real rates through the rateProvider port", async () => {
+    const rateProvider = vi.fn(async (base: string) => [
+      {
+        from: "EUR",
+        to: base,
+        rate: 1.1,
+        source: "ECB",
+        updatedAt: new Date().toISOString(),
+      },
+    ]);
+    const manager = createCurrencyManager({ rateProvider });
+
+    const rates = await manager.refreshRates();
+    expect(rateProvider).toHaveBeenCalledWith("USD");
+    expect(rates.some((r) => r.from === "EUR" && r.rate === 1.1)).toBe(true);
+
+    const result = manager.convert(100, "EUR", "USD");
+    expect(result.convertedAmount).toBeCloseTo(110, 5);
+  });
+
+  it("refreshRates refuses honestly when no provider is configured", async () => {
+    const manager = createCurrencyManager();
+    await expect(manager.refreshRates()).rejects.toThrow(
+      "No rate provider configured"
+    );
   });
 });
