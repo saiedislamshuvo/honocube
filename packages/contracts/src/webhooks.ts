@@ -1,9 +1,197 @@
 /**
  * Webhook contracts — one endpoint type for the outbox pipeline and the
- * runtime registry. Implementations live in `@honocube/api`.
+ * runtime registry, plus the stateless signing/matching utilities. The
+ * manager and delivery pipeline live in `@honocube/api`.
  */
 
 import type { OutboxRecord } from "./outbox.js";
+
+export interface VerifyWebhookSignatureOptions {
+  /**
+   * Maximum allowed timestamp drift in seconds. Defaults to 300.
+   * Set to 0 or Infinity to disable timestamp check.
+   */
+  toleranceSeconds?: number;
+
+  /**
+   * Current timestamp in seconds (defaults to Math.floor(Date.now() / 1000)).
+   */
+  now?: number;
+}
+
+export interface VerifyWebhookSignatureResult {
+  valid: boolean;
+  reason?:
+    | "MISSING_HEADER"
+    | "MALFORMED_HEADER"
+    | "MISSING_SIGNATURE"
+    | "MISSING_TIMESTAMP"
+    | "TIMESTAMP_EXPIRED"
+    | "INVALID_SIGNATURE";
+  timestamp?: number;
+  signature?: string;
+}
+
+/**
+ * Generates a webhook signing secret (default prefix `whsec_`).
+ */
+export function generateWebhookSecret(prefix = "whsec_"): string {
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    const bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    return (
+      prefix +
+      Array.from(bytes)
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("")
+    );
+  }
+  return prefix + Math.random().toString(36).substring(2) + Date.now().toString(36);
+}
+
+/**
+ * Signs a webhook payload using HMAC-SHA256 and returns a standard signature header string:
+ * `t=<timestamp>,v1=<hex_signature>`.
+ */
+export async function signWebhookPayload(
+  payload: any,
+  secret: string,
+  timestamp?: number
+): Promise<string> {
+  const ts = timestamp ?? Math.floor(Date.now() / 1000);
+  const payloadString = typeof payload === "string" ? payload : JSON.stringify(payload);
+  const signedPayload = `${ts}.${payloadString}`;
+
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error("Web Crypto API (crypto.subtle) is not available in the current environment.");
+  }
+
+  const encoder = new TextEncoder();
+  const key = await subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+
+  const signatureBuffer = await subtle.sign(
+    "HMAC",
+    key,
+    encoder.encode(signedPayload)
+  );
+
+  const signatureHex = Array.from(new Uint8Array(signatureBuffer))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+
+  return `t=${ts},v1=${signatureHex}`;
+}
+
+/**
+ * Verifies an incoming webhook request's HMAC-SHA256 signature against the expected payload and secret.
+ * Supports tolerance windows to prevent replay attacks.
+ */
+export async function verifyWebhookSignature(
+  payload: any,
+  signatureHeader: string | null | undefined,
+  secret: string,
+  options?: VerifyWebhookSignatureOptions
+): Promise<VerifyWebhookSignatureResult> {
+  if (!signatureHeader || typeof signatureHeader !== "string") {
+    return { valid: false, reason: "MISSING_HEADER" };
+  }
+
+  const parts = signatureHeader.split(",");
+  let timestampStr: string | undefined;
+  const signatures: string[] = [];
+
+  for (const part of parts) {
+    const trimmed = part.trim();
+    const eqIdx = trimmed.indexOf("=");
+    if (eqIdx === -1) continue;
+    const key = trimmed.slice(0, eqIdx).trim();
+    const val = trimmed.slice(eqIdx + 1).trim();
+    if (key === "t" && val) timestampStr = val;
+    if (key === "v1" && val) signatures.push(val);
+  }
+
+  if (!timestampStr) {
+    return { valid: false, reason: "MISSING_TIMESTAMP" };
+  }
+
+  const timestamp = parseInt(timestampStr, 10);
+  if (Number.isNaN(timestamp)) {
+    return { valid: false, reason: "MALFORMED_HEADER" };
+  }
+
+  if (signatures.length === 0) {
+    return { valid: false, reason: "MISSING_SIGNATURE", timestamp };
+  }
+
+  const tolerance = options?.toleranceSeconds ?? 300;
+  const now = options?.now ?? Math.floor(Date.now() / 1000);
+
+  if (tolerance > 0 && Math.abs(now - timestamp) > tolerance) {
+    return { valid: false, reason: "TIMESTAMP_EXPIRED", timestamp };
+  }
+
+  const payloadString = typeof payload === "string" ? payload : JSON.stringify(payload);
+  const signedPayload = `${timestamp}.${payloadString}`;
+
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error("Web Crypto API (crypto.subtle) is not available in the current environment.");
+  }
+
+  const encoder = new TextEncoder();
+  const key = await subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"]
+  );
+  const dataBytes = encoder.encode(signedPayload);
+
+  for (const sigHex of signatures) {
+    if (sigHex.length % 2 !== 0) continue;
+    const match = sigHex.match(/.{1,2}/g);
+    if (!match) continue;
+    const sigBytes = new Uint8Array(match.map((byte) => parseInt(byte, 16)));
+    try {
+      const isValid = await subtle.verify("HMAC", key, sigBytes, dataBytes);
+      if (isValid) {
+        return { valid: true, timestamp, signature: sigHex };
+      }
+    } catch {
+      // Ignore format errors on individual signatures and continue
+    }
+  }
+
+  return { valid: false, reason: "INVALID_SIGNATURE", timestamp };
+}
+
+/**
+ * Determines whether a webhook endpoint subscription matches an event.
+ */
+export function isWebhookEventMatch(
+  subscribedEvents: string[] | undefined,
+  resource: string,
+  event: string
+): boolean {
+  if (!subscribedEvents || subscribedEvents.length === 0 || subscribedEvents.includes("*")) {
+    return true;
+  }
+  const qualifiedEvent = `${resource}.${event}`;
+  const resourceWildcard = `${resource}.*`;
+  return (
+    subscribedEvents.includes(qualifiedEvent) ||
+    subscribedEvents.includes(resourceWildcard) ||
+    subscribedEvents.includes(event)
+  );
+}
 
 export interface WebhookEndpointConfig {
   /**

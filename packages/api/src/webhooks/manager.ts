@@ -23,19 +23,7 @@ import type {
   WebhookManager,
 } from "@honocube/contracts";
 
-export function generateWebhookSecret(prefix = "whsec_"): string {
-  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
-    const bytes = new Uint8Array(24);
-    crypto.getRandomValues(bytes);
-    return (
-      prefix +
-      Array.from(bytes)
-        .map((b) => b.toString(16).padStart(2, "0"))
-        .join("")
-    );
-  }
-  return prefix + Math.random().toString(36).substring(2) + Date.now().toString(36);
-}
+export { generateWebhookSecret } from "@honocube/contracts";
 
 export function createWebhookManager(
   options: WebhookManagerOptions = {}

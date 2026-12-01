@@ -1,17 +1,18 @@
-// Webhook contracts live in @honocube/contracts (RFC 0003 Phase 2.1).
-// The runtime factories and HMAC helpers are server runtime — they will be
-// removed from core in Phase 2.2 (import them from @honocube/api until then).
+// Webhook contracts and stateless signing/matching utilities live in
+// @honocube/contracts (RFC 0003 Phase 2.2 — core holds no server runtime;
+// import createWebhookManager from @honocube/api).
 export {
-  createWebhookManager,
   generateWebhookSecret,
   isWebhookEventMatch,
   signWebhookPayload,
   verifyWebhookSignature,
-} from "@honocube/api";
+} from "@honocube/contracts";
 export type {
   WebhookEndpoint,
   WebhookDeliveryRecord,
   WebhookDeliveryFilter,
   WebhookManagerOptions,
   WebhookManager,
+  VerifyWebhookSignatureOptions,
+  VerifyWebhookSignatureResult,
 } from "@honocube/contracts";
