@@ -6005,6 +6005,8 @@ export function defineApi<
       notificationEngine,
       initialRules: automationConfig?.rules,
       actionHandlers: automationConfig?.actionHandlers,
+      recordCreator: automationConfig?.recordCreator,
+      fetchFn: automationConfig?.fetch,
     });
   } else if (automationEngine && eventBus && !automationEngine._eventBusAttached) {
     automationEngine._eventBusAttached = true;

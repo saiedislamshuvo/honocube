@@ -85,6 +85,20 @@ export interface AutomationEngineOptions {
   initialRules?: AutomationRule[];
   actionHandlers?: Record<string, ActionHandler>;
   maxLogsLimit?: number;
+  /**
+   * Port used by the default `create_record` action. Wire this to your
+   * resource APIs to create real records. Without it, `create_record`
+   * refuses honestly instead of pretending to succeed.
+   */
+  recordCreator?: (
+    collection: string,
+    data: Record<string, unknown>
+  ) => Promise<any> | any;
+  /**
+   * Fetch implementation for the default `webhook_post` action.
+   * Defaults to `globalThis.fetch`.
+   */
+  fetchFn?: typeof fetch;
 }
 
 export interface AutomationEngine {
@@ -170,17 +184,38 @@ export function createAutomationEngine(
     const url = action.target;
     if (!url) return { dispatched: false, reason: "No webhook URL provided" };
 
-    const payload = typeof action.value === "object"
+    const payload = typeof action.value === "object" && action.value !== null
       ? action.value
       : { event: event.type, resource: event.resource, data: record, timestamp: Date.now() };
 
-    return { dispatched: true, url, payload };
+    const fetchFn = options.fetchFn ?? globalThis.fetch;
+    try {
+      const res = await fetchFn(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(action.options?.headers || {}),
+        },
+        body: JSON.stringify(payload),
+      });
+      const ok = res.status >= 200 && res.status < 300;
+      return ok
+        ? { dispatched: true, statusCode: res.status, url }
+        : { dispatched: false, statusCode: res.status, url };
+    } catch (err: any) {
+      return { dispatched: false, url, error: err?.message || String(err) };
+    }
   });
 
   // 4. Default Handler: create_record
   actionHandlers.set("create_record", async (action, { record }) => {
     const targetCollection = action.target;
-    const initialData = typeof action.value === "object" ? { ...action.value } : {};
+    if (!targetCollection) {
+      return { created: false, reason: "No target collection specified" };
+    }
+    const initialData = typeof action.value === "object" && action.value !== null
+      ? { ...action.value }
+      : {};
 
     // Interpolate string fields in initialData
     for (const [k, v] of Object.entries(initialData)) {
@@ -189,7 +224,28 @@ export function createAutomationEngine(
       }
     }
 
-    return { created: true, collection: targetCollection, data: initialData };
+    if (!options.recordCreator) {
+      return {
+        created: false,
+        collection: targetCollection,
+        reason: "No record creator configured. Pass createAutomationEngine({ recordCreator }) wired to your resource APIs.",
+      };
+    }
+
+    try {
+      const created = await options.recordCreator(targetCollection, initialData);
+      return {
+        created: Boolean(created),
+        collection: targetCollection,
+        data: created ?? initialData,
+      };
+    } catch (err: any) {
+      return {
+        created: false,
+        collection: targetCollection,
+        reason: err?.message || String(err),
+      };
+    }
   });
 
   // 5. Default Handler: log_activity
