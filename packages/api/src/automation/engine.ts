@@ -2,123 +2,33 @@ import {
   evaluateCondition,
   interpolateTemplate,
   getNestedValue,
-  type ConditionOperator,
 } from "../notifications/rules.js";
-import type { EventBus, RealtimeEvent } from "../types.js";
 
-export type AutomationTriggerEvent =
-  | "create"
-  | "update"
-  | "delete"
-  | "toggle"
-  | "state_change"
-  | "*";
+// Automation contracts live in @honocube/contracts (RFC 0003 Phase 2.1);
+// re-exported so the public @honocube/api surface is unchanged.
+export type {
+  AutomationTriggerEvent,
+  AutomationActionType,
+  AutomationCondition,
+  AutomationActionConfig,
+  AutomationRule,
+  AutomationActionResult,
+  AutomationExecutionResult,
+  ActionHandler,
+  AutomationEngineOptions,
+  AutomationEngine,
+} from "@honocube/contracts";
 
-export type AutomationActionType =
-  | "update_field"
-  | "send_notification"
-  | "webhook_post"
-  | "create_record"
-  | "log_activity";
-
-export interface AutomationCondition {
-  field: string;
-  operator: ConditionOperator;
-  value?: any;
-}
-
-export interface AutomationActionConfig {
-  type: AutomationActionType;
-  target?: string; // Field name for update_field, webhook URL, target collection for create_record
-  value?: any; // New value, or JSON payload template
-  options?: Record<string, any>;
-}
-
-export interface AutomationRule {
-  id: string;
-  name: string;
-  description?: string;
-  enabled: boolean;
-  resource: string; // Target resource or "*"
-  event: AutomationTriggerEvent;
-  fromState?: string;
-  toState?: string;
-  conditions?: AutomationCondition[];
-  matchAll?: boolean; // default true (AND)
-  actions: AutomationActionConfig[];
-  tenantId?: string;
-}
-
-export interface AutomationActionResult {
-  action: AutomationActionConfig;
-  status: "success" | "failure";
-  result?: any;
-  error?: string;
-}
-
-export interface AutomationExecutionResult {
-  id: string;
-  ruleId: string;
-  ruleName: string;
-  triggerEvent: string;
-  resource: string;
-  recordId?: string | number;
-  status: "success" | "failure" | "skipped";
-  timestamp: number;
-  actionsExecuted: number;
-  actionDetails: AutomationActionResult[];
-  tenantId?: string;
-}
-
-export type ActionHandler = (
-  action: AutomationActionConfig,
-  context: {
-    event: RealtimeEvent;
-    record: any;
-    rule: AutomationRule;
-  }
-) => Promise<any> | any;
-
-export interface AutomationEngineOptions {
-  eventBus?: EventBus;
-  notificationEngine?: any;
-  initialRules?: AutomationRule[];
-  actionHandlers?: Record<string, ActionHandler>;
-  maxLogsLimit?: number;
-  /**
-   * Port used by the default `create_record` action. Wire this to your
-   * resource APIs to create real records. Without it, `create_record`
-   * refuses honestly instead of pretending to succeed.
-   */
-  recordCreator?: (
-    collection: string,
-    data: Record<string, unknown>
-  ) => Promise<any> | any;
-  /**
-   * Fetch implementation for the default `webhook_post` action.
-   * Defaults to `globalThis.fetch`.
-   */
-  fetchFn?: typeof fetch;
-}
-
-export interface AutomationEngine {
-  addRule(rule: AutomationRule): AutomationRule;
-  getRules(resource?: string): AutomationRule[];
-  getRule(id: string): AutomationRule | undefined;
-  updateRule(id: string, updates: Partial<AutomationRule>): AutomationRule | undefined;
-  removeRule(id: string): boolean;
-  registerActionHandler(type: AutomationActionType | string, handler: ActionHandler): void;
-  getExecutionLogs(limit?: number): AutomationExecutionResult[];
-  clearExecutionLogs(): void;
-  processEvent(event: RealtimeEvent): Promise<AutomationExecutionResult[]>;
-  testRule(
-    rule: AutomationRule,
-    mockPayload: any
-  ): {
-    matched: boolean;
-    actionsToRun: Array<{ action: AutomationActionConfig; preview?: any }>;
-  };
-}
+import type {
+  AutomationRule,
+  AutomationActionConfig,
+  AutomationActionResult,
+  ActionHandler,
+  AutomationExecutionResult,
+  AutomationEngineOptions,
+  AutomationEngine,
+} from "@honocube/contracts";
+import type { RealtimeEvent } from "@honocube/contracts";
 
 /**
  * Creates a low-code workflow automation engine for conditional trigger-condition-action execution.
@@ -447,7 +357,7 @@ export function createAutomationEngine(
 
   // Auto-subscribe to EventBus if provided
   if (eventBus) {
-    eventBus.subscribe("*", (event) => {
+    eventBus.subscribe("*", (event: RealtimeEvent) => {
       // Don't recurse on internal events
       if (event.resource === "notifications" || event.resource === "automations") return;
       engine.processEvent(event);

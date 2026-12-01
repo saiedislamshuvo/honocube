@@ -1,12 +1,15 @@
 import type { Collection } from "../types/collection.js";
 import type { FieldConfig } from "../types/fields.js";
+// Custom-field contracts and the pure validator live in @honocube/contracts
+// (RFC 0003 Phase 2.1). The store factory is server runtime — it will be
+// removed from core in Phase 2.2 (import it from @honocube/api until then).
 import {
   type CustomFieldType,
   type CustomFieldDefinition,
   type CustomFieldsStore,
-  createCustomFieldsStore,
   validateCustomFields,
-} from "@honocube/api";
+} from "@honocube/contracts";
+import { createCustomFieldsStore } from "@honocube/api";
 
 export {
   createCustomFieldsStore,

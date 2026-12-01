@@ -1,33 +1,17 @@
-import type { AuditEntry, AuditFieldDiff, AuditAction } from "../types.js";
+import type {
+  AuditEntry,
+  AuditFieldDiff,
+  AuditAction,
+  AuditQueryFilter,
+  AuditManagerOptions,
+  AuditManager,
+} from "@honocube/contracts";
 
-export interface AuditQueryFilter {
-  resource?: string;
-  recordId?: string | number;
-  action?: string;
-  actorId?: string | number;
-  tenantId?: string | number;
-  startDate?: string | number;
-  endDate?: string | number;
-  limit?: number;
-}
-
-export interface AuditManagerOptions {
-  maxLogSize?: number;
-  initialEntries?: AuditEntry[];
-}
-
-export interface AuditManager {
-  record: (
-    entry: Omit<AuditEntry, "id" | "timestamp"> & {
-      id?: string | number;
-      timestamp?: string;
-    }
-  ) => AuditEntry;
-  getEntries: (filter?: AuditQueryFilter) => AuditEntry[];
-  getEntry: (id: string | number) => AuditEntry | undefined;
-  getRecordTrail: (resource: string, recordId: string | number) => AuditEntry[];
-  clear: () => void;
-}
+export type {
+  AuditQueryFilter,
+  AuditManagerOptions,
+  AuditManager,
+} from "@honocube/contracts";
 
 export function createAuditManager(
   options: AuditManagerOptions = {}
@@ -139,5 +123,3 @@ export function createAuditManager(
     clear,
   };
 }
-
-export type { AuditEntry, AuditFieldDiff, AuditAction };

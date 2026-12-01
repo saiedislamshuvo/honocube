@@ -1,23 +1,12 @@
-export interface ImpersonationUser {
-  id: string | number;
-  name: string;
-  email?: string;
-  role?: string;
-  roles?: string[];
-  tenantId?: string | number;
-  [key: string]: unknown;
-}
+import type {
+  ImpersonationUser,
+  ImpersonationSession,
+} from "@honocube/contracts";
 
-export interface ImpersonationSession {
-  id: string;
-  originalUser: ImpersonationUser;
-  targetUser?: ImpersonationUser;
-  targetTenantId?: string | number;
-  reason?: string;
-  startedAt: string;
-  expiresAt?: string;
-  metadata?: Record<string, unknown>;
-}
+export type {
+  ImpersonationUser,
+  ImpersonationSession,
+} from "@honocube/contracts";
 
 export interface ImpersonationManagerOptions {
   maxDurationSeconds?: number;
