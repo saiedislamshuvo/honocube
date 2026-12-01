@@ -5,13 +5,19 @@ import {
   convertCurrency,
   formatMoney,
   STANDARD_CURRENCIES,
-  DEFAULT_EXCHANGE_RATES,
   CurrencyConverterWidget,
   ExchangeRateDialog,
   CurrencySettingsView,
   type CurrencyDefinition,
   type ExchangeRate,
 } from "../src/index.js";
+
+// Fixture rates for UI rendering tests (Issue #218: honocube ships no
+// built-in rates — DEFAULT_EXCHANGE_RATES is honest and empty).
+const SAMPLE_RATES: ExchangeRate[] = [
+  { from: "EUR", to: "USD", rate: 1.10, source: "ECB", updatedAt: new Date().toISOString() },
+  { from: "GBP", to: "USD", rate: 1.27, source: "ECB", updatedAt: new Date().toISOString() },
+];
 
 describe("Multi-Currency Management & Foreign Exchange UI (Issue #152)", () => {
   describe("Currency Utilities", () => {
@@ -50,6 +56,7 @@ describe("Multi-Currency Management & Foreign Exchange UI (Issue #152)", () => {
     it("renders converter controls and live calculation result", () => {
       const html = renderToString(
         <CurrencyConverterWidget
+          rates={SAMPLE_RATES}
           initialAmount={100}
           initialFrom="EUR"
           initialTo="USD"
@@ -110,7 +117,7 @@ describe("Multi-Currency Management & Foreign Exchange UI (Issue #152)", () => {
         <CurrencySettingsView
           baseCurrency="USD"
           currencies={customCurrencies}
-          rates={DEFAULT_EXCHANGE_RATES}
+          rates={SAMPLE_RATES}
           onSetBaseCurrency={vi.fn()}
           onToggleCurrency={vi.fn()}
           onSaveRate={vi.fn()}
