@@ -3,7 +3,6 @@ import type { MergeSchemaPath, Schema } from "hono/types";
 import type { DatabaseAdapter, DatabaseStrategy } from "./adapters/base.js";
 import type { ImpersonationManager, ImpersonationSession } from "./impersonation/manager.js";
 import type { DomainManager, DomainMapping, DomainType } from "./domains/manager.js";
-import type { CurrencyManager, CurrencyManagerConfig } from "./currency/manager.js";
 
 // Shared contracts live in @honocube/contracts (RFC 0003 Phase 2.1). The
 // names below are re-exported here — their one api-side re-export home — so
@@ -1094,22 +1093,14 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
   impersonation?: AppImpersonationConfig<Env, AppContext>;
   impersonationManager?: ImpersonationManager;
   domains?: AppDomainConfig<Env, AppContext> | DomainManager;
-  domainManager?: DomainManager;
-  currency?: AppCurrencyConfig<Env, AppContext> | CurrencyManager;
-  currencyManager?: CurrencyManager;
+  domainManager?: DomainManager;
   /**
    * Optional feature packages (audit, webhooks, …) — the kernel mounts their
    * routes and fans mutation events out to their sinks. (RFC 0003 Phase 3.)
    */
   features?: Feature[];
 }
-
-export interface AppCurrencyConfig<
-  _Env extends Record<string, unknown> = Record<string, unknown>,
-  _AppContext = any
-> extends CurrencyManagerConfig {
-  enabled?: boolean;
-}
+
 
 export interface AppDomainConfig<
   Env extends Record<string, unknown> = Record<string, unknown>,
