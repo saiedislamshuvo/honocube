@@ -23,6 +23,15 @@ export interface ImpersonationManagerOptions {
   maxDurationSeconds?: number;
   initialSessions?: ImpersonationSession[];
   authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
+  /**
+   * Opt-in trust of client-supplied `x-impersonate-*` headers (stateless
+   * impersonation). **Off by default** — headers are attacker-controlled
+   * unless a trusted proxy strips/sets them. When enabled, a session is only
+   * synthesized when a real user is present in the request context; the old
+   * superadmin fallback is gone. (RFC 0003 Phase 1.10; full removal in
+   * Phase 4 in favour of Better Auth.)
+   */
+  allowStatelessHeaders?: boolean;
 }
 
 export interface ImpersonationManager {
@@ -169,30 +178,29 @@ export function createImpersonationManager(
       // ignore
     }
 
-    // 3. Stateless headers: x-impersonate-user and/or x-impersonate-tenant
-    const impUserHeader = c.req.header("x-impersonate-user");
-    const impTenantHeader = c.req.header("x-impersonate-tenant");
-    const impReason = c.req.header("x-impersonate-reason");
+    // 3. Stateless headers: x-impersonate-user and/or x-impersonate-tenant.
+    // Opt-in only (allowStatelessHeaders) and never fabricates a user: headers
+    // are attacker-controlled unless a trusted proxy owns them.
+    if (options.allowStatelessHeaders) {
+      const impUserHeader = c.req.header("x-impersonate-user");
+      const impTenantHeader = c.req.header("x-impersonate-tenant");
+      const impReason = c.req.header("x-impersonate-reason");
 
-    if (impUserHeader || impTenantHeader) {
-      const originalUser =
-        c.get?.("user") ||
-        _appContext?.user || {
-          id: "superadmin",
-          name: "Superadmin",
-          role: "superadmin",
-        };
-
-      return {
-        id: `stateless_${impUserHeader || ""}_${impTenantHeader || ""}`,
-        originalUser,
-        targetUser: impUserHeader
-          ? { id: impUserHeader, name: impUserHeader }
-          : undefined,
-        targetTenantId: impTenantHeader || undefined,
-        reason: impReason || undefined,
-        startedAt: new Date().toISOString(),
-      };
+      if (impUserHeader || impTenantHeader) {
+        const originalUser = c.get?.("user") || _appContext?.user;
+        if (originalUser) {
+          return {
+            id: `stateless_${impUserHeader || ""}_${impTenantHeader || ""}`,
+            originalUser,
+            targetUser: impUserHeader
+              ? { id: impUserHeader, name: impUserHeader }
+              : undefined,
+            targetTenantId: impTenantHeader || undefined,
+            reason: impReason || undefined,
+            startedAt: new Date().toISOString(),
+          };
+        }
+      }
     }
 
     // 4. Default to in-memory active session if any
