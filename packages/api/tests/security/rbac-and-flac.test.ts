@@ -3,13 +3,14 @@ import { z } from "zod";
 import { createApp } from "../../src/core/factory.js";
 import { createTestDb, posts, users } from "../fixtures/db.js";
 
+import { createImportFeature } from "../../../import/src/index.js";
 describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
   describe("Method-Level RBAC", () => {
     it("restricts all endpoints when config.roles is an array", async () => {
       const { adapter } = await createTestDb();
 
       let currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
@@ -57,7 +58,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       let currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
@@ -125,7 +126,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
         },
       };
 
-      const app = createApp({
+      const app = createApp({ features: [createImportFeature()],
         adapter,
         getContext: () => mockContext,
       });
@@ -167,7 +168,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       let callerLevel = 10;
-      const app = createApp<{ Bindings: Record<string, unknown> }, { level: number }>({
+      const app = createApp<{ Bindings: Record<string, unknown> }, { level: number }>({ features: [createImportFeature()],
         adapter,
         getContext: () => ({ level: callerLevel }),
         auth: {
@@ -198,7 +199,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       let currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
@@ -246,7 +247,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       let currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
@@ -292,7 +293,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const user2: any = await adapter.insert(users, { name: "User 2", email: "u2@example.com" });
 
       let currentUserId = user1.id;
-      const app = createApp<{ Bindings: Record<string, unknown> }, { userId: number }>({
+      const app = createApp<{ Bindings: Record<string, unknown> }, { userId: number }>({ features: [createImportFeature()],
         adapter,
         getContext: () => ({ userId: currentUserId }),
       });
@@ -332,7 +333,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       const currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
@@ -375,7 +376,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       const currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
@@ -421,7 +422,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       const currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
@@ -460,7 +461,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       const currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
@@ -522,7 +523,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       const currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
@@ -569,7 +570,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       let permissions = ["posts.view_price"];
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
         adapter,
         getContext: () => ({ role: "user" }),
         auth: {
@@ -631,7 +632,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       let currentUserId = 1;
-      const app = createApp<{ Bindings: Record<string, unknown> }, { userId: number }>({
+      const app = createApp<{ Bindings: Record<string, unknown> }, { userId: number }>({ features: [createImportFeature()],
         adapter,
         getContext: () => ({ userId: currentUserId }),
       });
@@ -686,7 +687,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
     it("allows schema defaults when client omits protected field under 'reject' strategy", async () => {
       const { adapter } = await createTestDb();
 
-      const app = createApp({
+      const app = createApp({ features: [createImportFeature()],
         adapter,
         getContext: () => ({ role: "user" }),
       });
@@ -719,7 +720,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       let userRoles = ["viewer", "editor"];
-      const app = createApp<{ Bindings: Record<string, unknown> }, { roles: string[] }>({
+      const app = createApp<{ Bindings: Record<string, unknown> }, { roles: string[] }>({ features: [createImportFeature()],
         adapter,
         getContext: () => ({ roles: userRoles }),
       });
@@ -766,7 +767,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       let currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });

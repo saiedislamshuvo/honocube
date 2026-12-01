@@ -3,10 +3,11 @@ import { z } from "zod";
 import { createApp } from "../../src/core/factory.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 
+import { createImportFeature } from "../../../import/src/index.js";
 describe("Batch and Import Lifecycle Hooks", () => {
   it("triggers beforeBatchUpdate and afterBatchUpdate and can filter IDs", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter });
+    const app = createApp({ features: [createImportFeature()], adapter });
     const hookEvents: string[] = [];
 
     // Seed 2 posts
@@ -59,7 +60,7 @@ describe("Batch and Import Lifecycle Hooks", () => {
 
   it("triggers beforeImport and afterImport with stats", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter });
+    const app = createApp({ features: [createImportFeature()], adapter });
     let afterImportResults: any;
 
     const postsResource = app.defineResource({
@@ -96,7 +97,7 @@ describe("Batch and Import Lifecycle Hooks", () => {
 
   it("enforces import payload validation, max row limits, and empty payload handling", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter });
+    const app = createApp({ features: [createImportFeature()], adapter });
 
     const postsResource = app.defineResource({
       name: "posts",
@@ -144,7 +145,7 @@ describe("Batch and Import Lifecycle Hooks", () => {
   it("handles scope and soft-delete collisions, validation errors, and unchanged rows during import", async () => {
     const { adapter } = await createTestDb();
     const tenant = "tenant-A";
-    const app = createApp<{ Bindings: Record<string, unknown> }, { tenantId: string }>({
+    const app = createApp<{ Bindings: Record<string, unknown> }, { tenantId: string }>({ features: [createImportFeature()],
       adapter,
       getContext: () => ({ tenantId: tenant }),
     });
@@ -206,7 +207,7 @@ describe("Batch and Import Lifecycle Hooks", () => {
 
   it("handles composite and alternative lookupBy keys, OCC, and relations in import", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter }); // default batch strategy
+    const app = createApp({ features: [createImportFeature()], adapter }); // default batch strategy
 
     const { comments, postTags, tags } = await import("../fixtures/db.js");
     const tag1: any = await adapter.insert(tags, { name: "ImportTag" });

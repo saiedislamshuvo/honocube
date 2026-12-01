@@ -3,13 +3,14 @@ import { z } from "zod";
 import { createApp } from "../../src/core/factory.js";
 import { createTestDb, posts, tags, users } from "../fixtures/db.js";
 
+import { createImportFeature } from "../../../import/src/index.js";
 describe("Multi-Tenancy Engine", () => {
   it("enforces tenant query isolation across list, detail, slug, and search", async () => {
     const { adapter } = await createTestDb();
 
     let activeTenant: string | null = "org_a";
 
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -94,7 +95,7 @@ describe("Multi-Tenancy Engine", () => {
 
     const activeTenant = "org_alpha";
 
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -147,7 +148,7 @@ describe("Multi-Tenancy Engine", () => {
 
     const activeTenant = "org_1";
 
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -219,7 +220,7 @@ describe("Multi-Tenancy Engine", () => {
 
     let activeTenant: string = "org_a";
 
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -305,7 +306,7 @@ describe("Multi-Tenancy Engine", () => {
     // Holding company holds subsidiary org_1 and subsidiary org_2
     const holdingTenants = ["sub_org_1", "sub_org_2"];
 
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -378,7 +379,7 @@ describe("Multi-Tenancy Engine", () => {
   it("supports superadmin bypass and header-based impersonation", async () => {
     const { adapter } = await createTestDb();
 
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -439,7 +440,7 @@ describe("Multi-Tenancy Engine", () => {
     const { adapter } = await createTestDb();
 
     // App where resolve returns null (e.g. unauthenticated or no active org)
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -464,7 +465,7 @@ describe("Multi-Tenancy Engine", () => {
   it("allows resources to opt out of tenancy (tenancy: false)", async () => {
     const { adapter } = await createTestDb();
 
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -520,7 +521,7 @@ describe("Multi-Tenancy Engine", () => {
 
     let activeTenant = "tenant_1";
 
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       cache: mockCache,
       tenancy: {
@@ -568,7 +569,7 @@ describe("Multi-Tenancy Engine", () => {
 
     let activeTenant = "org_a";
 
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -632,7 +633,7 @@ describe("Multi-Tenancy Engine", () => {
   it("fails closed with 500 CONFIG_ERROR when table lacks tenant column and is not skipped", async () => {
     const { adapter } = await createTestDb();
 
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -657,7 +658,7 @@ describe("Multi-Tenancy Engine", () => {
   it("supports resource-level { skip: true } and custom field override", async () => {
     const { adapter } = await createTestDb();
 
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -698,7 +699,7 @@ describe("Multi-Tenancy Engine", () => {
     const { adapter } = await createTestDb();
 
     // Enforce is false when path is /public
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -724,7 +725,7 @@ describe("Multi-Tenancy Engine", () => {
     expect(allowRes.status).not.toBe(400);
 
     // 3. Static enforce: false allows unauthenticated access unscoped
-    const unscopedApp = createApp({
+    const unscopedApp = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -748,7 +749,7 @@ describe("Multi-Tenancy Engine", () => {
   it("auto-defaults tenant ID when array has exactly 1 element and payload omits tenantId", async () => {
     const { adapter } = await createTestDb();
 
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -781,7 +782,7 @@ describe("Multi-Tenancy Engine", () => {
 
     let activeTenant: number | number[] = 101;
 
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -819,7 +820,7 @@ describe("Multi-Tenancy Engine", () => {
   it("validates and auto-stamps in import/preview mode without writing to DB", async () => {
     const { adapter } = await createTestDb();
 
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -866,7 +867,7 @@ describe("Multi-Tenancy Engine", () => {
 
     const { testResource } = await import("../../src/testing/index.js");
 
-    const app = createApp({
+    const app = createApp({ features: [createImportFeature()],
       adapter,
       tenancy: {
         field: "tenantId",

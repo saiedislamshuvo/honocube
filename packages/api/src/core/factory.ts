@@ -4685,656 +4685,112 @@ function buildDateBucketSql(
 
   // Import Engine
   if (config.import && (methods.has("import-preview") || methods.has("import-execute") || methods.has("import-template"))) {
+    // Import execution lives in @honocube/import (RFC 0003 Phase 3.7): the
+    // kernel keeps only these thin routes and hands the feature everything
+    // kernel-owned (adapters, transactions, tenancy, search sync).
+    const findImportFeature = (): Feature | undefined => {
+      const all = new Set<Feature>([
+        ...((globalConfig?.features as Feature[] | undefined) ?? []),
+        ...(((config as any).features as Feature[] | undefined) ?? []),
+      ]);
+      for (const f of all) {
+        if (typeof f.importExecutor === "function") return f;
+      }
+      return undefined;
+    };
+
+    const importCtx = (c: any, isPreview: boolean) => ({
+      c,
+      isPreview,
+      config,
+      getAdapter,
+      getContext: async (cc: any) =>
+        (globalConfig?.getContext ? await globalConfig.getContext(cc) : {}) as any,
+      checkRateLimit: (cc: any, appContext: any) => checkRateLimit(cc, appContext),
+      checkAccess,
+      resolveTenancy: (cc: any, appContext: any, adapter: any) =>
+        resolveTenancyContext(cc, appContext, adapter),
+      runTransaction: (cc: any, fn: any) => runTransaction(cc, fn),
+      sanitizeWritePayload,
+      resolveValidators,
+      buildConstraintConditions,
+      emitEvent,
+      generateSeriesNumber,
+      getTimestampFields,
+      invalidateCache,
+      occFailedError,
+      resolveStrategy,
+      syncRelations,
+      validateWith,
+      versionControl,
+      syncSearch: async (action: any, record: any, tx: any) => {
+        if (config.search?.virtualTable?.sync === "hooks") {
+          await syncVirtualTableRecord(
+            action,
+            record,
+            config.search.virtualTable,
+            (config.search.fields || []) as string[],
+            tx
+          );
+        }
+      },
+      ApiError,
+    });
+
     const handleImport = async (c: any, isPreview: boolean) => {
-      const adapter = getAdapter(c);
-      const appContext = (globalConfig?.getContext ? await globalConfig.getContext(c) : {}) as AppContext;
-      await checkRateLimit(c, appContext);
-      await checkAccess(appContext, isPreview ? "import-preview" : "import-execute");
-
-      const tenancy = await resolveTenancyContext(c, appContext, adapter);
-
-      let body = await c.req.json();
-      if (!Array.isArray(body)) throw new ApiError(400, "INVALID_PAYLOAD", "Import payload must be an array of objects.");
-
-      // The payload is not truncated: a partial import that looks like a
-      // complete one is worse than a refused request. The caller is told
-      // how many rows it sent and the limit it has to chunk them by.
-      const maxRows = config.import?.maxRowsPerRequest ?? 100;
-      if (body.length > maxRows) {
+      const feature = findImportFeature();
+      if (!feature?.importExecutor) {
         throw new ApiError(
-          400,
-          "INVALID_PAYLOAD",
-          `Import payload has ${body.length} rows, but the limit for '${config.name}' is ${maxRows}. Send the rows in chunks of ${maxRows} or fewer.`,
-          { rows: body.length, limit: maxRows }
+          501,
+          "NO_IMPORT_EXECUTOR",
+          "Import requires an import feature (e.g. createImportFeature from @honocube/import)."
         );
       }
-
-      const results = {
-        creates: [] as any[],
-        updates: [] as any[],
-        unchanged: [] as any[],
-        errors: [] as any[]
-      };
-
-      await runTransaction(c, async (tx) => {
-        // 1. Hook
-        if (config.hooks?.beforeImport) {
-          const hooked = await config.hooks.beforeImport(body, c, tx, appContext, { isPreview });
-          if (hooked) body = hooked;
-        }
-
-        if (body.length === 0) return;
-
-        // 1.5 Declarative Foreign Key Resolution Engine
-        interface FKRule {
-          sourceField: string;
-          targetField: string;
-          table: any;
-          lookupField: string;
-          referenceKey: string;
-        }
-        const fkRules: FKRule[] = [];
-        if (config.import?.foreignKeys) {
-          for (const [srcKey, def] of Object.entries(config.import.foreignKeys)) {
-            if (def.table) {
-              const targetCols = adapter.getColumns(def.table as any) as Record<string, any>;
-              const lookupField = def.lookupField || (targetCols.name ? "name" : (targetCols.title ? "title" : (targetCols.slug ? "slug" : "id")));
-              fkRules.push({
-                sourceField: srcKey,
-                targetField: def.targetField || srcKey,
-                table: def.table,
-                lookupField,
-                referenceKey: def.referenceKey || "id",
-              });
-            }
-          }
-        }
-        if (config.relations?.one) {
-          for (const rel of config.relations.one) {
-            if (!fkRules.some(r => r.sourceField === rel.name || r.targetField === rel.foreignKey)) {
-              const targetCols = adapter.getColumns(rel.table as any) as Record<string, any>;
-              let lookupField = "name";
-              const searchFirst = rel.search?.[0];
-              if (!targetCols.name) {
-                if (searchFirst && targetCols[searchFirst]) {
-                  lookupField = searchFirst;
-                } else if (targetCols.title) {
-                  lookupField = "title";
-                } else if (targetCols.slug) {
-                  lookupField = "slug";
-                } else if (targetCols.email) {
-                  lookupField = "email";
-                } else {
-                  lookupField = Object.keys(targetCols).find(k => k !== "id" && !k.endsWith("At") && !k.endsWith("_at")) || "id";
-                }
-              }
-              fkRules.push({
-                sourceField: rel.name,
-                targetField: rel.foreignKey,
-                table: rel.table,
-                lookupField,
-                referenceKey: rel.referenceKey || "id",
-              });
-            }
-          }
-        }
-
-        const rowFkErrors = new Map<number, string>();
-        for (const rule of fkRules) {
-          const valuesToResolve = new Set<any>();
-          for (let i = 0; i < body.length; i++) {
-            const row = body[i];
-            const srcVal = row[rule.sourceField];
-            if (srcVal !== undefined && srcVal !== null && srcVal !== "") {
-              valuesToResolve.add(srcVal);
-            } else if (rule.sourceField !== rule.targetField) {
-              const tgtVal = row[rule.targetField];
-              if (typeof tgtVal === "string" && isNaN(Number(tgtVal)) && tgtVal.trim() !== "") {
-                valuesToResolve.add(tgtVal);
-              }
-            }
-          }
-
-          if (valuesToResolve.size > 0) {
-            const valArray = Array.from(valuesToResolve);
-            const targetCols = adapter.getColumns(rule.table as any) as any;
-            const lCol = targetCols[rule.lookupField];
-            if (lCol) {
-              const targetRecords = await adapter.findMany(rule.table, {
-                where: (tCols: any, ops: any) => {
-                  if (valArray.length === 1) {
-                    return ops.eq(tCols[rule.lookupField], valArray[0]);
-                  }
-                  return ops.or(...valArray.map((v) => ops.eq(tCols[rule.lookupField], v)));
-                },
-              });
-
-              const lookupMap = new Map<any, any>();
-              for (const tr of targetRecords) {
-                lookupMap.set(tr[rule.lookupField], tr[rule.referenceKey]);
-                lookupMap.set(String(tr[rule.lookupField]), tr[rule.referenceKey]);
-              }
-
-              for (let i = 0; i < body.length; i++) {
-                const row = body[i];
-                const srcVal = row[rule.sourceField];
-                const tgtVal = row[rule.targetField];
-
-                const valToLookup = (srcVal !== undefined && srcVal !== null && srcVal !== "")
-                  ? srcVal
-                  : (rule.sourceField !== rule.targetField && typeof tgtVal === "string" && isNaN(Number(tgtVal)) && tgtVal.trim() !== "")
-                    ? tgtVal
-                    : undefined;
-
-                if (valToLookup !== undefined) {
-                  const resolved = lookupMap.get(valToLookup) ?? lookupMap.get(String(valToLookup));
-                  if (resolved !== undefined) {
-                    row[rule.targetField] = resolved;
-                    if (rule.sourceField !== rule.targetField) {
-                      delete row[rule.sourceField];
-                    }
-                  } else {
-                    rowFkErrors.set(i, `Foreign key resolution failed: '${rule.sourceField}' with value '${valToLookup}' was not found.`);
-                  }
-                }
-              }
-            }
-          }
-        }
-
-        // 2. Fetch Existing (The Batch Lookup)
-        const cols = adapter.getColumns(config.table as any) as any;
-        const ops = adapter.getOperators();
-        let existingRecords: any[] = [];
-        let visibleRecords: any[] = [];
-        
-        // We do a pre-check to see if ANY rows have valid lookup keys.
-        // If not, we skip the DB query entirely to prevent full table scans.
-        const hasValidKeys = body.some((row: any) => {
-           const lookupConfig = config.import!.lookupBy;
-           if (typeof lookupConfig === 'string') return row[lookupConfig] !== undefined;
-           if (Array.isArray(lookupConfig) && typeof lookupConfig[0] === 'string') return !(lookupConfig as string[]).some(k => row[k] === undefined);
-           if (Array.isArray(lookupConfig) && Array.isArray(lookupConfig[0])) return (lookupConfig as string[][]).some(keys => !keys.some(k => row[k] === undefined));
-           return false;
-        });
-
-        // The soft-delete filter and the row-level scope — the same two
-        // filters the read paths apply. A row that does not match them is not
-        // the caller's to write.
-        const constraintConditions = buildConstraintConditions(appContext, adapter, tenancy.writeTenantCondition || tenancy.tenantCondition);
-
-        // The conditions that match the lookup keys of the payload.
-        const buildLookupConditions = (cCols: any, ops: any) => {
-           return body.map((row: any) => {
-              const lookupConfig = config.import!.lookupBy;
-              if (typeof lookupConfig === 'string') {
-                 if (row[lookupConfig] === undefined) return null;
-                 return ops.eq(cCols[lookupConfig], row[lookupConfig]);
-              } else if (Array.isArray(lookupConfig) && typeof lookupConfig[0] === 'string') {
-                 if ((lookupConfig as string[]).some(k => row[k] === undefined)) return null;
-                 return ops.and(...(lookupConfig as string[]).map(k => ops.eq(cCols[k], row[k])));
-              } else if (Array.isArray(lookupConfig) && Array.isArray(lookupConfig[0])) {
-                 const orConds = (lookupConfig as string[][]).map(keys => {
-                     if (keys.some(k => row[k] === undefined)) return null;
-                     return ops.and(...keys.map(k => ops.eq(cCols[k], row[k])));
-                 }).filter(Boolean);
-                 if (orConds.length === 0) return null;
-                 return ops.or(...orConds);
-              }
-              return null;
-           }).filter(Boolean);
-        };
-
-        if (hasValidKeys) {
-           existingRecords = await adapter.findMany(config.table, {
-             where: (cCols: any, ops: any) => {
-                const rowConditions = buildLookupConditions(cCols, ops);
-
-                return rowConditions.length > 1 ? ops.or(...rowConditions) : rowConditions[0];
-             }
-           });
-
-           // The same lookup with the soft-delete filter and the row-level
-           // scope applied: the rows this caller may write. A row that is in
-           // the lookup but not in here matched a key the caller may not
-           // touch.
-           if (constraintConditions.length > 0) {
-              visibleRecords = await adapter.findMany(config.table, {
-                where: (cCols: any, ops: any) => {
-                   const rowConditions = buildLookupConditions(cCols, ops);
-                   const lookup = rowConditions.length > 1 ? ops.or(...rowConditions) : rowConditions[0];
-
-                   return ops.and(lookup, ops.and(...constraintConditions));
-                }
-              });
-           } else {
-              visibleRecords = existingRecords;
-           }
-        }
-
-        const matchesLookup = (er: any, row: any) => {
-           const lookupConfig = config.import!.lookupBy;
-           if (typeof lookupConfig === 'string') {
-              return er[lookupConfig] === row[lookupConfig];
-           } else if (Array.isArray(lookupConfig) && typeof lookupConfig[0] === 'string') {
-              return (lookupConfig as string[]).every(k => er[k] === row[k]);
-           } else if (Array.isArray(lookupConfig) && Array.isArray(lookupConfig[0])) {
-              return (lookupConfig as string[][]).some(keys => keys.every(k => er[k] === row[k]));
-           }
-           return false;
-        };
-
-        // The record the import row updates: one the caller may write.
-        const findExisting = (row: any) => {
-           return visibleRecords.find(er => matchesLookup(er, row));
-        };
-
-        // A record the import row matched but may not write — it belongs to
-        // somebody else, or it has been soft-deleted.
-        const visibleIds = new Set(visibleRecords.map((v: any) => v.id));
-        const findForbidden = (row: any) => {
-           return existingRecords.find(er => !visibleIds.has(er.id) && matchesLookup(er, row));
-        };
-
-        const { create: createValidator, update: updateValidator } = resolveValidators(config.validator);
-
-        const ts = getTimestampFields();
-        const stmts: any[] = [];
-        const strategy = resolveStrategy(tx);
-        const importSeriesTracker = new Map<string, number>();
-
-        for (let i = 0; i < body.length; i++) {
-           if (rowFkErrors.has(i)) {
-              results.errors.push({ index: i, error: rowFkErrors.get(i)! });
-              continue;
-           }
-           const rawRow = body[i];
-           const existing = findExisting(rawRow);
-
-           // The row matched a record the caller may not write — it belongs
-           // to somebody else, or it has been soft-deleted. Updating it would
-           // cross the row-level scope, so it is refused instead.
-           if (!existing) {
-              const forbidden = findForbidden(rawRow);
-              if (forbidden) {
-                 const reason = config.softDelete && forbidden[config.softDelete] != null
-                    ? `Row matches a soft-deleted record.`
-                    : `Row matches a record that is outside the caller's scope.`;
-                 results.errors.push({ index: i, error: reason });
-                 continue;
-              }
-           }
-
-           const isUpdate = !!existing;
-
-           if (!isUpdate && config.namingSeries) {
-              const sField = config.namingSeries.field;
-              const allowManual = config.namingSeries.allowManual ?? false;
-              if (!allowManual || rawRow[sField] === undefined || rawRow[sField] === null || rawRow[sField] === "") {
-                 rawRow[sField] = await generateSeriesNumber(rawRow, appContext, tenancy, tx, importSeriesTracker);
-              }
-           }
-
-           let validatedRow: any;
-           try {
-              validatedRow = isUpdate
-                 ? await validateWith(updateValidator, rawRow)
-                 : await validateWith(createValidator, rawRow);
-              await sanitizeWritePayload(validatedRow, appContext, existing);
-           } catch (e: any) {
-              results.errors.push({ index: i, error: e.issues || e.errors || e.message });
-              continue;
-           }
-           
-           if (!isUpdate) {
-              // Create
-              if (!tenancy.isBypassed && tenancy.isTenancyActive) {
-                 if (Array.isArray(tenancy.tenantVal)) {
-                    if (validatedRow[tenancy.tenantField] !== undefined) {
-                       if (!tenancy.tenantVal.includes(validatedRow[tenancy.tenantField])) {
-                          results.errors.push({ index: i, error: `Invalid tenant identifier: ${validatedRow[tenancy.tenantField]}` });
-                          continue;
-                       }
-                    } else if (tenancy.tenantVal.length === 1) {
-                       validatedRow[tenancy.tenantField] = tenancy.tenantVal[0];
-                    } else {
-                       results.errors.push({ index: i, error: `Tenant identifier is ambiguous for row ${i}.` });
-                       continue;
-                    }
-                 } else if (tenancy.tenantVal !== undefined && tenancy.tenantVal !== null) {
-                    validatedRow[tenancy.tenantField] = tenancy.tenantVal;
-                 }
-              }
-
-              if (ts?.created && !validatedRow[ts.created]) validatedRow[ts.created] = new Date().toISOString();
-              if (ts?.updated) validatedRow[ts.updated] = new Date().toISOString();
-              
-              results.creates.push(validatedRow);
-              if (!isPreview) {
-                 const rowHasRelations = !!config.relations && [
-                    ...(config.relations.many || []),
-                    ...(config.relations.pivots || [])
-                 ].some(r => Array.isArray(rawRow[r.name]));
-
-                 // The foreign key of a child row points at the parent, and the
-                 // parent's id is only known once the parent has been inserted.
-                 // An id supplied by the client is used as-is; otherwise the
-                 // adapter builds a dialect-appropriate expression that
-                 // resolves to it when the child is inserted.
-                 const batchParentId = rowHasRelations
-                    ? (validatedRow.id != null ? validatedRow.id : tx.parentIdExpression?.(config.table))
-                    : undefined;
-
-                 if (strategy === "batch" && (!rowHasRelations || batchParentId !== undefined)) {
-                    stmts.push(tx.insertStmt(config.table, validatedRow));
-
-                    if (config.relations) {
-                      const parentId = batchParentId;
-                      if (config.relations.many) {
-                        for (const rel of config.relations.many) {
-                          if (Array.isArray(rawRow[rel.name])) {
-                            for (const child of rawRow[rel.name]) {
-                              stmts.push(tx.insertStmt(rel.table, { ...child, [rel.foreignKey]: parentId }));
-                            }
-                          }
-                        }
-                      }
-                      if (config.relations.pivots) {
-                        for (const rel of config.relations.pivots) {
-                          if (Array.isArray(rawRow[rel.name])) {
-                            for (const item of rawRow[rel.name]) {
-                              stmts.push(tx.insertStmt(rel.table, { ...item, [rel.foreignKey]: parentId }));
-                            }
-                          }
-                        }
-                      }
-                    }
-                 } else {
-                    const inserted: any = await tx.insert(config.table, validatedRow);
-                    if (config.search?.virtualTable?.sync === "hooks") {
-                      await syncVirtualTableRecord("create", inserted, config.search.virtualTable, (config.search.fields || []) as string[], tx);
-                    }
-                    if (config.relations) {
-                       if (config.relations.many) {
-                         for (const rel of config.relations.many) {
-                           if (Array.isArray(rawRow[rel.name])) {
-                             for (const child of rawRow[rel.name]) {
-                               await tx.insert(rel.table, { ...child, [rel.foreignKey]: inserted.id });
-                             }
-                           }
-                         }
-                       }
-                       if (config.relations.pivots) {
-                         for (const rel of config.relations.pivots) {
-                           if (Array.isArray(rawRow[rel.name])) {
-                             for (const item of rawRow[rel.name]) {
-                               await tx.insert(rel.table, { ...item, [rel.foreignKey]: inserted.id });
-                             }
-                           }
-                         }
-                       }
-                    }
-                 }
-              }
-           } else {
-              // Update
-              if (!tenancy.isBypassed && tenancy.isTenancyActive && tenancy.tenantField in validatedRow) {
-                 const attemptedTenant = validatedRow[tenancy.tenantField];
-                 if (attemptedTenant !== undefined) {
-                    if (Array.isArray(tenancy.tenantVal)) {
-                       if (!tenancy.tenantVal.includes(attemptedTenant)) {
-                          results.errors.push({ index: i, error: `Cannot change tenant identifier on row ${i}.` });
-                          continue;
-                       }
-                    } else if (attemptedTenant !== tenancy.tenantVal) {
-                       results.errors.push({ index: i, error: `Cannot change tenant identifier on row ${i}.` });
-                       continue;
-                    }
-                 }
-                 delete validatedRow[tenancy.tenantField];
-              }
-
-              const isUnchanged = Object.keys(validatedRow).every(k => existing[k] === validatedRow[k]);
-              if (isUnchanged) {
-                 const hasRelations = config.relations && [
-                    ...(config.relations.many || []),
-                    ...(config.relations.pivots || [])
-                 ].some(r => rawRow[r.name] !== undefined);
-                 
-                 if (!hasRelations) {
-                    results.unchanged.push(validatedRow);
-                    continue;
-                 }
-              }
-
-              let expectedVersion: any;
-              if (versionControl) {
-                 const vField = versionControl.field;
-                 expectedVersion = rawRow[vField];
-                 if (expectedVersion === undefined) {
-                    results.errors.push({ index: i, error: `Version control field '${vField}' is required for update.` });
-                    continue;
-                 }
-                 validatedRow[vField] = expectedVersion + 1;
-              }
-              
-              if (ts?.updated) validatedRow[ts.updated] = new Date().toISOString();
-              
-              results.updates.push(validatedRow);
-              if (!isPreview) {
-                 const idCol = (cols as any).id;
-
-                 // The row's id, the version it is expected to be at, and the
-                 // soft-delete filter and the row-level scope — so that a row
-                 // that stops matching between the lookup and the write is
-                 // not written.
-                 const updateConditions: any[] = [ops.eq(idCol, existing.id as any)];
-                 if (versionControl) {
-                    const vField = versionControl.field;
-                    updateConditions.push(ops.eq(tx.getColumn(config.table as any, vField), expectedVersion));
-                 }
-                 if (constraintConditions.length > 0) {
-                    updateConditions.push(ops.and(...constraintConditions));
-                 }
-
-                 // The statement builder already filters on the row's id; the
-                 // version and the constraints are added on top.
-                 const buildUpdateStatement = () => {
-                    const statement = tx.updateStmt(config.table, existing.id, validatedRow);
-                    return updateConditions.length > 1 ? statement.where(ops.and(...updateConditions)) : statement;
-                 };
-
-                 if (strategy === "batch") {
-                    const updateStmt: any = buildUpdateStatement();
-                    stmts.push(updateStmt);
-                    
-                    if (config.relations) {
-                       if (config.relations.many) {
-                          for (const rel of config.relations.many) {
-                             if (Array.isArray(rawRow[rel.name])) {
-                                const relStmts = await syncRelations(tx, rel, existing.id, rawRow[rel.name], false);
-                                stmts.push(...relStmts);
-                             }
-                          }
-                       }
-                       if (config.relations.pivots) {
-                          for (const rel of config.relations.pivots) {
-                             if (Array.isArray(rawRow[rel.name])) {
-                                const relStmts = await syncRelations(tx, rel, existing.id, rawRow[rel.name], true);
-                                stmts.push(...relStmts);
-                             }
-                          }
-                       }
-                    }
-                 } else {
-                    const updateQuery: any = buildUpdateStatement();
-                    const res = await updateQuery;
-                    const updatedRec = Array.isArray(res) ? res[0] : (res ?? { ...existing, ...validatedRow });
-                    if (versionControl && !updatedRec) throw occFailedError(undefined, `OCC failed at row ${i}.`);
-                    if (config.search?.virtualTable?.sync === "hooks") {
-                      await syncVirtualTableRecord("update", updatedRec, config.search.virtualTable, (config.search.fields || []) as string[], tx);
-                    }
-                    
-                    if (config.relations) {
-                       if (config.relations.many) {
-                          for (const rel of config.relations.many) {
-                             if (Array.isArray(rawRow[rel.name])) {
-                                const relStmts = await syncRelations(tx, rel, existing.id, rawRow[rel.name], false);
-                                for (const stmt of relStmts) await stmt;
-                             }
-                          }
-                       }
-                       if (config.relations.pivots) {
-                          for (const rel of config.relations.pivots) {
-                             if (Array.isArray(rawRow[rel.name])) {
-                                const relStmts = await syncRelations(tx, rel, existing.id, rawRow[rel.name], true);
-                                for (const stmt of relStmts) await stmt;
-                             }
-                          }
-                       }
-                    }
-                 }
-              }
-           }
-        }
-
-        if (!isPreview && stmts.length > 0 && strategy === "batch") {
-           await tx.batch(stmts);
-        }
-
-        if (config.hooks?.afterImport) {
-           await config.hooks.afterImport(results, c, tx, appContext, { isPreview });
-        }
-      });
-
-      if (!isPreview && (results.creates.length > 0 || results.updates.length > 0)) {
-         await emitEvent(appContext, "import", results);
-         await invalidateCache();
-      }
-
-      return c.json({ success: true, results });
+      return feature.importExecutor(importCtx(c, isPreview) as any);
     };
 
     if (methods.has("import-preview")) {
-       app.post("/import/preview", (c) => handleImport(c, true));
+      app.post("/import/preview", (c) => handleImport(c, true));
     }
     if (methods.has("import-execute")) {
-       app.post("/import/execute", (c) => handleImport(c, false));
+      app.post("/import/execute", (c) => handleImport(c, false));
     }
     if (methods.has("import-preview") || methods.has("import-execute") || methods.has("import-template")) {
       app.get("/import/template", async (c) => {
-        const adapter = getAdapter(c);
-        const appContext = (globalConfig?.getContext ? await globalConfig.getContext(c) : {}) as AppContext;
-        await checkRateLimit(c, appContext);
-
-        const hasTemplateConfig = (config.roles && typeof config.roles === "object" && (config.roles as any)["import-template"]) ||
-          config.permissions?.["import-template"];
-        if (hasTemplateConfig) {
-          await checkAccess(appContext, "import-template");
-        } else if (methods.has("import-preview")) {
-          await checkAccess(appContext, "import-preview");
-        } else if (methods.has("import-execute")) {
-          await checkAccess(appContext, "import-execute");
+        const feature = findImportFeature();
+        if (!feature?.importTemplate) {
+          throw new ApiError(
+            501,
+            "NO_IMPORT_EXECUTOR",
+            "Import templates require an import feature (e.g. createImportFeature from @honocube/import)."
+          );
         }
+        const result = await feature.importTemplate({
+          c,
+          config,
+          format: c.req.query("format") || "csv",
+          withSample: c.req.query("sample") !== "false",
+          getAdapter,
+          getContext: async (cc: any) =>
+            (globalConfig?.getContext ? await globalConfig.getContext(cc) : {}) as any,
+          checkRateLimit: (cc: any, appContext: any) => checkRateLimit(cc, appContext),
+          checkAccess,
+          getTimestampFields,
+          versionControl,
+          methods,
+          ApiError,
+        } as any);
 
-        const format = c.req.query("format") || "csv";
-        const withSample = c.req.query("sample") !== "false";
-
-        let templateFields: string[] = [];
-        if (config.import?.fields && config.import.fields.length > 0) {
-          templateFields = [...config.import.fields];
-        } else {
-          const tableCols = adapter.getColumns(config.table as any) as Record<string, any>;
-          const ts = getTimestampFields();
-          const fkMap = new Map<string, string>();
-
-          if (config.relations?.one) {
-            for (const rel of config.relations.one) {
-              fkMap.set(rel.foreignKey, rel.name);
-            }
-          }
-          if (config.import?.foreignKeys) {
-            for (const [srcKey, def] of Object.entries(config.import.foreignKeys)) {
-              if (def.targetField) fkMap.set(def.targetField, srcKey);
-            }
-          }
-
-          const colKeys = Object.keys(tableCols);
-          for (const key of colKeys) {
-            if (key === "id") continue;
-            if (config.softDelete && key === config.softDelete) continue;
-            if (ts?.created && key === ts.created) continue;
-            if (ts?.updated && key === ts.updated) continue;
-            if (versionControl && key === versionControl.field) continue;
-            if (config.namingSeries && !config.namingSeries.allowManual && key === config.namingSeries.field) continue;
-            if (config.hidden && (config.hidden as string[]).includes(key)) continue;
-
-            if (fkMap.has(key)) {
-              templateFields.push(fkMap.get(key)!);
-            } else {
-              templateFields.push(key);
-            }
-          }
+        if (result?.kind === "json") {
+          return c.json({ fields: result.fields, sample: result.sample });
         }
-
-        const sampleRow: Record<string, any> = {};
-        for (const field of templateFields) {
-          if (config.import?.templateSample && config.import.templateSample[field] !== undefined) {
-            sampleRow[field] = config.import.templateSample[field];
-          } else {
-            const lower = field.toLowerCase();
-            if (lower.includes("email")) {
-              sampleRow[field] = "user@example.com";
-            } else if (lower.includes("phone")) {
-              sampleRow[field] = "+1-555-0199";
-            } else if (lower.includes("price") || lower.includes("amount") || lower.includes("cost")) {
-              sampleRow[field] = 99.99;
-            } else if (lower.includes("qty") || lower.includes("quantity") || lower.includes("count")) {
-              sampleRow[field] = 10;
-            } else if (lower.includes("date")) {
-              sampleRow[field] = "2026-01-01";
-            } else if (lower.includes("status")) {
-              sampleRow[field] = "active";
-            } else if (lower.includes("is_") || lower.startsWith("is") || lower.startsWith("has")) {
-              sampleRow[field] = true;
-            } else {
-              sampleRow[field] = `Sample ${field}`;
-            }
-          }
-        }
-
-        if (format === "json") {
-          return c.json({
-            fields: templateFields,
-            sample: withSample ? sampleRow : undefined,
-          });
-        }
-
-        const escapeCell = (val: any): string => {
-          if (val === null || val === undefined) return "";
-          const str = String(val);
-          if (str.includes(",") || str.includes('"') || str.includes("\n") || str.includes("\r")) {
-            return `"${str.replace(/"/g, '""')}"`;
-          }
-          return str;
-        };
-
-        const headerLine = templateFields.map(escapeCell).join(",");
-        const lines = [headerLine];
-        if (withSample) {
-          const sampleLine = templateFields.map((f) => escapeCell(sampleRow[f] ?? "")).join(",");
-          lines.push(sampleLine);
-        }
-        const csvContent = lines.join("\r\n") + "\r\n";
-
-        return c.text(csvContent, 200, {
+        return c.text(result.csv, 200, {
           "Content-Type": "text/csv; charset=utf-8",
-          "Content-Disposition": `attachment; filename="${config.name}-template.csv"`,
+          "Content-Disposition": `attachment; filename="${result.filename}"`,
         });
       });
     }
   }
-
   // Custom Actions
   if (config.actions) {
     for (const action of config.actions) {
