@@ -1,23 +1,17 @@
-export interface ImpersonationUser {
-  id: string | number;
-  name: string;
-  email?: string;
-  role?: string;
-  roles?: string[];
-  tenantId?: string | number;
-  [key: string]: unknown;
-}
+/**
+ * Superadmin User & Tenant Impersonation (Issue #146).
+ *
+ * `ImpersonationUser` and `ImpersonationSession` are re-exported from
+ * `@honocube/api` (RFC 0003 Phase 1.4 — one definition site). The helpers below
+ * are client-side only and have no api counterpart.
+ */
 
-export interface ImpersonationSession {
-  id: string;
-  originalUser: ImpersonationUser;
-  targetUser?: ImpersonationUser;
-  targetTenantId?: string | number;
-  reason?: string;
-  startedAt: string;
-  expiresAt?: string;
-  metadata?: Record<string, unknown>;
-}
+import type {
+  ImpersonationUser,
+  ImpersonationSession,
+} from "@honocube/api";
+
+export type { ImpersonationUser, ImpersonationSession };
 
 export interface ImpersonationState {
   isImpersonating: boolean;
