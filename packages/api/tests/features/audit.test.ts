@@ -5,6 +5,19 @@ import { createApp } from "../../src/core/factory.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 import type { AuditEntry } from "../../src/types.js";
 
+// RFC 0003 Phase 3.1: persistence lives in features (see @honocube/audit).
+// These tests exercise the kernel seam — an inline capture feature stands in
+// for the package.
+function captureFeature(entries: AuditEntry[]) {
+  return {
+    name: "capture",
+    register() {},
+    auditSink: (entry: AuditEntry) => {
+      entries.push(entry);
+    },
+  };
+}
+
 // Dedicated SQLite table fixture for audit testing
 const auditLogsTable = sqliteTable("audit_logs", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -50,11 +63,9 @@ describe("Automated Audit Trail and Field-Level Diff Logging Engine", () => {
     const app = createApp<{ Bindings: Record<string, unknown> }, { userId: number }>({
       adapter,
       getContext: () => ({ userId: 99 }),
+      features: [captureFeature(capturedEntries)],
       audit: {
         mode: "sync",
-        store: (entry) => {
-          capturedEntries.push(entry);
-        },
       },
     });
 
@@ -100,11 +111,9 @@ describe("Automated Audit Trail and Field-Level Diff Logging Engine", () => {
     const app = createApp<{ Bindings: Record<string, unknown> }, { actorId: string }>({
       adapter,
       getContext: () => ({ actorId: "emp_101" }),
+      features: [captureFeature(capturedEntries)],
       audit: {
         mode: "sync",
-        store: (entry) => {
-          capturedEntries.push(entry);
-        },
       },
     });
 
@@ -156,11 +165,9 @@ describe("Automated Audit Trail and Field-Level Diff Logging Engine", () => {
 
     const app = createApp({
       adapter,
+      features: [captureFeature(capturedEntries)],
       audit: {
         mode: "sync",
-        store: (entry) => {
-          capturedEntries.push(entry);
-        },
       },
     });
 
@@ -218,6 +225,7 @@ describe("Automated Audit Trail and Field-Level Diff Logging Engine", () => {
 
     const app = createApp({
       adapter,
+      features: [captureFeature(capturedEntries)],
       audit: {
         mode: "sync",
         // Global exclusion
@@ -225,9 +233,6 @@ describe("Automated Audit Trail and Field-Level Diff Logging Engine", () => {
         // Global masking
         maskFields: ["price"],
         maskString: "REDACTED",
-        store: (entry) => {
-          capturedEntries.push(entry);
-        },
       },
     });
 
@@ -290,11 +295,9 @@ describe("Automated Audit Trail and Field-Level Diff Logging Engine", () => {
 
     const app = createApp({
       adapter,
+      features: [captureFeature(capturedEntries)],
       audit: {
         mode: "sync",
-        store: (entry) => {
-          capturedEntries.push(entry);
-        },
       },
     });
 
@@ -330,11 +333,9 @@ describe("Automated Audit Trail and Field-Level Diff Logging Engine", () => {
         field: "tenantId",
         resolve: () => "corp_acme",
       },
+      features: [captureFeature(capturedEntries)],
       audit: {
         mode: "sync",
-        store: (entry) => {
-          capturedEntries.push(entry);
-        },
       },
     });
 
@@ -363,11 +364,9 @@ describe("Automated Audit Trail and Field-Level Diff Logging Engine", () => {
 
     const app = createApp({
       adapter,
+      features: [captureFeature(capturedEntries)],
       audit: {
         mode: "sync",
-        store: (entry) => {
-          capturedEntries.push(entry);
-        },
       },
     });
 
@@ -415,96 +414,15 @@ describe("Automated Audit Trail and Field-Level Diff Logging Engine", () => {
     expect(batchDelEntries.map((e) => e.recordId)).toEqual([p1.id, p2.id]);
   });
 
-  it("persists audit entries directly into a database table via audit.table", async () => {
-    const { adapter, db } = await createTestDb();
-
-    // Create table in SQLite
-    await (db as any).run(`
-      CREATE TABLE IF NOT EXISTS audit_logs (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        resource TEXT NOT NULL,
-        record_id TEXT NOT NULL,
-        action TEXT NOT NULL,
-        actor_id TEXT,
-        tenant_id TEXT,
-        diff TEXT,
-        old_data TEXT,
-        new_data TEXT,
-        metadata TEXT,
-        ip TEXT,
-        user_agent TEXT,
-        timestamp TEXT NOT NULL
-      );
-    `);
-
-    const app = createApp<{ Bindings: Record<string, unknown> }, { userId: number }>({
-      adapter,
-      getContext: () => ({ userId: 55 }),
-      audit: {
-        table: auditLogsTable,
-        mode: "sync",
-      },
-    });
-
-    const postsResource = app.defineResource({
-      name: "posts",
-      table: posts,
-      validator: z.object({
-        title: z.string(),
-        price: z.number().optional(),
-      }),
-      audit: true,
-    });
-
-    // 1. Create Post
-    const createRes = await postsResource.request("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: "DB Audit PO", price: 300 }),
-    });
-    expect(createRes.status).toBe(201);
-    const created = await createRes.json();
-
-    // Verify written to SQLite table directly
-    const logsInDb: any[] = await adapter.findMany(auditLogsTable, {
-      where: (cols: any, { eq }: any) => eq(cols.recordId, String(created.data.id)),
-    }) as any[];
-
-    expect(logsInDb.length).toBe(1);
-    expect(logsInDb[0].resource).toBe("posts");
-    expect(logsInDb[0].action).toBe("create");
-    expect(logsInDb[0].actorId).toBe("55");
-    expect(JSON.parse(logsInDb[0].diff)).toBeDefined();
-
-    // 2. Update Post
-    const updateRes = await postsResource.request(`/${created.data.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ price: 400 }),
-    });
-    expect(updateRes.status).toBe(200);
-
-    const updatedLogsInDb: any[] = await adapter.findMany(auditLogsTable, {
-      where: (cols: any, { eq }: any) => eq(cols.recordId, String(created.data.id)),
-    }) as any[];
-
-    expect(updatedLogsInDb.length).toBe(2);
-    const updateLog = updatedLogsInDb.find((l) => l.action === "update");
-    expect(updateLog).toBeDefined();
-    const diff = JSON.parse(updateLog.diff);
-    expect(diff).toEqual([{ field: "price", from: 300, to: 400 }]);
-  });
   it("respects explicit audit: false to opt out of globally configured auditing", async () => {
     const { adapter } = await createTestDb();
     const capturedEntries: AuditEntry[] = [];
 
     const app = createApp({
       adapter,
+      features: [captureFeature(capturedEntries)],
       audit: {
         mode: "sync",
-        store: (entry) => {
-          capturedEntries.push(entry);
-        },
       },
     });
 
@@ -549,11 +467,9 @@ describe("Automated Audit Trail and Field-Level Diff Logging Engine", () => {
 
     const app = createApp({
       adapter,
+      features: [captureFeature(capturedEntries)],
       audit: {
         mode: "sync",
-        store: (entry) => {
-          capturedEntries.push(entry);
-        },
       },
     });
 
@@ -602,13 +518,11 @@ describe("Automated Audit Trail and Field-Level Diff Logging Engine", () => {
     const app = createApp<{ Bindings: Record<string, unknown> }, { sessionUser: { email: string; sub: string } }>({
       adapter,
       getContext: () => ({ sessionUser: { email: "lead@example.com", sub: "auth0|98765" } }),
+      features: [captureFeature(capturedEntries)],
       audit: {
         mode: "sync",
         // Custom actor extraction function
         getActorId: (ctx) => ctx.sessionUser.sub,
-        store: (entry) => {
-          capturedEntries.push(entry);
-        },
       },
     });
 
@@ -652,12 +566,18 @@ describe("Automated Audit Trail and Field-Level Diff Logging Engine", () => {
 
     const app = createApp({
       adapter,
+      features: [
+        {
+          name: "boom",
+          register() {},
+          auditSink: () => {
+            // Simulate audit backend / Datadog / DB connection crash
+            throw new Error("Audit Sink Connection Refused");
+          },
+        },
+      ],
       audit: {
         mode: "sync",
-        store: () => {
-          // Simulate audit backend / Datadog / DB connection crash
-          throw new Error("Audit Sink Connection Refused");
-        },
       },
     });
 

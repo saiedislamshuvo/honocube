@@ -198,10 +198,16 @@ describe("Superadmin User & Tenant Impersonation (Issue #146)", () => {
         audit: {
           enabled: true,
           mode: "sync",
-          store: (entry) => {
-            recordedAudit = entry;
-          },
         },
+        features: [
+          {
+            name: "capture",
+            register() {},
+            auditSink: (entry: any) => {
+              recordedAudit = entry;
+            },
+          },
+        ],
       } as any
     );
 
@@ -230,9 +236,7 @@ describe("Superadmin User & Tenant Impersonation (Issue #146)", () => {
     expect(createRes.status).toBe(201);
 
     // Verify audit entry was stamped with impersonatorId
-    const auditEntries = (app as any).auditManager?.getEntries() || [];
-    expect(auditEntries.length).toBeGreaterThan(0);
-    const recorded = recordedAudit || auditEntries[0];
+    const recorded = recordedAudit;
     expect(recorded).toBeDefined();
     expect(recorded.impersonatorId).toBe("super_dan");
     expect(recorded.metadata?.impersonated).toBe(true);

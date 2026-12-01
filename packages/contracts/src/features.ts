@@ -1,0 +1,30 @@
+/**
+ * The kernel mount seam (RFC 0002 §3.1 / RFC 0003 Phase 3).
+ *
+ * Optional packages (audit, webhooks, notifications, …) implement `Feature`
+ * and are passed to `createApp({ features: [...] })`. The kernel owns no
+ * module state or schema — features bring their own storage through ports.
+ */
+
+import type { AuditEntry } from "./audit.js";
+
+export interface FeatureContext {
+  /** Hono app the feature mounts its admin routes on. */
+  app: any;
+  /** The app's realtime event bus, when enabled. */
+  eventBus?: any;
+  /** The resource apps registered on this api, keyed by name. */
+  resources?: Record<string, any>;
+}
+
+export interface Feature {
+  /** Unique feature id ("audit", "webhooks", …). */
+  name: string;
+  /** Called once at app assembly — mount routes here (synchronous). */
+  register(ctx: FeatureContext): void;
+  /**
+   * Kernel audit seam: receives the entries the kernel builds on mutations
+   * (diffs included). Implementations persist through their own store port.
+   */
+  auditSink?(entry: AuditEntry): void | Promise<void>;
+}

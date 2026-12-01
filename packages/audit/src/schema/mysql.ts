@@ -1,0 +1,27 @@
+/**
+ * MySQL table factory for the audit log.
+ * The single column contract — `schema/mysql.sql` is generated from this.
+ */
+
+import { mysqlTable, varchar, text, json, timestamp } from "drizzle-orm/mysql-core";
+
+export function declareAuditTable(name = "audit_logs") {
+  return mysqlTable(name, {
+    id: varchar("id", { length: 64 }).primaryKey(),
+    resource: varchar("resource", { length: 191 }).notNull(),
+    recordId: varchar("record_id", { length: 64 }).notNull(),
+    action: varchar("action", { length: 32 }).notNull(),
+    actorId: varchar("actor_id", { length: 64 }),
+    impersonatorId: varchar("impersonator_id", { length: 64 }),
+    tenantId: varchar("tenant_id", { length: 64 }),
+    diff: json("diff"),
+    oldData: json("old_data"),
+    newData: json("new_data"),
+    metadata: json("metadata"),
+    ip: varchar("ip", { length: 64 }),
+    userAgent: text("user_agent"),
+    timestamp: timestamp("timestamp").notNull(),
+  });
+}
+
+export type AuditTable = ReturnType<typeof declareAuditTable>;
