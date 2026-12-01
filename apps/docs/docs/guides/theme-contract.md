@@ -95,6 +95,21 @@ Two deliberate exceptions live outside the primitives today (charts and barcode/
 
 ---
 
+## Where slot types live (the core charter)
+
+The prop vocabulary a theme consumes is **generic slot contracts only** — that is `@honocube/core`'s `views/types.ts` (RFC 0003 Phase 5.5). Domain prop types do not belong there:
+
+| Type kind | Home |
+|---|---|
+| Theme slot props (`TableViewProps`, `FormFieldProps`, `Shell`…) | `@honocube/core` |
+| Shared type contracts (`ChartSeries`, scanner props, email template types…) | `@honocube/contracts` |
+| Domain widget props (documents, inventory, org, finance) | `@honocube/pack-erp` |
+| Component-internal props (charts, barcode/QR) | `@honocube/ui-extras` |
+
+If you are adding a prop type, ask which row it falls in before putting it in core.
+
+---
+
 ## Must vs may
 
 A compliant theme **must**:

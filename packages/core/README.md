@@ -3,6 +3,13 @@
 Pure headless data layer, state machines, and theme contracts for HonoCube.
 Contains **ZERO** UI rendering components, styling tokens, or Tailwind/Radix dependencies.
 
+> **Charter** (RFC 0003 Phase 5.5): `src/views/types.ts` holds the **generic
+> theme-slot vocabulary only** — the props a theme must accept. Domain prop
+> types (documents, inventory, org, finance) live in `@honocube/pack-erp`;
+> shared type contracts live in `@honocube/contracts`; component props for
+> extras live with `@honocube/ui-extras`. Core must never import
+> `@honocube/api` runtime (locked by `tests/no-api-imports.test.ts`).
+
 ## Overview
 
 `@honocube/core` provides the foundational headless primitives for building enterprise web applications, CRMs, and ERPs with HonoCube:
