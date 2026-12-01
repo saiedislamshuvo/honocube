@@ -2,7 +2,20 @@ import { describe, it, expect, vi } from "vitest";
 import { z } from "zod";
 import { defineApi, defineResource } from "../../src/core/factory.js";
 import { createEventBus } from "../../src/realtime/event-bus.js";
-import { createNotificationEngine } from "../../src/notifications/engine.js";
+// Minimal stand-in for the @honocube/notifications engine (which moved to its
+// own package in Phase 3.4) — the automation engine only touches `store`.
+function stubNotificationEngine() {
+  const saved: any[] = [];
+  return {
+    store: {
+      add: (n: any) => {
+        saved.push(n);
+        return n;
+      },
+      list: () => saved,
+    },
+  };
+}
 import {
   createAutomationEngine,
   type AutomationRule,
@@ -12,7 +25,7 @@ import { createTestDb, posts } from "../fixtures/db.js";
 describe("Low-Code Workflow Automation Engine (Issue #142)", () => {
   it("evaluates trigger-condition-action workflow rules on entity mutations", async () => {
     const eventBus = createEventBus();
-    const notificationEngine = createNotificationEngine({ eventBus });
+    const notificationEngine = stubNotificationEngine();
     const customWebhookHandler = vi.fn();
 
     const rule: AutomationRule = {

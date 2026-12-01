@@ -4,12 +4,12 @@ import type {
   NotificationSeverity,
   InAppNotification,
   DispatchedNotification,
-} from "./rules.js";
+  RealtimeEvent,
+} from "@honocube/contracts";
 import {
   evaluateRule,
   renderNotification,
-} from "./rules.js";
-import type { EventBus, RealtimeEvent } from "../types.js";
+} from "@honocube/contracts";
 
 export type ChannelHandler = (
   notification: DispatchedNotification
@@ -30,7 +30,7 @@ export interface NotificationStore {
 }
 
 export interface NotificationEngineOptions {
-  eventBus?: EventBus;
+  eventBus?: any;
   store?: NotificationStore;
   initialRules?: NotificationRule[];
   channelHandlers?: Record<string, ChannelHandler>;
@@ -302,7 +302,7 @@ export function createNotificationEngine(
 
   // If eventBus provided, automatically listen to all events
   if (eventBus) {
-    eventBus.subscribe("*", (event) => {
+    eventBus.subscribe("*", (event: RealtimeEvent) => {
       // Don't loop on notification events
       if (event.resource === "notifications") return;
       engine.processEvent(event);

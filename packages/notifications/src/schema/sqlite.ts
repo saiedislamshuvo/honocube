@@ -1,0 +1,38 @@
+/**
+ * SQLite table factories for in-app notifications and rules.
+ * The single column contract — `schema/sqlite.sql` is generated from these.
+ */
+
+import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+
+export function declareNotificationTable(name = "notifications") {
+  return sqliteTable(name, {
+    id: text("id").primaryKey(),
+    ruleId: text("rule_id"),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    severity: text("severity").notNull().default("info"),
+    resource: text("resource"),
+    recordId: text("record_id"),
+    data: text("data"), // JSON
+    read: integer("read", { mode: "boolean" }).notNull().default(false),
+    createdAt: integer("created_at").notNull(),
+    tenantId: text("tenant_id"),
+  });
+}
+
+export function declareNotificationRuleTable(name = "notification_rules") {
+  return sqliteTable(name, {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    description: text("description"),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    resource: text("resource").notNull(),
+    event: text("event"),
+    conditions: text("conditions"), // JSON
+    matchAll: integer("match_all", { mode: "boolean" }),
+    template: text("template").notNull(), // JSON
+    channels: text("channels").notNull(), // JSON
+    tenantId: text("tenant_id"),
+  });
+}

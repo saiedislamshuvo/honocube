@@ -23,16 +23,9 @@ describe("Admin routes run the feature authorize hook (Issue #220)", () => {
   // guarded by its own `authorize` option — covered in packages/audit/tests
   // (RFC 0003 Phase 3.1).
 
-  it("guards the notification and notification-rules routes", async () => {
-    const app = defineApi({} as any, {
-      notifications: { enabled: true, authorize: deny },
-    } as any);
-
-    const list = await app.request("/notifications");
-    expect(list.status).toBe(403);
-    const addRule = await app.request("/notification-rules", postJson("/notification-rules", {}));
-    expect(addRule.status).toBe(403);
-  });
+  // NOTE: /notifications and /notification-rules routes now come from the
+  // @honocube/notifications feature and are guarded by its own `authorize`
+  // option — covered in packages/notifications/tests (RFC 0003 Phase 3.4).
 
   // NOTE: /custom-fields routes now come from the @honocube/custom-fields
   // feature and are guarded by its own `authorize` option — covered in
@@ -55,19 +48,19 @@ describe("Admin routes run the feature authorize hook (Issue #220)", () => {
 
   it("allows access when the hook returns true", async () => {
     const app = defineApi({} as any, {
-      notifications: { enabled: true, authorize: allow },
+      automation: { enabled: true, authorize: allow },
     } as any);
 
-    const list = await app.request("/notifications");
+    const list = await app.request("/automations");
     expect(list.status).toBe(200);
   });
 
   it("keeps routes reachable when no hook is configured (existing behaviour)", async () => {
     const app = defineApi({} as any, {
-      notifications: { enabled: true },
+      automation: { enabled: true },
     } as any);
 
-    const list = await app.request("/notifications");
+    const list = await app.request("/automations");
     expect(list.status).toBe(200);
   });
 });
