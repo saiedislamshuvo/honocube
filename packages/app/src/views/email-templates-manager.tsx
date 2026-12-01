@@ -19,14 +19,14 @@ import {
   CardDescription,
   CardContent,
 } from "@honocube/ui";
+import type { EmailTemplatesManagerProps } from "@honocube/core";
 import {
   DEFAULT_EMAIL_TEMPLATES,
   DEFAULT_EMAIL_LAYOUT,
   STANDARD_EMAIL_TOKENS,
-  type EmailTemplatesManagerProps,
   type EmailTemplate,
   type EmailTemplateCategory,
-} from "@honocube/core";
+} from "@honocube/email";
 import { EmailTemplateEditorDialog } from "./email-template-editor-dialog.js";
 
 const CATEGORIES: Array<{ id: EmailTemplateCategory | "all"; label: string }> = [

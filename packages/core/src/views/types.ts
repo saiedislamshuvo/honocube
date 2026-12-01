@@ -17,7 +17,7 @@ import type {
   EmailLayout,
   EmailTokenDefinition,
   RenderedEmail,
-} from "../email/templates.js";
+} from "@honocube/contracts";
 import type {
   CurrencyDefinition,
   ExchangeRate,

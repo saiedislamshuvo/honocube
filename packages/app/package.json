@@ -64,7 +64,8 @@
     "@honocube/ui": "*",
     "lucide-react": "^1.66.0",
     "@honocube/media": "*",
-    "@honocube/import": "*"
+    "@honocube/import": "*",
+    "@honocube/email": "*"
   },
   "peerDependencies": {
     "@tanstack/react-form": "^0.40.0 || ^1.0.0",
