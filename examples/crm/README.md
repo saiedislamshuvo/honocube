@@ -16,7 +16,7 @@ Modeled directly after the UX paradigms of **Twenty CRM** (Kanban pipelines, con
 > | Admin | `@honocube/core` / `ui` / `ui-extras` / `app` | workspace shell, views, charts, scanning |
 > | Feature packages | `@honocube/audit`, `webhooks`, `custom-fields`, `notifications`, `automation`, `media`, `import`, `currency`, `domains`, `email` | opt-in features via `createApp({ features: [...] })` |
 > | Domain packs | `@honocube/pack-erp` | documents / inventory / org / finance widgets |
-> | Auth | `@honocube/auth-better-auth` | Better Auth adapter (sessions, 2FA, OAuth, impersonation) |
+> | Auth | *(a port, not a package)* | not wired server-side — `createApp({ adapter })` falls back to the appContext heuristic; the admin UI sends a bearer token via `@honocube/core`'s `auth` config (`lib/cube.app.ts`) |
 
 ---
 

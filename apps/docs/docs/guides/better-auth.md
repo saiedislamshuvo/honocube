@@ -1,6 +1,8 @@
 # Authentication with Better Auth
 
-Honocube ships **no auth of its own** — no sessions, passwords, 2FA, OAuth, or impersonation. Auth is a **port** (RFC 0002 P3): the kernel resolves *who is calling* through `AppConfig.auth`, and [Better Auth](https://www.better-auth.com/) fills it. The official adapter is **`@honocube/auth-better-auth`**.
+Honocube ships **no auth of its own** — no sessions, passwords, 2FA, OAuth, or impersonation. Auth is a **port** (RFC 0002 P3): the kernel resolves *who is calling* through [`AppConfig.auth`](../core-concepts/auth.md), and [Better Auth](https://www.better-auth.com/) is one of several ways to fill it.
+
+This page is the Better Auth recipe. The port itself — and how to fill it from Lucia, Passport, Clerk, Auth.js, or a hand-rolled JWT — is covered in [Authentication & Permissions → Bring your own auth](../core-concepts/auth.md#bring-your-own-auth).
 
 ---
 
@@ -10,7 +12,7 @@ Honocube ships **no auth of its own** — no sessions, passwords, 2FA, OAuth, or
 import { createApp } from "@honocube/api";
 import { createAuditFeature } from "@honocube/audit";
 import { betterAuth } from "better-auth";
-import { createBetterAuthAdapter } from "@honocube/auth-better-auth";
+import { createBetterAuthAdapter } from "./better-auth-adapter"; // ~30 lines — see below
 
 const auth = betterAuth({
   emailAndPassword: { enabled: true },
@@ -104,6 +106,77 @@ createAuditFeature({
 
 ---
 
-## The adapter without the package
+## The adapter
 
-`createBetterAuthAdapter` is ~40 lines and types Better Auth **structurally** — `better-auth` is an optional peer and is never imported at runtime. If you'd rather not take the dependency, copy the adapter from `@honocube/auth-better-auth`'s source and fill `AppConfig.auth` yourself; the contract is the three hooks above.
+There is no honocube package to install — the adapter is ~30 lines, types Better Auth **structurally** (`better-auth` is never imported at runtime), and returns a plain `AppConfig.auth` object that `createApp` type-checks for you. Drop this in as `better-auth-adapter.ts`:
+
+```typescript
+/**
+ * Fills `createApp({ auth })` from a Better Auth instance.
+ * Better Auth is typed structurally — never imported at runtime.
+ */
+
+/** Structural slice of `betterAuth()`'s instance this needs. */
+export interface BetterAuthLike {
+  api: {
+    getSession: (opts: {
+      headers: Headers | Record<string, string>;
+    }) => Promise<{ user: BetterAuthUser; session?: Record<string, unknown> } | null>;
+  };
+}
+
+export interface BetterAuthUser {
+  id: string | number;
+  role?: string | string[];
+  tenantId?: string | number | null;
+  [key: string]: unknown;
+}
+
+export interface BetterAuthAdapterOptions {
+  /** Map a Better Auth user to honocube roles (RBAC `getRole`). */
+  getRoles?: (user: BetterAuthUser) => string[] | string | null | undefined;
+  /** Map a Better Auth user to a tenant id (tenancy fallback). */
+  getTenantId?: (user: BetterAuthUser) => string | number | null | undefined;
+  /** Optional permission check (declarative `permissions` / `auth.can`). */
+  can?: (appContext: any, permission: string, record?: any) => boolean | Promise<boolean>;
+}
+
+export function createBetterAuthAdapter(
+  auth: BetterAuthLike,
+  options: BetterAuthAdapterOptions = {}
+) {
+  return {
+    async resolve(c: any) {
+      const headers: Headers | Record<string, string> =
+        c?.req?.raw?.headers ?? c?.req?.header ?? {};
+      const session = await auth.api.getSession({ headers });
+      if (!session?.user) return null;
+      const user = session.user;
+      return {
+        ...user,
+        id: user.id,
+        roles:
+          options.getRoles?.(user) ??
+          (Array.isArray(user.role) ? user.role : user.role ? [user.role] : undefined),
+        tenantId: options.getTenantId?.(user) ?? user.tenantId ?? null,
+        session: session.session,
+      };
+    },
+
+    getRole(appContext: any) {
+      const user = appContext?.user ?? appContext;
+      return (
+        options.getRoles?.(user) ??
+        (Array.isArray(user?.role) ? user.role : user?.role) ??
+        null
+      );
+    },
+
+    ...(options.can ? { can: options.can } : {}),
+  };
+}
+```
+
+That is the entire integration surface. Because it returns the object literal rather than a separately-declared type, `createApp` checks it against `AppConfig.auth` at compile time — if honocube ever changes a hook signature, your build breaks instead of silently mis-resolving actors.
+
+If you'd rather not copy even this, skip the function entirely and put the three hooks straight into `createApp({ auth })` — see [Bring your own auth](../core-concepts/auth.md#bring-your-own-auth).

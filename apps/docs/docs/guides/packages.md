@@ -25,7 +25,7 @@ Honocube is a **kernel with an orbit** (RFC 0002). This page is the map — what
 | | `@honocube/domains` | Multi-tenant domain routing + honest DNS verification |
 | | `@honocube/email` | Email template engine + `EmailPort` sending |
 | **Domain packs** | `@honocube/pack-erp` | ERP widgets: `./documents`, `./inventory`, `./org`, `./finance` |
-| **Auth** | `@honocube/auth-better-auth` | Better Auth adapter (sessions, 2FA, OAuth, impersonation are Better Auth's) |
+| **Auth** | *(a port, not a package)* | Honocube ships no auth. Fill `AppConfig.auth` yourself — [bring your own auth](../core-concepts/auth.md#bring-your-own-auth) — or follow the [Better Auth recipe](./better-auth.md) |
 | **Tooling** | `@honocube/cli` | `honocube generate <feature>` — emits feature schema DDL |
 
 Feature packages mount through one seam:
@@ -33,7 +33,8 @@ Feature packages mount through one seam:
 ```ts
 createApp({
   adapter,
-  auth: createBetterAuthAdapter(betterAuthInstance),
+  // Any auth impl fills this — see "Bring your own auth" in core-concepts/auth
+  auth: { resolve: myResolveHook, getRole: (ctx) => ctx.user?.role },
   features: [
     createAuditFeature({ store }),
     createWebhookFeature({ endpoints }),

@@ -1,6 +1,87 @@
 # Authentication & Permissions
 
-Honocube provides a two-tiered approach to security: declarative permissions and functional Row-Level Security (RLS).
+Honocube ships **no auth of its own** — no sessions, passwords, 2FA, OAuth, or impersonation machinery (RFC 0002 P3). What it ships is a two-tiered approach to *authorization*: declarative permissions and functional Row-Level Security (RLS) — both of which ask **your** auth layer who is calling.
+
+## The auth port
+
+Everything honocube knows about a caller comes through three optional hooks on `createApp`. Fill them from whatever you already use.
+
+```typescript
+createApp({
+  adapter,
+  auth: {
+    /** Who is calling? Return null for unauthenticated. */
+    resolve: (c) =>
+      ({ id: string | number; roles?: string[]; tenantId?: string | number | null; [key: string]: unknown } | null),
+
+    /** Which roles does this appContext carry? Used by RBAC. */
+    getRole: (appContext) => string | string[] | null | undefined,
+
+    /** Does this appContext hold `permission`? Used by declarative permissions. */
+    can: (appContext, permission, record?) => boolean | Promise<boolean>,
+  },
+});
+```
+
+All three are optional, and the kernel falls back to conventions when one is missing:
+
+| Hook | Used for | If omitted |
+|---|---|---|
+| `resolve` | Actor on audit entries | Falls back to `appContext.userId ?? appContext.user?.id ?? appContext.actorId ?? appContext.sub` |
+| `getRole` | RBAC role matching | Reads `appContext.role` / `roles` / `user.role` / `user.roles` / `member.role` / `member.roles` |
+| `can` | `permissions: { ... }` on a resource | **Required** if any resource declares `permissions` — otherwise the request fails with `Resource requires permission '…' but 'auth.can' is not configured in createApp.` |
+
+The hooks are structural — `resolve` receives Hono's `Context` and the others receive whatever `getContext` returned. There is no interface to implement and no vendor type to satisfy.
+
+:::note Two different `auth` configs
+This page is about `createApp({ auth })` — the **server-side** question of *who is calling*. The admin/workspace layer has a separate `auth` config (`type: "bearer" | "cookie" | "custom"`, `getToken`, `loginUrl`, `logoutUrl`, `headerName`, `tokenPrefix`) that controls how the **browser attaches a token** to API calls. Most apps configure both: the client sends a token, the server resolves it.
+:::
+
+## Bring your own auth
+
+If you already have a session mechanism, wiring it up is a handful of lines. Nothing about honocube needs to know what it is.
+
+```typescript
+import { createApp } from "@honocube/api";
+import { verifyToken } from "./my-auth"; // whatever you already have
+
+const app = createApp({
+  adapter,
+
+  auth: {
+    resolve: async (c) => {
+      const token = c.req.header("Authorization")?.replace(/^Bearer /, "");
+      if (!token) return null;
+      const session = await verifyToken(token); // JWT, DB lookup, introspection…
+      if (!session) return null;
+      return {
+        id: session.userId,
+        roles: session.roles,
+        tenantId: session.tenantId ?? null,
+        // spread anything else you want on appContext
+        ...session,
+      };
+    },
+    getRole: (ctx) => ctx.user?.role,
+    can: (ctx, permission) => ctx.user?.permissions?.includes(permission) ?? false,
+  },
+
+  getContext: async (c) => ({ user: c.get("user") }),
+});
+```
+
+The same three hooks cover every common setup:
+
+| You already use | Fill `resolve` with | Fill `getRole` / `can` with |
+|---|---|---|
+| A hand-rolled JWT | `verify(token)` → claims | claims' `role` / `scope` fields |
+| [Lucia](https://lucia-auth.com/) | `auth.validateSession(cookie)` | session → user → role lookup |
+| [Passport.js](http://www.passportjs.org/) | `c.get("passport")` / `req.user` | `req.user.roles` |
+| [Clerk](https://clerk.com/) | `clerkClient.verifyToken(...)` | `sessionClaims.metadata` |
+| [Auth.js / NextAuth](https://authjs.dev/) | `auth()` from the route | `session.user.role` |
+| [Better Auth](https://www.better-auth.com/) | `auth.api.getSession({ headers })` | see the [Better Auth guide](../guides/better-auth.md) |
+
+If you prefer middleware to a hook, standard Hono middleware works too — run it before honocube and stash the result on the context.
 
 ## Global Configuration
 

@@ -10,7 +10,7 @@
 #                                                  notifications, automation, media,
 #                                                  import, currency, domains, email
 #   Admin layer:                                   app, core, ui, ui-extras
-#   Auth adapter:                                  auth-better-auth
+#   Auth port seam (RFC 0002 P3):                  audit (auth-port suite)
 #
 # Any red suite maps to a matrix category above.
 
@@ -71,6 +71,3 @@ jobs:
 
       - name: Domain packs
         run: yarn workspace @honocube/pack-erp test
-
-      - name: Auth adapter
-        run: yarn workspace @honocube/auth-better-auth test
