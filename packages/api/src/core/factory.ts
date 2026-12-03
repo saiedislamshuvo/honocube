@@ -717,6 +717,49 @@ export function defineResource<
     globalConfig?.idempotency?.ttlMs ??
     86400000; // 24 hours
 
+  // A cached response may only be replayed to its owning caller. The storage
+  // port stays unchanged: caller-supplied keys are namespaced inside the
+  // framework, never used to look up data belonging to another tenant/actor.
+  // No tenancy is intentionally the legacy single-tenant raw-key behavior.
+  const scopedIdempotencyKey = async (c: Context<{ Bindings: Env }>, rawKey: string): Promise<string> => {
+    if (!globalConfig?.tenancy) return rawKey;
+
+    const appContext = ((c as any).get?.("honocube.idempotency.context") ??
+      (globalConfig.getContext ? await globalConfig.getContext(c) : {})) as AppContext;
+    (c as any).set?.("honocube.idempotency.context", appContext);
+    const tenancy = await resolveTenancyContext(c, appContext, getAdapter(c));
+    const tenantVal = tenancy.tenantVal;
+    const isEmpty =
+      tenantVal === undefined || tenantVal === null || tenantVal === "" ||
+      (Array.isArray(tenantVal) && tenantVal.length === 0);
+    if (isEmpty) {
+      // Bypassed superadmin/global reads still need an owner for replay. A
+      // shared null identity would expose the first administrator's cache to
+      // every later administrator using the same endpoint and key.
+      throw new ApiError(
+        400,
+        "IDEMPOTENCY_IDENTITY_REQUIRED",
+        "Idempotency requires a resolvable tenant identifier for this resource."
+      );
+    }
+
+    const actorId = await resolveActorId(c, appContext);
+    if (actorId === null || actorId === undefined || actorId === "") {
+      throw new ApiError(
+        400,
+        "IDEMPOTENCY_IDENTITY_REQUIRED",
+        "Idempotency requires a resolvable caller identity when tenancy is enabled."
+      );
+    }
+
+    const tenantIds = (tenancy.isBypassed
+      ? []
+      : (Array.isArray(tenantVal) ? tenantVal : [tenantVal]))
+      .map(String)
+      .sort();
+    return `idemp:v1:${JSON.stringify({ ...(tenancy.isBypassed ? { bypass: true } : { tenants: tenantIds }), actor: String(actorId) })}:${rawKey}`;
+  };
+
   if (isIdempotencyEnabled) {
     app.use("*", async (c, next) => {
       const method = c.req.method.toUpperCase();
@@ -731,6 +774,7 @@ export function defineResource<
       }
 
       const trimmedKey = idempotencyKey.trim();
+      const storageKey = await scopedIdempotencyKey(c, trimmedKey);
 
       // Read raw body without consuming the request stream
       const rawBody = c.req.raw ? await c.req.raw.clone().text() : "";
@@ -746,7 +790,7 @@ export function defineResource<
       const fingerprint = await computeFingerprint(method, reqPath, rawBody);
 
       // Check existing idempotency record
-      const existing = await idempotencyStorage.get(trimmedKey);
+      const existing = await idempotencyStorage.get(storageKey);
       if (existing) {
         if (existing.fingerprint !== fingerprint) {
           throw new ApiError(
@@ -789,7 +833,7 @@ export function defineResource<
 
       // Mark in_flight
       await idempotencyStorage.set(
-        trimmedKey,
+        storageKey,
         {
           status: "in_flight",
           fingerprint,
@@ -804,13 +848,13 @@ export function defineResource<
         await next();
       } catch (err) {
         nextThrew = true;
-        await idempotencyStorage.delete?.(trimmedKey);
+        await idempotencyStorage.delete?.(storageKey);
         throw err;
       }
 
       // If handler resulted in a 5xx error, release the lock so caller can retry
       if (c.res && c.res.status >= 500) {
-        await idempotencyStorage.delete?.(trimmedKey);
+        await idempotencyStorage.delete?.(storageKey);
         return;
       }
 
@@ -838,7 +882,7 @@ export function defineResource<
           });
 
           await idempotencyStorage.set(
-            trimmedKey,
+            storageKey,
             {
               status: "completed",
               fingerprint,
