@@ -35,6 +35,95 @@ class CustomTestStorage implements IdempotencyStorage {
 }
 
 describe("Mutation Idempotency Key Engine", () => {
+  it("does not replay one tenant's cached response to another tenant", async () => {
+    const { adapter } = await createTestDb();
+    let created = 0;
+    const app = createApp({
+      adapter,
+      getContext: (c) => ({ tenantId: c.req.header("x-test-tenant"), userId: "actor-A" }),
+      tenancy: { resolve: (_c, context: any) => context.tenantId },
+    });
+    const resource = app.defineResource({
+      name: "posts", table: posts, idempotency: { enabled: true },
+      validator: z.object({ title: z.string() }),
+      hooks: { afterCreate: () => { created++; } },
+    });
+    const request = (tenant: string) => resource.request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": "order-tenant-key", "x-test-tenant": tenant },
+      body: JSON.stringify({ title: "Shared request body" }),
+    });
+
+    const firstA = await request("tenant-A");
+    const firstAJson = await firstA.json();
+    expect(firstA.status).toBe(201);
+
+    const firstB = await request("tenant-B");
+    const firstBJson = await firstB.json();
+    expect(firstB.status).toBe(201);
+    expect(firstB.headers.get("Idempotent-Replayed")).toBeNull();
+    expect(firstBJson.data.tenantId).toBe("tenant-B");
+    expect(firstBJson.data.id).not.toBe(firstAJson.data.id);
+
+    const replayA = await request("tenant-A");
+    expect(replayA.headers.get("Idempotent-Replayed")).toBe("true");
+    expect(await replayA.json()).toEqual(firstAJson);
+
+    const replayB = await request("tenant-B");
+    expect(replayB.headers.get("Idempotent-Replayed")).toBe("true");
+    expect(await replayB.json()).toEqual(firstBJson);
+    expect(created).toBe(2);
+  });
+
+  it("uses the auth port caller rather than another caller's cached response", async () => {
+    const { adapter } = await createTestDb();
+    let actorId = "user-A";
+    const app = createApp({
+      adapter,
+      tenancy: { resolve: () => "tenant-A" },
+      auth: { resolve: () => ({ id: actorId }) },
+    });
+    const resource = app.defineResource({
+      name: "posts", table: posts, idempotency: { enabled: true },
+      validator: z.object({ title: z.string() }),
+    });
+    const request = () => resource.request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": "actor-key" },
+      body: JSON.stringify({ title: "Actor scoped" }),
+    });
+
+    const a = await request();
+    actorId = "user-B";
+    const b = await request();
+    expect(a.status).toBe(201);
+    expect(b.status).toBe(201);
+    expect(b.headers.get("Idempotent-Replayed")).toBeNull();
+    expect((await b.json()).data.id).not.toBe((await a.json()).data.id);
+
+    actorId = "user-A";
+    expect((await request()).headers.get("Idempotent-Replayed")).toBe("true");
+  });
+
+  it("rejects a tenant-bypassed request when its tenant identity is unresolved", async () => {
+    const { adapter } = await createTestDb();
+    const app = createApp({
+      adapter,
+      tenancy: { resolve: () => null, bypass: () => true },
+    });
+    const resource = app.defineResource({
+      name: "posts", table: posts, idempotency: { enabled: true },
+      validator: z.object({ title: z.string() }),
+    });
+    const response = await resource.request("/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": "global-admin" },
+      body: JSON.stringify({ title: "Unknown global owner" }),
+    });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.code).toBe("IDEMPOTENCY_TENANT_REQUIRED");
+  });
+
   it("replays identical mutation requests with cached response and Idempotent-Replayed header", async () => {
     const { adapter } = await createTestDb();
     let insertCount = 0;
