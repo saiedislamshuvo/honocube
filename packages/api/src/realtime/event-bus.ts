@@ -27,6 +27,8 @@ export function createEventBus(): EventBus {
         data: eventInput.data,
         ids: eventInput.ids,
         tenantId: eventInput.tenantId,
+        tenantIds: eventInput.tenantIds,
+        tenantBypassed: eventInput.tenantBypassed,
         meta: eventInput.meta,
       };
 
@@ -53,9 +55,14 @@ export function createEventBus(): EventBus {
           }
         }
 
-        // 3. Check tenant match
-        if (filter.tenantId && event.tenantId && filter.tenantId !== event.tenantId) {
-          continue;
+        // Tenant-scoped subscriptions fail closed for missing or bypassed events.
+        const eventTenantIds = event.tenantIds ?? (event.tenantId != null ? [event.tenantId] : undefined);
+        if (filter.tenantFilterRequired || filter.tenantId || filter.tenantIds?.length) {
+          const allowedTenants = filter.tenantIds ?? (filter.tenantId != null ? [filter.tenantId] : []);
+          if (!eventTenantIds || event.tenantBypassed === true ||
+              allowedTenants.length === 0 || !allowedTenants.some((id) => eventTenantIds.includes(id))) {
+            continue;
+          }
         }
 
         try {

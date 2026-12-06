@@ -192,6 +192,8 @@ export interface EventBusSubscriptionFilter {
   resource?: string | string[];
   type?: string | string[];
   tenantId?: string;
+  tenantIds?: string[];
+  tenantFilterRequired?: boolean;
 }
 
 export interface EventBus {
