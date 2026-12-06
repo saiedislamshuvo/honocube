@@ -1,5 +1,5 @@
 import { Hono, Context } from "hono";
-import { ResourceConfig, AppConfig, IdempotencyStorage, RateLimitStore, TenancyValue, AuditAction, AuditEntry, AuditFieldDiff, OutboxEvent, OutboxRecord, OutboxStatus } from "../types.js";
+import { ResourceConfig, AppConfig, IdempotencyStorage, RateLimitStore, TenancyValue, AuditAction, AuditEntry, AuditFieldDiff, OutboxEvent, OutboxRecord, OutboxStatus, EventBusSubscriptionFilter } from "../types.js";
 import {
   parseIfMatchToken,
   versionsMatch,
@@ -81,6 +81,7 @@ const isDefaultNotFound = async (res: Response): Promise<boolean> => {
  */
 export const RESOURCE_CONFIG = Symbol.for("honocube.resource_config");
 export const API_CONFIG = Symbol.for("honocube.api_config");
+const REALTIME_POLICY = Symbol();
 
 export function createApp<Env extends Record<string, unknown> = Record<string, unknown>, AppContext = any>(
   globalConfig: AppConfig<Env, AppContext>
@@ -118,9 +119,10 @@ export function createApp<Env extends Record<string, unknown> = Record<string, u
     };
   }
 
-  // Setup default realtime event bus if none provided
-  if (appConfig.realtime !== false && !appConfig.eventBus) {
-    appConfig.eventBus = createEventBus();
+  // HTTP SSE is opt-in. A consumer-supplied bus remains an explicit opt-in.
+  if (appConfig.realtime === true ||
+      (typeof appConfig.realtime === "object" && appConfig.realtime.enabled === true)) {
+    appConfig.eventBus ??= createEventBus();
   }
 
   return {
@@ -311,6 +313,36 @@ const sanitizeAuditSnapshot = (
     sanitized[key] = maskFields.has(key) ? maskString : value;
   }
   return sanitized;
+};
+
+const realtimeStreamResponse = (c: Context, subscribed: (send: (event: any) => void) => () => void, keepAliveMs = 15000): Response => {
+  const stream = new ReadableStream({
+    start(controller) {
+      const encoder = new TextEncoder();
+      const send = (data: string) => {
+        try {
+          controller.enqueue(encoder.encode(data));
+        } catch {
+          // client disconnected
+        }
+      };
+      const unsubscribe = subscribed((event) => send(`data: ${JSON.stringify(event)}\n\n`));
+      send(": connected\n\n");
+      const pingTimer = setInterval(() => send(": ping\n\n"), keepAliveMs);
+      c.req.raw.signal.addEventListener("abort", () => {
+        clearInterval(pingTimer);
+        unsubscribe();
+        try { controller.close(); } catch { /* stream already closed */ }
+      }, { once: true });
+    },
+  });
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "Connection": "keep-alive",
+    },
+  });
 };
 
 export function defineResource<
@@ -687,6 +719,64 @@ export function defineResource<
       return "transaction";
     }
     return "batch";
+  };
+
+  const realtimeSubscription = async (c: Context) => {
+    const appContext = (globalConfig?.getContext ? await globalConfig.getContext(c) : {}) as AppContext;
+    await checkRateLimit(c, appContext);
+    await checkAccess(appContext, "list");
+    const tenancy = await resolveTenancyContext(c, appContext, getAdapter(c));
+    if (tenancy.isTenancyActive && tenancy.isBypassed) {
+      throw ApiError.forbidden("Tenant-bypassed connections are not allowed on tenant-scoped event streams.");
+    }
+    const tenantVal = tenancy.tenantVal;
+    const tenantIds = tenancy.isTenancyActive
+      ? (Array.isArray(tenantVal) ? tenantVal : tenantVal != null && tenantVal !== "" ? [tenantVal] : []).map(String)
+      : undefined;
+    if (tenancy.isTenancyActive && !tenantIds?.length) {
+      throw new ApiError(400, "TENANT_REQUIRED", "A tenant identifier is required for an event stream.");
+    }
+    return {
+      resource: config.name,
+      ...(tenantIds?.length === 1 ? { tenantId: tenantIds[0] } : {}),
+      ...(tenantIds?.length ? { tenantIds } : {}),
+      ...(tenancy.isTenancyActive ? { tenantFilterRequired: true } : {}),
+    };
+  };
+
+  const realtimeErrorResponse = (err: any, c: Context): Response => {
+    if (err instanceof ApiError) {
+      if (err.headers) for (const [key, value] of Object.entries(err.headers)) c.header(key, value);
+      return c.json(errorBody(err), err.status);
+    }
+    if (err instanceof ValidationError) {
+      return c.json({ success: false, error: { code: "VALIDATION_ERROR", message: err.message, details: err.issues } }, 400);
+    }
+    globalConfig?.logger?.error("Internal Error:", err);
+    return c.json({ success: false, error: { code: "INTERNAL_ERROR", message: "Internal Server Error" } }, 500);
+  };
+
+  (app as any)[REALTIME_POLICY] = async (c: Context): Promise<EventBusSubscriptionFilter | undefined> => {
+    const middleware = [...(globalConfig?.middleware ?? []), ...(config.middleware ?? [])];
+    let i = -1;
+    const dispatch = async (index: number): Promise<void> => {
+      if (index <= i) throw new Error("next() called multiple times");
+      i = index;
+      let result: any;
+      try {
+        if (index < middleware.length) {
+          result = await middleware[index]!(c as any, () => dispatch(index + 1));
+        } else {
+          result = await realtimeSubscription(c);
+          c.set("honocube.realtime.filter", result);
+        }
+      } catch (err) {
+        result = realtimeErrorResponse(err, c);
+      }
+      if (result instanceof Response) c.res = result;
+    };
+    await dispatch(0);
+    return (c as any).get("honocube.realtime.filter");
   };
 
   // Apply Global App Middleware
@@ -1629,16 +1719,29 @@ export function defineResource<
     return stmts;
   };
 
-  const emitEvent = async (appContext: any, type: any, data?: any, ids?: (string | number)[]) => {
+  const emitEvent = async (
+    appContext: any,
+    type: any,
+    data?: any,
+    ids?: (string | number)[],
+    tenancy?: ResolvedTenancyContext,
+    c?: Context
+  ) => {
+    const eventData = data === undefined ? undefined : await finalize(data, appContext, config, c);
     if (globalConfig?.eventBus) {
+      const tenantIds = tenancy?.isTenancyActive && !tenancy.isBypassed && tenancy.tenantVal != null && tenancy.tenantVal !== ""
+        ? (Array.isArray(tenancy.tenantVal) ? tenancy.tenantVal : [tenancy.tenantVal]).map(String)
+        : undefined;
       globalConfig.eventBus.publish({
         type,
         resource: config.name,
-        data,
+        data: eventData,
         ids,
-        meta: {
-          appContext,
-        },
+        ...(tenantIds ? {
+          tenantIds,
+          ...(tenantIds.length === 1 ? { tenantId: tenantIds[0] } : {}),
+        } : {}),
+        ...(tenancy?.isTenancyActive ? { tenantBypassed: tenancy.isBypassed } : {}),
       });
     }
 
@@ -2440,7 +2543,7 @@ export function defineResource<
       if (batchUpdateOutboxEntry) {
       }
 
-      await emitEvent(appContext, "batch-update", validatedData, targetIds);
+      await emitEvent(appContext, "batch-update", validatedData, targetIds, tenancy, c);
       await invalidateCache();
 
       if (shouldAuditAction("batch-update")) {
@@ -2620,7 +2723,7 @@ export function defineResource<
       if (batchDeleteOutboxEntry) {
       }
 
-      await emitEvent(appContext, "batch-delete", undefined, targetIds);
+      await emitEvent(appContext, "batch-delete", undefined, targetIds, tenancy, c);
       await invalidateCache();
 
       if (shouldAuditAction("batch-delete")) {
@@ -3227,61 +3330,10 @@ function buildDateBucketSql(
 
   if (isRealtimeEnabled && globalConfig?.eventBus) {
     app.get("/events", async (c) => {
-      const appContext = (globalConfig?.getContext ? await globalConfig.getContext(c) : {}) as AppContext;
-      await checkRateLimit(c, appContext);
-      await checkAccess(appContext, "list");
-
-      const adapter = getAdapter(c);
-      const tenancy = await resolveTenancyContext(c, appContext, adapter);
-      const tenantId = typeof tenancy.tenantVal === "string" ? tenancy.tenantVal : undefined;
+      const filter = await realtimeSubscription(c);
       const keepAliveMs =
         (typeof globalConfig.realtime === "object" && globalConfig.realtime.keepAliveIntervalMs) || 15000;
-
-      const stream = new ReadableStream({
-        start(controller) {
-          const encoder = new TextEncoder();
-          const send = (data: string) => {
-            try {
-              controller.enqueue(encoder.encode(data));
-            } catch {
-              // client disconnected
-            }
-          };
-
-          send(": connected\n\n");
-
-          const unsubscribe = globalConfig.eventBus!.subscribe(
-            { resource: config.name, tenantId },
-            (event) => {
-              send(`data: ${JSON.stringify(event)}\n\n`);
-            }
-          );
-
-          const pingTimer = setInterval(() => {
-            send(": ping\n\n");
-          }, keepAliveMs);
-
-          if (c.req.raw?.signal) {
-            c.req.raw.signal.addEventListener("abort", () => {
-              clearInterval(pingTimer);
-              unsubscribe();
-              try {
-                controller.close();
-              } catch {
-                // stream already closed
-              }
-            });
-          }
-        },
-      });
-
-      return new Response(stream, {
-        headers: {
-          "Content-Type": "text/event-stream; charset=utf-8",
-          "Cache-Control": "no-cache, no-transform",
-          "Connection": "keep-alive",
-        },
-      });
+      return realtimeStreamResponse(c, (send) => globalConfig.eventBus!.subscribe(filter, send), keepAliveMs);
     });
   }
 
@@ -3424,7 +3476,7 @@ function buildDateBucketSql(
         created: createdCount,
         updated: updatedCount,
         skipped: skippedCount,
-      });
+      }, undefined, tenancy, c);
 
       return c.json({
         success: true,
@@ -3843,7 +3895,7 @@ function buildDateBucketSql(
       if (createdOutboxEntry) {
       }
 
-      await emitEvent(appContext, "create", record);
+      await emitEvent(appContext, "create", record, undefined, tenancy, c);
       await invalidateCache();
 
       // Reload with relations if necessary (since we just saved them)
@@ -4448,7 +4500,7 @@ function buildDateBucketSql(
       if (updatedOutboxEntry) {
       }
 
-      await emitEvent(appContext, "update", record);
+      await emitEvent(appContext, "update", record, undefined, tenancy, c);
       await invalidateCache();
 
       // Reload if necessary
@@ -4666,7 +4718,7 @@ function buildDateBucketSql(
       if (deletedOutboxEntry) {
       }
 
-      await emitEvent(appContext, "delete", undefined, [id]);
+      await emitEvent(appContext, "delete", undefined, [id], tenancy, c);
       await invalidateCache();
 
       if (shouldAuditAction("delete")) {
@@ -4955,58 +5007,63 @@ export function defineApi<
     (api as any).eventBus = eventBus;
     (api as any).broadcast = (event: any) => eventBus.publish(event);
 
-    api.get("/events", (c) => {
+    api.get("/events", async (c) => {
       const resourcesQuery = c.req.query("resources") || c.req.query("resource");
       const typesQuery = c.req.query("types") || c.req.query("type");
-      const tenantId = c.req.query("tenantId");
+      if (c.req.query("tenantId") !== undefined) {
+        return c.json(errorBody(new ApiError(400, "INVALID_TENANT_FILTER", "Event stream tenants are resolved by resource middleware, not query parameters.")), 400);
+      }
 
-      const resourcesFilter = resourcesQuery ? resourcesQuery.split(",").map((s: string) => s.trim()) : "*";
+      const resourcesFilter = resourcesQuery
+        ? new Set(resourcesQuery.split(",").map((s: string) => s.trim()).filter(Boolean))
+        : undefined;
       const typesFilter = typesQuery ? typesQuery.split(",").map((s: string) => s.trim()) : undefined;
-
-      const stream = new ReadableStream({
-        start(controller) {
-          const encoder = new TextEncoder();
-          const send = (data: string) => {
-            try {
-              controller.enqueue(encoder.encode(data));
-            } catch {
-              // stream closed
-            }
-          };
-
-          send(": connected\n\n");
-
-          const unsubscribe = eventBus.subscribe(
-            { resource: resourcesFilter, type: typesFilter, tenantId },
-            (event: any) => {
-              send(`data: ${JSON.stringify(event)}\n\n`);
-            }
-          );
-
-          const pingTimer = setInterval(() => {
-            send(": ping\n\n");
-          }, 15000);
-
-          if (c.req.raw?.signal) {
-            c.req.raw.signal.addEventListener("abort", () => {
-              clearInterval(pingTimer);
-              unsubscribe();
-              try {
-                controller.close();
-              } catch {
-                // stream already closed
-              }
-            });
-          }
-        },
+      const systemRequest = resourcesFilter?.has("system") ?? false;
+      const isPublicResource = (resourceApp: any) => {
+        const config = resourceApp[RESOURCE_CONFIG];
+        return config.tenancy === false || (typeof config.tenancy === "object" && config.tenancy.skip === true);
+      };
+      const selected = Object.entries(resources).filter(([path, resourceApp]) => {
+        const config = (resourceApp as any)[RESOURCE_CONFIG];
+        if (!config) return false;
+        const enabled = config.realtime !== false &&
+          (typeof config.realtime === "object" ? config.realtime.enabled !== false : true);
+        return enabled && (!resourcesFilter || resourcesFilter.has(path) || resourcesFilter.has(config.name) ||
+          (systemRequest && isPublicResource(resourceApp)));
       });
+      if (selected.length === 0) {
+        return c.json(errorBody(new ApiError(404, "NOT_FOUND", "No realtime-enabled resources match this event stream.")), 404);
+      }
 
-      return new Response(stream, {
-        headers: {
-          "Content-Type": "text/event-stream; charset=utf-8",
-          "Cache-Control": "no-cache, no-transform",
-          "Connection": "keep-alive",
-        },
+      const filters: EventBusSubscriptionFilter[] = [];
+      const systemRequired = !selected.every(([, resourceApp]) => isPublicResource(resourceApp));
+      for (const [, resourceApp] of selected) {
+        const filter = await (resourceApp as any)[REALTIME_POLICY](c);
+        if (!filter) return c.res;
+        filters.push(filter);
+      }
+
+      // Custom system events inherit a resource boundary, never a client
+      // header/query. Without configured tenancy the API is public by design.
+      if (systemRequest && systemRequired) {
+        const first = filters[0]!;
+        if (!filters.every((filter) => JSON.stringify({ tenantId: filter.tenantId, tenantIds: filter.tenantIds }) ===
+          JSON.stringify({ tenantId: first.tenantId, tenantIds: first.tenantIds }))) {
+          return c.json(errorBody(new ApiError(403, "FORBIDDEN", "A custom system stream requires a shared authorized tenant scope.")), 403);
+        }
+      }
+
+      return realtimeStreamResponse(c, (send) => {
+        const deliver = (event: any) => {
+          if (event.resource !== "system" || systemRequest) {
+            if (!typesFilter || typesFilter.includes("*") || typesFilter.includes(event.type)) send(event);
+          }
+        };
+        const subscriptions = filters.map((filter) => eventBus.subscribe(filter, deliver));
+        if (systemRequest) {
+          subscriptions.push(eventBus.subscribe({ ...filters[0]!, resource: "system" }, deliver));
+        }
+        return () => subscriptions.forEach((unsubscribe) => unsubscribe());
       });
     });
   }

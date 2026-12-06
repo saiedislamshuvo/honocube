@@ -9,6 +9,8 @@ export interface RealtimeEvent<T = any> {
   data?: T;
   ids?: (string | number)[];
   tenantId?: string;
+  tenantIds?: string[] | null;
+  tenantBypassed?: boolean;
   timestamp: number;
   meta?: Record<string, unknown>;
 }
