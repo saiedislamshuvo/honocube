@@ -37,46 +37,39 @@ class CustomTestStorage implements IdempotencyStorage {
 describe("Mutation Idempotency Key Engine", () => {
   it("does not replay one tenant's cached response to another tenant", async () => {
     const { adapter } = await createTestDb();
-    let tenantId = "tenant-A";
     let created = 0;
     const app = createApp({
       adapter,
-      getContext: () => ({ tenantId, userId: "actor-A" }),
+      getContext: (c) => ({ tenantId: c.req.header("x-test-tenant"), userId: "actor-A" }),
       tenancy: { resolve: (_c, context: any) => context.tenantId },
     });
     const resource = app.defineResource({
-      name: "posts",
-      table: posts,
-      idempotency: { enabled: true },
+      name: "posts", table: posts, idempotency: { enabled: true },
       validator: z.object({ title: z.string() }),
       hooks: { afterCreate: () => { created++; } },
     });
-    const request = () => resource.request("/", {
+    const request = (tenant: string) => resource.request("/", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Idempotency-Key": "order-tenant-key" },
+      headers: { "Content-Type": "application/json", "Idempotency-Key": "order-tenant-key", "x-test-tenant": tenant },
       body: JSON.stringify({ title: "Shared request body" }),
     });
 
-    tenantId = "tenant-A";
-    const firstA = await request();
+    const firstA = await request("tenant-A");
     const firstAJson = await firstA.json();
     expect(firstA.status).toBe(201);
 
-    tenantId = "tenant-B";
-    const firstB = await request();
+    const firstB = await request("tenant-B");
     const firstBJson = await firstB.json();
     expect(firstB.status).toBe(201);
     expect(firstB.headers.get("Idempotent-Replayed")).toBeNull();
     expect(firstBJson.data.tenantId).toBe("tenant-B");
     expect(firstBJson.data.id).not.toBe(firstAJson.data.id);
 
-    tenantId = "tenant-A";
-    const replayA = await request();
+    const replayA = await request("tenant-A");
     expect(replayA.headers.get("Idempotent-Replayed")).toBe("true");
     expect(await replayA.json()).toEqual(firstAJson);
 
-    tenantId = "tenant-B";
-    const replayB = await request();
+    const replayB = await request("tenant-B");
     expect(replayB.headers.get("Idempotent-Replayed")).toBe("true");
     expect(await replayB.json()).toEqual(firstBJson);
     expect(created).toBe(2);
@@ -112,31 +105,10 @@ describe("Mutation Idempotency Key Engine", () => {
     expect((await request()).headers.get("Idempotent-Replayed")).toBe("true");
   });
 
-  it("does not share a cache entry when a tenancy-enabled request has no caller identity", async () => {
-    const { adapter } = await createTestDb();
-    const app = createApp({
-      adapter,
-      getContext: () => ({}),
-      tenancy: { resolve: () => "tenant-A" },
-    });
-    const resource = app.defineResource({
-      name: "posts", table: posts, idempotency: { enabled: true },
-      validator: z.object({ title: z.string() }),
-    });
-    const response = await resource.request("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Idempotency-Key": "unknown-actor" },
-      body: JSON.stringify({ title: "Must not own a replay" }),
-    });
-    expect(response.status).toBe(400);
-    expect((await response.json()).error.code).toBe("IDEMPOTENCY_IDENTITY_REQUIRED");
-  });
-
   it("rejects a tenant-bypassed request when its tenant identity is unresolved", async () => {
     const { adapter } = await createTestDb();
     const app = createApp({
       adapter,
-      getContext: () => ({ userId: "admin-1" }),
       tenancy: { resolve: () => null, bypass: () => true },
     });
     const resource = app.defineResource({
@@ -149,7 +121,7 @@ describe("Mutation Idempotency Key Engine", () => {
       body: JSON.stringify({ title: "Unknown global owner" }),
     });
     expect(response.status).toBe(400);
-    expect((await response.json()).error.code).toBe("IDEMPOTENCY_IDENTITY_REQUIRED");
+    expect((await response.json()).error.code).toBe("IDEMPOTENCY_TENANT_REQUIRED");
   });
 
   it("replays identical mutation requests with cached response and Idempotent-Replayed header", async () => {

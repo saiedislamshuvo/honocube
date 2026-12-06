@@ -724,40 +724,29 @@ export function defineResource<
   const scopedIdempotencyKey = async (c: Context<{ Bindings: Env }>, rawKey: string): Promise<string> => {
     if (!globalConfig?.tenancy) return rawKey;
 
-    const appContext = ((c as any).get?.("honocube.idempotency.context") ??
-      (globalConfig.getContext ? await globalConfig.getContext(c) : {})) as AppContext;
-    (c as any).set?.("honocube.idempotency.context", appContext);
+    const appContext = (globalConfig.getContext ? await globalConfig.getContext(c) : {}) as AppContext;
     const tenancy = await resolveTenancyContext(c, appContext, getAdapter(c));
     const tenantVal = tenancy.tenantVal;
     const isEmpty =
       tenantVal === undefined || tenantVal === null || tenantVal === "" ||
       (Array.isArray(tenantVal) && tenantVal.length === 0);
     if (isEmpty) {
-      // Bypassed superadmin/global reads still need an owner for replay. A
-      // shared null identity would expose the first administrator's cache to
-      // every later administrator using the same endpoint and key.
       throw new ApiError(
         400,
-        "IDEMPOTENCY_IDENTITY_REQUIRED",
+        "IDEMPOTENCY_TENANT_REQUIRED",
         "Idempotency requires a resolvable tenant identifier for this resource."
       );
     }
 
+    // Reuse the existing appContext/auth actor convention. Tenant-only apps
+    // stay supported; an anonymous system tenant still owns one cache scope.
     const actorId = await resolveActorId(c, appContext);
-    if (actorId === null || actorId === undefined || actorId === "") {
-      throw new ApiError(
-        400,
-        "IDEMPOTENCY_IDENTITY_REQUIRED",
-        "Idempotency requires a resolvable caller identity when tenancy is enabled."
-      );
-    }
-
     const tenantIds = (tenancy.isBypassed
       ? []
       : (Array.isArray(tenantVal) ? tenantVal : [tenantVal]))
       .map(String)
       .sort();
-    return `idemp:v1:${JSON.stringify({ ...(tenancy.isBypassed ? { bypass: true } : { tenants: tenantIds }), actor: String(actorId) })}:${rawKey}`;
+    return `idemp:v1:${JSON.stringify({ ...(tenancy.isBypassed ? { bypass: true } : { tenants: tenantIds }), ...(actorId != null && actorId !== "" ? { actor: String(actorId) } : {}) })}:${rawKey}`;
   };
 
   if (isIdempotencyEnabled) {
