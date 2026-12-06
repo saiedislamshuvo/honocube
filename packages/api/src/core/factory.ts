@@ -41,6 +41,7 @@ import { realtimeStreamResponse } from "../events/stream.js";
 import { computeFieldDiff, sanitizeAuditSnapshot } from "../extensions/audit-helpers.js";
 import { createTenancyResolver, type ResolvedTenancyContext } from "../tenancy/index.js";
 import { createPolicyEnforcer } from "../policy/index.js";
+import { createEventPublisher } from "../events/publisher.js";
 
 /**
  * The execution strategy used when the application does not ask for one.
@@ -1232,42 +1233,7 @@ export function defineResource<
     return stmts;
   };
 
-  const emitEvent = async (
-    appContext: any,
-    type: any,
-    data?: any,
-    ids?: (string | number)[],
-    tenancy?: ResolvedTenancyContext,
-    c?: Context
-  ) => {
-    const eventData = data === undefined ? undefined : await finalize(data, appContext, config, c, "detail", tenancy);
-    if (globalConfig?.eventBus) {
-      const tenantIds = tenancy?.isTenancyActive && !tenancy.isBypassed && tenancy.tenantVal != null && tenancy.tenantVal !== ""
-        ? (Array.isArray(tenancy.tenantVal) ? tenancy.tenantVal : [tenancy.tenantVal]).map(String)
-        : undefined;
-      globalConfig.eventBus.publish({
-        type,
-        resource: config.name,
-        data: eventData,
-        ids,
-        ...(tenantIds ? {
-          tenantIds,
-          ...(tenantIds.length === 1 ? { tenantId: tenantIds[0] } : {}),
-        } : {}),
-        ...(tenancy?.isTenancyActive ? { tenantBypassed: tenancy.isBypassed } : {}),
-      });
-    }
-
-    if (globalConfig?.onEvent) {
-      await globalConfig.onEvent({
-        type,
-        resource: config.name,
-        data,
-        ids,
-        appContext
-      });
-    }
-  };
+  const { emitEvent } = createEventPublisher(globalConfig, config, finalize);
 
   /**
    * Builds the cache key for a response, or returns `null` when the response
