@@ -1,5 +1,5 @@
 import { Hono, Context } from "hono";
-import { ResourceConfig, AppConfig, IdempotencyStorage, RateLimitStore, TenancyValue, AuditAction, AuditEntry, AuditFieldDiff, OutboxEvent, OutboxRecord, OutboxStatus, EventBusSubscriptionFilter } from "../types.js";
+import { ResourceConfig, AppConfig, IdempotencyStorage, RateLimitStore, TenancyValue, AuditAction, AuditEntry, OutboxEvent, OutboxRecord, OutboxStatus, EventBusSubscriptionFilter } from "../types.js";
 import {
   parseIfMatchToken,
   versionsMatch,
@@ -33,6 +33,12 @@ import {
   resolveValidators,
   validateWith,
 } from "./validation.js";
+import { toBase64Url, fromBase64Url } from "../kernel/cursor.js";
+import { parseLimit, parsePage } from "../kernel/pagination.js";
+import { isRecursable, isDefaultNotFound } from "../kernel/guards.js";
+import { getClientIp, getUserAgent } from "../http/request-info.js";
+import { realtimeStreamResponse } from "../events/stream.js";
+import { computeFieldDiff, sanitizeAuditSnapshot } from "../extensions/audit-helpers.js";
 
 /**
  * The execution strategy used when the application does not ask for one.
@@ -50,31 +56,6 @@ export const DEFAULT_STRATEGY: DatabaseStrategy = "batch";
  * would otherwise be spread into an object — a string into its characters —
  * which is nonsense output rather than the value the caller sent.
  */
-const isRecursable = (value: unknown): boolean => typeof value === "object" && value !== null;
-
-/**
- * The body Hono's built-in not-found handler answers with.
- *
- * A response carrying exactly this body is the framework's own fallback; the
- * resource not-found handler replaces it with the error envelope. A not-found
- * handler installed by the application answers with something else and is
- * left alone.
- */
-const DEFAULT_NOT_FOUND_BODY = "404 Not Found";
-
-/**
- * Whether a response is Hono's built-in not-found answer.
- */
-const isDefaultNotFound = async (res: Response): Promise<boolean> => {
-  if (res.status !== 404) return false;
-  const contentType = res.headers.get("content-type") ?? "";
-  if (!contentType.includes("text/plain")) return false;
-  try {
-    return (await res.clone().text()) === DEFAULT_NOT_FOUND_BODY;
-  } catch {
-    return false;
-  }
-};
 
 /**
  * Creates the resource framework with global configuration.
@@ -162,188 +143,6 @@ export function createApp<Env extends Record<string, unknown> = Record<string, u
     }
   };
 }
-
-/**
- * Reads the `limit` of a list request.
- *
- * A malformed limit is refused rather than repaired: a limit of 0 makes the
- * number of pages infinite, and a negative limit is read by some drivers as
- * "no limit" — the endpoint would answer with every row.
- *
- * A limit above the maximum is not an error, it is capped — that has always
- * been the behaviour, and it is what protects the database.
- */
-const parseLimit = (raw: string | undefined, maxLimit: number): number | undefined => {
-  if (raw === undefined) return undefined;
-
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < 1) {
-    const shown = Number.isFinite(value) ? value : raw;
-    throw new ApiError(
-      400,
-      "INVALID_PAGINATION",
-      `Invalid 'limit': expected an integer between 1 and ${maxLimit}, got ${shown}.`,
-      { limit: shown, maxLimit }
-    );
-  }
-
-  return value;
-};
-
-/**
- * Reads the `page` of a list request.
- *
- * The page decides the offset, so a page below 1 would ask the database for
- * a negative offset — which some drivers read as "from the beginning".
- */
-
-const toBase64Url = (str: string): string => {
-  const nodeBuf = (globalThis as any).Buffer;
-  if (nodeBuf) {
-    return nodeBuf.from(str, "utf8").toString("base64url");
-  }
-  const bytes = new TextEncoder().encode(str);
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) {
-    bin += String.fromCharCode(bytes[i]!);
-  }
-  return btoa(bin)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-};
-
-const fromBase64Url = (base64UrlStr: string): string => {
-  const nodeBuf = (globalThis as any).Buffer;
-  if (nodeBuf) {
-    return nodeBuf.from(base64UrlStr, "base64url").toString("utf8");
-  }
-  let base64 = base64UrlStr.replace(/-/g, "+").replace(/_/g, "/");
-  while (base64.length % 4) {
-    base64 += "=";
-  }
-  const bin = atob(base64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return new TextDecoder().decode(bytes);
-};
-
-const parsePage = (raw: string | undefined): number | undefined => {
-  if (raw === undefined) return undefined;
-
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < 1) {
-    const shown = Number.isFinite(value) ? value : raw;
-    throw new ApiError(
-      400,
-      "INVALID_PAGINATION",
-      `Invalid 'page': expected an integer of at least 1, got ${shown}.`,
-      { page: shown }
-    );
-  }
-
-  return value;
-};
-
-
-// Audit Engine Helpers
-const getClientIp = (c: Context): string | null => {
-  return (
-    c.req.header("cf-connecting-ip") ??
-    c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ??
-    c.req.header("x-real-ip") ??
-    null
-  );
-};
-
-const getUserAgent = (c: Context): string | null => {
-  return c.req.header("user-agent") ?? null;
-};
-
-const computeFieldDiff = (
-  oldRecord: Record<string, unknown> | null | undefined,
-  newRecord: Record<string, unknown> | null | undefined,
-  excludeFields: Set<string>,
-  maskFields: Set<string>,
-  maskString: string = "********"
-): AuditFieldDiff[] => {
-  const diff: AuditFieldDiff[] = [];
-  if (!oldRecord && !newRecord) return diff;
-
-  const allKeys = new Set([
-    ...Object.keys(oldRecord ?? {}),
-    ...Object.keys(newRecord ?? {}),
-  ]);
-
-  for (const key of allKeys) {
-    if (excludeFields.has(key)) continue;
-
-    const oldVal = oldRecord ? oldRecord[key] : undefined;
-    const newVal = newRecord ? newRecord[key] : undefined;
-
-    const isDifferent =
-      oldVal !== newVal &&
-      JSON.stringify(oldVal) !== JSON.stringify(newVal);
-
-    if (isDifferent) {
-      const isMasked = maskFields.has(key);
-      diff.push({
-        field: key,
-        from: isMasked ? (oldVal !== undefined ? maskString : undefined) : oldVal,
-        to: isMasked ? (newVal !== undefined ? maskString : undefined) : newVal,
-      });
-    }
-  }
-
-  return diff;
-};
-
-const sanitizeAuditSnapshot = (
-  record: Record<string, unknown> | null | undefined,
-  excludeFields: Set<string>,
-  maskFields: Set<string>,
-  maskString: string = "********"
-): Record<string, unknown> | null => {
-  if (!record) return null;
-  const sanitized: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(record)) {
-    if (excludeFields.has(key)) continue;
-    sanitized[key] = maskFields.has(key) ? maskString : value;
-  }
-  return sanitized;
-};
-
-const realtimeStreamResponse = (c: Context, subscribed: (send: (event: any) => void) => () => void, keepAliveMs = 15000): Response => {
-  const stream = new ReadableStream({
-    start(controller) {
-      const encoder = new TextEncoder();
-      const send = (data: string) => {
-        try {
-          controller.enqueue(encoder.encode(data));
-        } catch {
-          // client disconnected
-        }
-      };
-      const unsubscribe = subscribed((event) => send(`data: ${JSON.stringify(event)}\n\n`));
-      send(": connected\n\n");
-      const pingTimer = setInterval(() => send(": ping\n\n"), keepAliveMs);
-      c.req.raw.signal.addEventListener("abort", () => {
-        clearInterval(pingTimer);
-        unsubscribe();
-        try { controller.close(); } catch { /* stream already closed */ }
-      }, { once: true });
-    },
-  });
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      "Connection": "keep-alive",
-    },
-  });
-};
 
 export function defineResource<
   TTable, 
