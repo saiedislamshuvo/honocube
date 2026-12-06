@@ -38,6 +38,7 @@ import { parseLimit, parsePage } from "../kernel/pagination.js";
 import { isRecursable, isDefaultNotFound } from "../kernel/guards.js";
 import { getClientIp, getUserAgent } from "../http/request-info.js";
 import { realtimeStreamResponse } from "../events/stream.js";
+import { createRealtimePolicy } from "../http/realtime.js";
 import { computeFieldDiff, sanitizeAuditSnapshot } from "../extensions/audit-helpers.js";
 import { createTenancyResolver } from "../tenancy/index.js";
 import { createPolicyEnforcer } from "../policy/index.js";
@@ -525,64 +526,6 @@ export function defineResource<
     return "batch";
   };
 
-  const realtimeSubscription = async (c: Context) => {
-    const appContext = (globalConfig?.getContext ? await globalConfig.getContext(c) : {}) as AppContext;
-    await checkRateLimit(c, appContext);
-    await checkAccess(appContext, "list");
-    const tenancy = await resolveTenancyContext(c, appContext, getAdapter(c));
-    if (tenancy.isTenancyActive && tenancy.isBypassed) {
-      throw ApiError.forbidden("Tenant-bypassed connections are not allowed on tenant-scoped event streams.");
-    }
-    const tenantVal = tenancy.tenantVal;
-    const tenantIds = tenancy.isTenancyActive
-      ? (Array.isArray(tenantVal) ? tenantVal : tenantVal != null && tenantVal !== "" ? [tenantVal] : []).map(String)
-      : undefined;
-    if (tenancy.isTenancyActive && !tenantIds?.length) {
-      throw new ApiError(400, "TENANT_REQUIRED", "A tenant identifier is required for an event stream.");
-    }
-    return {
-      resource: config.name,
-      ...(tenantIds?.length === 1 ? { tenantId: tenantIds[0] } : {}),
-      ...(tenantIds?.length ? { tenantIds } : {}),
-      ...(tenancy.isTenancyActive ? { tenantFilterRequired: true } : {}),
-    };
-  };
-
-  const realtimeErrorResponse = (err: any, c: Context): Response => {
-    if (err instanceof ApiError) {
-      if (err.headers) for (const [key, value] of Object.entries(err.headers)) c.header(key, value);
-      return c.json(errorBody(err), err.status);
-    }
-    if (err instanceof ValidationError) {
-      return c.json({ success: false, error: { code: "VALIDATION_ERROR", message: err.message, details: err.issues } }, 400);
-    }
-    globalConfig?.logger?.error("Internal Error:", err);
-    return c.json({ success: false, error: { code: "INTERNAL_ERROR", message: "Internal Server Error" } }, 500);
-  };
-
-  (app as any)[REALTIME_POLICY] = async (c: Context): Promise<EventBusSubscriptionFilter | undefined> => {
-    const middleware = [...(globalConfig?.middleware ?? []), ...(config.middleware ?? [])];
-    let i = -1;
-    const dispatch = async (index: number): Promise<void> => {
-      if (index <= i) throw new Error("next() called multiple times");
-      i = index;
-      let result: any;
-      try {
-        if (index < middleware.length) {
-          result = await middleware[index]!(c as any, () => dispatch(index + 1));
-        } else {
-          result = await realtimeSubscription(c);
-          c.set("honocube.realtime.filter", result);
-        }
-      } catch (err) {
-        result = realtimeErrorResponse(err, c);
-      }
-      if (result instanceof Response) c.res = result;
-    };
-    await dispatch(0);
-    return (c as any).get("honocube.realtime.filter");
-  };
-
   // Apply Global App Middleware
   if (globalConfig?.middleware) {
     app.use(...globalConfig.middleware);
@@ -1065,6 +1008,14 @@ export function defineResource<
       );
     }
   };
+
+  // Realtime event-stream policy: composed here after the policy, tenancy and
+  // rate-limit closures exist, and attached to the resource for the composed
+  // global stream.
+  const realtimeSubscription = createRealtimePolicy(
+    globalConfig, config, checkRateLimit, checkAccess, resolveTenancyContext, getAdapter
+  );
+  (app as any)[REALTIME_POLICY] = realtimeSubscription;
 
   /**
    * Helper to process file uploads in payload
@@ -2578,6 +2529,7 @@ function buildDateBucketSql(
   if (isRealtimeEnabled && globalConfig?.eventBus) {
     app.get("/events", async (c) => {
       const filter = await realtimeSubscription(c);
+      if (!filter) return c.res;
       const keepAliveMs =
         (typeof globalConfig.realtime === "object" && globalConfig.realtime.keepAliveIntervalMs) || 15000;
       return realtimeStreamResponse(c, (send) => globalConfig.eventBus!.subscribe(filter, send), keepAliveMs);
