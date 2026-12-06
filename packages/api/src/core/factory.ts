@@ -1198,13 +1198,14 @@ export function defineResource<
     appContext: any,
     localConfig: any = config,
     c?: Context,
-    method: "list" | "detail" = "detail"
+    method: "list" | "detail" = "detail",
+    tenancy?: ResolvedTenancyContext
   ): Promise<any> => {
     if (!row) return row;
-    
+
     // 1. Handle Array
     if (Array.isArray(row)) {
-      return await Promise.all(row.map(r => finalize(r, appContext, localConfig, c, method)));
+      return await Promise.all(row.map(r => finalize(r, appContext, localConfig, c, method, tenancy)));
     }
 
     const currentConfig = localConfig === config ? config : localConfig;
@@ -1299,7 +1300,21 @@ export function defineResource<
         // Ensure we only recurse if the property is actually a relation object/array,
         // and NOT just a simple string URL from an upload field.
         if (out[rel.name] !== undefined && isRecursable(out[rel.name])) {
-          out[rel.name] = await finalize(out[rel.name], appContext, rel, c, method);
+          const related = await finalize(out[rel.name], appContext, rel, c, method, tenancy);
+          // Related rows the caller's tenant does not hold are not exposed.
+          if (tenancy?.isTenancyActive && !tenancy.isBypassed && tenancy.tenantVal != null && tenancy.tenantVal !== "") {
+            const allowed = new Set(
+              (Array.isArray(tenancy.tenantVal) ? tenancy.tenantVal : [tenancy.tenantVal]).map(String)
+            );
+            const tenantField = tenancy.tenantField;
+            const visible = (r: any) =>
+              !r || typeof r !== "object" || !(tenantField in r) || allowed.has(String(r[tenantField]));
+            out[rel.name] = Array.isArray(related)
+              ? related.filter(visible)
+              : visible(related) ? related : null;
+          } else {
+            out[rel.name] = related;
+          }
         }
       }
     }
@@ -1732,26 +1747,70 @@ export function defineResource<
     }
   };
 
+  /**
+   * Validates a nested relation child against the relation's declared schema
+   * and stamps the caller's tenant onto the child row. Without this, nested
+   * children bypass validation and can be created in another tenant.
+   */
+  const prepareRelationChild = async (
+    relConfig: any,
+    child: any,
+    appContext: any,
+    tenancy?: ResolvedTenancyContext,
+    tx?: any
+  ): Promise<any> => {
+    let out = { ...child };
+    if (relConfig.schema) {
+      out = await validateWith(relConfig.schema, out);
+    }
+    if (tenancy?.isTenancyActive && !tenancy.isBypassed && tx) {
+      const cols = tx.getColumns(relConfig.table) as any;
+      const tenantField = tenancy.tenantField;
+      if (cols[tenantField]) {
+        const tenantVal = tenancy.tenantVal;
+        const allowed = Array.isArray(tenantVal) ? tenantVal : tenantVal != null && tenantVal !== "" ? [tenantVal] : [];
+        if (out[tenantField] !== undefined && out[tenantField] !== null) {
+          // A child may not hop to a tenant the caller does not hold.
+          if (!allowed.map(String).includes(String(out[tenantField]))) {
+            throw new ApiError(403, "TENANT_ACCESS_DENIED", "You do not have access to the specified tenant.");
+          }
+        } else if (allowed.length === 1) {
+          out[tenantField] = allowed[0];
+        } else if (allowed.length > 1) {
+          throw new ApiError(400, "TENANT_REQUIRED", "Tenant identifier is ambiguous; please specify tenant in payload.");
+        }
+      }
+    }
+    return out;
+  };
+
   const syncRelations = async (
     tx: any,
     relConfig: any,
     parentId: any,
     incomingChildren: any[],
     isPivot: boolean,
-    tenancy?: ResolvedTenancyContext
+    tenancy?: ResolvedTenancyContext,
+    appContext?: any
   ) => {
     const stmts: any[] = [];
     const relStrategy = relConfig.strategy ?? "replace";
     const ops = tx.getOperators();
     if (isPivot && tenancy) await assertPivotTenancy(tx, relConfig, incomingChildren, tenancy);
 
+    // Validate and tenant-stamp nested children before any of them are written.
+    const preparedChildren: any[] = [];
+    for (const child of incomingChildren) {
+      preparedChildren.push(await prepareRelationChild(relConfig, child, appContext, tenancy, tx));
+    }
+
     if (relStrategy === "replace") {
       stmts.push(tx.getDb().delete(relConfig.table).where(ops.eq(tx.getColumn(relConfig.table, relConfig.foreignKey), parentId)));
-      for (const child of incomingChildren) {
+      for (const child of preparedChildren) {
         stmts.push(tx.insertStmt(relConfig.table, { ...child, [relConfig.foreignKey]: parentId }));
       }
     } else if (relStrategy === "append") {
-      for (const child of incomingChildren) {
+      for (const child of preparedChildren) {
         stmts.push(tx.insertStmt(relConfig.table, { ...child, [relConfig.foreignKey]: parentId }));
       }
     } else if (relStrategy === "upsert") {
@@ -1772,7 +1831,7 @@ export function defineResource<
 
       const cCols = tx.getColumns(relConfig.table) as any;
 
-      for (const child of incomingChildren) {
+      for (const child of preparedChildren) {
         const existing = findExisting(child);
         if (existing) {
           let updateStmt: any = tx.getDb().update(relConfig.table).set(child);
@@ -1801,7 +1860,7 @@ export function defineResource<
     tenancy?: ResolvedTenancyContext,
     c?: Context
   ) => {
-    const eventData = data === undefined ? undefined : await finalize(data, appContext, config, c);
+    const eventData = data === undefined ? undefined : await finalize(data, appContext, config, c, "detail", tenancy);
     if (globalConfig?.eventBus) {
       const tenantIds = tenancy?.isTenancyActive && !tenancy.isBypassed && tenancy.tenantVal != null && tenancy.tenantVal !== ""
         ? (Array.isArray(tenancy.tenantVal) ? tenancy.tenantVal : [tenancy.tenantVal]).map(String)
@@ -2463,7 +2522,7 @@ export function defineResource<
 
       const response = {
         success: true,
-        data: await Promise.all(resultRows.map(r => finalize(r, appContext, config, c, "list"))),
+        data: await Promise.all(resultRows.map(r => finalize(r, appContext, config, c, "list", tenancy))),
         meta
       };
 
@@ -3657,7 +3716,7 @@ function buildDateBucketSql(
 
       const response = {
         success: true,
-        data: await finalize(resultRow as TSelect, appContext, config, c, "detail")
+        data: await finalize(resultRow as TSelect, appContext, config, c, "detail", tenancy)
       };
 
       if (versionControl) {
@@ -3743,7 +3802,7 @@ function buildDateBucketSql(
 
         const response = {
           success: true,
-          data: await finalize(resultRow as TSelect, appContext, config, c, "detail")
+          data: await finalize(resultRow as TSelect, appContext, config, c, "detail", tenancy)
         };
 
         if (versionControl) {
@@ -3888,8 +3947,9 @@ function buildDateBucketSql(
                 const children = data[rel.name];
                 if (Array.isArray(children)) {
                   for (const child of children) {
+                    const preparedChild = await prepareRelationChild(rel, child, appContext, tenancy, tx);
                     stmts.push(tx.insertStmt(rel.table, {
-                      ...child,
+                      ...preparedChild,
                       [rel.foreignKey]: batchParentId
                     }));
                   }
@@ -3904,8 +3964,9 @@ function buildDateBucketSql(
                 if (Array.isArray(items)) {
                   await assertPivotTenancy(tx, rel, items, tenancy);
                   for (const item of items) {
+                    const preparedItem = await prepareRelationChild(rel, item, appContext, tenancy, tx);
                     stmts.push(tx.insertStmt(rel.table, {
-                      ...item,
+                      ...preparedItem,
                       [rel.foreignKey]: batchParentId
                     }));
                   }
@@ -4045,7 +4106,7 @@ function buildDateBucketSql(
 
       return c.json({
         success: true,
-        data: await finalize(finalRecord as TSelect, appContext, config, c, "detail")
+        data: await finalize(finalRecord as TSelect, appContext, config, c, "detail", tenancy)
       }, 201);
     });
   }
@@ -4391,9 +4452,10 @@ function buildDateBucketSql(
                   if (relStrategy === "replace") {
                     stmts.push(tx.getDb().delete(rel.table).where(ops.eq(adapter.getColumn(rel.table, rel.foreignKey), id)));
                   }
-                  
+
                   for (const child of data[rel.name]) {
-                    stmts.push(tx.insertStmt(rel.table, { ...child, [rel.foreignKey]: id }));
+                    const preparedChild = await prepareRelationChild(rel, child, appContext, tenancy, tx);
+                    stmts.push(tx.insertStmt(rel.table, { ...preparedChild, [rel.foreignKey]: id }));
                   }
                 }
               }
@@ -4407,10 +4469,11 @@ function buildDateBucketSql(
                   if (relStrategy === "replace") {
                     stmts.push(tx.getDb().delete(rel.table).where(ops.eq(adapter.getColumn(rel.table, rel.foreignKey), id)));
                   }
-                  
+
                   await assertPivotTenancy(tx, rel, data[rel.name], tenancy);
                   for (const item of data[rel.name]) {
-                    stmts.push(tx.insertStmt(rel.table, { ...item, [rel.foreignKey]: id }));
+                    const preparedItem = await prepareRelationChild(rel, item, appContext, tenancy, tx);
+                    stmts.push(tx.insertStmt(rel.table, { ...preparedItem, [rel.foreignKey]: id }));
                   }
                 }
               }
@@ -4528,7 +4591,7 @@ function buildDateBucketSql(
             if (config.relations.many) {
               for (const rel of config.relations.many) {
                 if (Array.isArray(data[rel.name])) {
-                  const relStmts = await syncRelations(tx, rel, id, data[rel.name], false);
+                  const relStmts = await syncRelations(tx, rel, id, data[rel.name], false, tenancy, appContext);
                   for (const stmt of relStmts) await stmt;
                 }
               }
@@ -4538,7 +4601,7 @@ function buildDateBucketSql(
             if (config.relations.pivots) {
               for (const rel of config.relations.pivots) {
                 if (Array.isArray(data[rel.name])) {
-                  const relStmts = await syncRelations(tx, rel, id, data[rel.name], true, tenancy);
+                  const relStmts = await syncRelations(tx, rel, id, data[rel.name], true, tenancy, appContext);
                   for (const stmt of relStmts) await stmt;
                 }
               }
@@ -4668,7 +4731,7 @@ function buildDateBucketSql(
 
       return c.json({
         success: true,
-        data: await finalize(finalRecord as TSelect, appContext, config, c, "detail")
+        data: await finalize(finalRecord as TSelect, appContext, config, c, "detail", tenancy)
       });
     };
 
@@ -4739,7 +4802,7 @@ function buildDateBucketSql(
         success: true,
         field,
         value: targetValue,
-        data: await finalize(updated as TSelect, appContext, config, c, "detail"),
+        data: await finalize(updated as TSelect, appContext, config, c, "detail", tenancy),
       });
     });
   }
