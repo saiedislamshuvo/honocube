@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { pgTable, serial, text as pgText } from "drizzle-orm/pg-core";
 import { createApp } from "../../src/core/factory.js";
 import { createDrizzleAdapter } from "../../src/adapters/drizzle.js";
@@ -65,24 +64,18 @@ describe("Batch Strategy Fallback & Dialect Portability", () => {
     expect(inDb.length).toBe(1);
   });
 
-  it("regression #4: parentIdExpression avoids last_insert_rowid() across dialects", () => {
-    const dialect = new SQLiteSyncDialect();
+  it("regression #4: parentIdExpression does not guess a generated parent id", () => {
     const pgPosts = pgTable("posts", { id: serial("id").primaryKey(), title: pgText("title") });
 
     const sqliteAdapter = createDrizzleAdapter({} as any, { dialect: "sqlite" });
     const pgAdapter = createDrizzleAdapter({} as any, { dialect: "postgresql" });
     const mysqlAdapter = createDrizzleAdapter({} as any, { dialect: "mysql" });
 
-    const sqliteSql = dialect.sqlToQuery(sqliteAdapter.parentIdExpression(posts) as any).sql;
-    const pgSql = dialect.sqlToQuery(pgAdapter.parentIdExpression(pgPosts) as any).sql;
-    const mysqlSql = dialect.sqlToQuery(mysqlAdapter.parentIdExpression(posts) as any).sql;
-
-    // None should contain last_insert_rowid
-    expect(sqliteSql).not.toContain("last_insert_rowid");
-    expect(pgSql).not.toContain("last_insert_rowid");
-    expect(mysqlSql).not.toContain("last_insert_rowid");
-
-    // Postgres expression contains currval sequence logic
-    expect(pgSql).toContain("currval");
+    // The adapter returns no expression: guessing the parent id from table
+    // state (latest id / last_insert_rowid) is unsafe under concurrency and
+    // for non-sequential ids. Nested creates use the transactional path.
+    expect(sqliteAdapter.parentIdExpression(posts)).toBeUndefined();
+    expect(pgAdapter.parentIdExpression(pgPosts)).toBeUndefined();
+    expect(mysqlAdapter.parentIdExpression(posts)).toBeUndefined();
   });
 });

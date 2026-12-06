@@ -2534,11 +2534,15 @@ export function defineResource<
     });
   }
 
-  const runTransaction = async <T>(c: Context, cb: (tx: DatabaseAdapter<TTable, TSelect, TInsert>) => Promise<T>): Promise<T> => {
+  const runTransaction = async <T>(
+    c: Context,
+    cb: (tx: DatabaseAdapter<TTable, TSelect, TInsert>) => Promise<T>,
+    forceTransaction = false
+  ): Promise<T> => {
     const adapter = getAdapter(c) as DatabaseAdapter<TTable, TSelect, TInsert>;
     const strategy = resolveStrategy(adapter);
 
-    if (strategy === "transaction") {
+    if (strategy === "transaction" || forceTransaction) {
       return await adapter.transaction(cb);
     } else if (strategy === "none" || strategy === "batch") {
       // For batch, we don't wrap in a transaction here because the inner logic
@@ -3830,7 +3834,6 @@ function buildDateBucketSql(
   if (methods.has("create")) {
     app.post("/", async (c) => {
       const adapter = getAdapter(c);
-      const strategy = resolveStrategy(adapter);
       const appContext = (globalConfig?.getContext ? await globalConfig.getContext(c) : {}) as AppContext;
       await checkRateLimit(c, appContext);
       await checkAccess(appContext, "create");
@@ -3843,6 +3846,10 @@ function buildDateBucketSql(
       body = await processUploads(body);
 
       let createdOutboxEntry: OutboxRecord | undefined;
+      // Nested children need the generated parent id; the imperative path
+      // reads the real id after insert, so it must run inside a transaction.
+      const createHasRelations = !!(config.relations?.many?.length || config.relations?.pivots?.length);
+      const createHasOutbox = shouldRecordOutboxEvent("create") && Boolean(globalConfig?.outbox?.sink || getOutboxFeatures().length > 0);
       const record = await runTransaction(c, async (tx) => {
         let data = body;
 
@@ -3933,7 +3940,10 @@ function buildDateBucketSql(
           : explicitParentId != null
             ? explicitParentId
             : tx.parentIdExpression?.(config.table);
-        const useBatch = strategy === "batch" && (!needsParentId || batchParentId !== undefined);
+        // Resolve batch support from the executing adapter: inside a forced
+        // transaction the tx adapter may not expose batch(), so fall back to
+        // the imperative path which works on any driver.
+        const useBatch = resolveStrategy(tx) === "batch" && (!needsParentId || batchParentId !== undefined);
 
         if (useBatch) {
           // 1. Add Parent Statement
@@ -4058,7 +4068,7 @@ function buildDateBucketSql(
 
           return inserted;
         }
-      });
+      }, createHasRelations || createHasOutbox);
 
       if (createdOutboxEntry) {
       }

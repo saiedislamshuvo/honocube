@@ -21,7 +21,8 @@ describe("createDrizzleAdapter", () => {
     expect(adapter.supportsBatch?.()).toBe(true);
 
     const parentIdExpr = adapter.parentIdExpression?.(users, "id");
-    expect(parentIdExpr).toBeDefined();
+    // The adapter does not guess a generated parent id from table state.
+    expect(parentIdExpr).toBeUndefined();
   });
 
   it("performs insert, findFirst, update, delete, and count operations", async () => {
@@ -159,9 +160,9 @@ describe("createDrizzleAdapter", () => {
     const batchRes = await adapter.batch([]);
     expect(Array.isArray(batchRes)).toBe(true);
 
-    // Postgres parentIdExpression execution
+    // Postgres parentIdExpression: no unsafe id guess.
     const pgExpr = pgAdapter.parentIdExpression?.(users);
-    expect(pgExpr).toBeDefined();
+    expect(pgExpr).toBeUndefined();
 
     // SQLite insertStmt and updateStmt with returning
     const sqliteInsertStmt = adapter.insertStmt?.(users, { name: "StmtUser", email: "stmt@example.com" });
@@ -177,7 +178,7 @@ describe("createDrizzleAdapter", () => {
     await expect(adapter.delete(noIdTable, 1)).rejects.toThrow("Table must have an 'id' column for deletion");
     expect(() => adapter.updateStmt?.(noIdTable, 1, { val: "x" })).toThrow("Table must have an 'id' column for updates");
     expect(() => adapter.deleteStmt?.(noIdTable, 1)).toThrow("Table must have an 'id' column for deletion");
-    expect(() => adapter.parentIdExpression?.(noIdTable)).toThrow("must have an 'id' column");
+    expect(adapter.parentIdExpression?.(noIdTable)).toBeUndefined();
 
     // 5. Direct Statements & Helpers
     const delStmt = adapter.deleteStmt?.(users, 999);
