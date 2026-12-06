@@ -9,7 +9,7 @@
 import type { Feature, FeatureContext } from "@honocube/contracts";
 import { handleImport, type ImportRequest } from "./engine.js";
 import { buildImportTemplate } from "./template.js";
-import { generateCsvTemplate, chunkArray } from "./csv.js";
+import { chunkArray } from "./csv.js";
 import type { ImportJobStore, ImportJob } from "./store.js";
 import { createMemoryImportJobStore } from "./store.js";
 
@@ -81,19 +81,68 @@ export function createImportFeature(options: ImportFeatureOptions = {}): Feature
           createdAt: new Date().toISOString(),
         } as ImportJob);
 
-        // Chunked processing (RFC 0001 v2.4) — run via waitUntil when available.
+        // Capture the creating request's environment and auth headers so the
+        // background chunks can resolve the adapter and pass the resource's
+        // import access checks.
+        const capturedEnv = (c as any).env;
+        const capturedHeaders: Record<string, string> = {};
+        c.req.raw.headers.forEach((value: string, key: string) => {
+          if (key.toLowerCase() !== "content-length") capturedHeaders[key] = value;
+        });
+
+        // Chunked processing (RFC 0001 v2.4) — delegate each chunk to the
+        // resource's import route, which runs the real import engine.
         const run = (async () => {
           await jobStore.update(job.id, { status: "running" });
+          const resourceApp = (ctx.resources as any)?.[body.collection];
+          if (!resourceApp || typeof resourceApp.fetch !== "function") {
+            await jobStore.update(job.id, {
+              status: "failed",
+              processedRows: 0,
+              creates: 0,
+              updates: 0,
+              errors: rows.length,
+              error: `Resource '${body.collection}' is not registered or is not import-capable.`,
+            });
+            return { processed: 0, errors: rows.length };
+          }
+
           const chunks = chunkArray(rows, chunkSize);
           let processed = 0;
+          let creates = 0;
+          let updates = 0;
           let errors = 0;
           for (const chunk of chunks) {
-            processed += chunk.length;
-            await jobStore.update(job.id, { processedRows: processed, errors });
+            try {
+              const response = await resourceApp.fetch(
+                new Request("http://import.internal/import/execute", {
+                  method: "POST",
+                  headers: { ...capturedHeaders, "content-type": "application/json" },
+                  body: JSON.stringify(chunk),
+                }),
+                capturedEnv
+              );
+              const payload: any = await response.json().catch(() => ({}));
+              const result = payload?.results ?? {};
+              const chunkErrors = Array.isArray(result.errors) ? result.errors.length : 0;
+              if (!response.ok) {
+                errors += chunk.length;
+              } else {
+                creates += Array.isArray(result.creates) ? result.creates.length : 0;
+                updates += Array.isArray(result.updates) ? result.updates.length : 0;
+                errors += chunkErrors;
+                processed += chunk.length;
+              }
+            } catch {
+              errors += chunk.length;
+            }
+            await jobStore.update(job.id, { processedRows: processed, creates, updates, errors });
           }
           await jobStore.update(job.id, {
             status: errors > 0 ? "failed" : "completed",
             processedRows: processed,
+            creates,
+            updates,
             errors,
           });
           return { processed, errors };
