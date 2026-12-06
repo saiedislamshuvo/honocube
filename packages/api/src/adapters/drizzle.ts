@@ -1,13 +1,11 @@
-import { 
-  eq, 
-  and, 
+import {
+  eq,
+  and,
   or,
-  sql, 
-  getTableColumns, 
-  getTableName,
-  getTableUniqueName,
-  asc, 
-  desc, 
+  sql,
+  getTableColumns,
+  asc,
+  desc,
   count as drizzleCount,
   gt,
   gte,
@@ -248,28 +246,12 @@ export function createDrizzleAdapter(
     return typeof db?.batch === "function";
   };
 
-  const parentIdExpression = (parentTable: any, parentIdColumn = "id"): any => {
-    const currentDialect = resolveDialect();
-    const columns = getTableColumns(parentTable);
-    const idColumn = (columns as any)?.[parentIdColumn];
-
-    if (!idColumn) {
-      throw new Error(
-        `Table "${getTableName(parentTable)}" must have an '${parentIdColumn}' column`
-      );
-    }
-
-    if (currentDialect === "postgresql") {
-      const tableName = getTableUniqueName(parentTable);
-      const columnName = idColumn.name;
-      return sql`(SELECT CASE
-        WHEN pg_get_serial_sequence(${tableName}, ${columnName}) IS NULL
-          THEN (SELECT ${idColumn} FROM ${parentTable} ORDER BY ${idColumn} DESC LIMIT 1)
-        ELSE currval(pg_get_serial_sequence(${tableName}, ${columnName}))
-      END)`;
-    }
-
-    return sql`(SELECT ${idColumn} FROM ${parentTable} ORDER BY ${idColumn} DESC LIMIT 1)`;
+  // A batch cannot read the generated parent id before its children run, and
+  // guessing it from the table ("latest id") is unsafe under concurrency and
+  // for non-sequential ids. Returning undefined routes nested creates through
+  // the transactional imperative path, which reads the actual inserted id.
+  const parentIdExpression = (_parentTable: any, _parentIdColumn = "id"): any => {
+    return undefined;
   };
 
   const insertStmt = (table: any, data: unknown): any => {
