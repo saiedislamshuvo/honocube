@@ -1533,16 +1533,53 @@ export function defineResource<
     return conditions.length > 1 ? ops.and(...conditions) : conditions[0];
   };
 
+  const assertPivotTenancy = async (
+    tx: DatabaseAdapter<any, any, any>,
+    relConfig: any,
+    incomingChildren: any[],
+    tenancy: ResolvedTenancyContext,
+  ): Promise<void> => {
+    if (
+      !relConfig.targetTable ||
+      (tenancy.isTenancyActive === false || tenancy.isBypassed) ||
+      tenancy.tenantVal === undefined || tenancy.tenantVal === null
+    ) return;
+
+    const columns = tx.getColumns(relConfig.targetTable) as any;
+    const tenantColumn = columns[tenancy.tenantField];
+    const referenceColumn = columns[relConfig.targetReferenceKey];
+    // Target-only tenant boundary: a tenant-free/global pivot target is not
+    // forced to have a tenant column or a nested scope function.
+    if (!tenantColumn || !referenceColumn) return;
+
+    const ops = tx.getOperators();
+    for (const child of incomingChildren) {
+      const reference = child?.[relConfig.referenceKey];
+      if (reference === undefined || reference === null) continue;
+      const tenantCondition = Array.isArray(tenancy.tenantVal)
+        ? ops.inArray(tenantColumn, tenancy.tenantVal)
+        : ops.eq(tenantColumn, tenancy.tenantVal);
+      const target = await tx.findFirst(relConfig.targetTable, {
+        where: ops.and(ops.eq(referenceColumn, reference), tenantCondition),
+      });
+      if (!target) {
+        throw ApiError.notFound("Related resource not found");
+      }
+    }
+  };
+
   const syncRelations = async (
     tx: any,
     relConfig: any,
     parentId: any,
     incomingChildren: any[],
-    isPivot: boolean
+    isPivot: boolean,
+    tenancy?: ResolvedTenancyContext
   ) => {
     const stmts: any[] = [];
     const relStrategy = relConfig.strategy ?? "replace";
     const ops = tx.getOperators();
+    if (isPivot && tenancy) await assertPivotTenancy(tx, relConfig, incomingChildren, tenancy);
 
     if (relStrategy === "replace") {
       stmts.push(tx.getDb().delete(relConfig.table).where(ops.eq(tx.getColumn(relConfig.table, relConfig.foreignKey), parentId)));
@@ -3706,6 +3743,7 @@ function buildDateBucketSql(
               for (const rel of config.relations.pivots) {
                 const items = data[rel.name];
                 if (Array.isArray(items)) {
+                  await assertPivotTenancy(tx, rel, items, tenancy);
                   for (const item of items) {
                     stmts.push(tx.insertStmt(rel.table, {
                       ...item,
@@ -3771,6 +3809,7 @@ function buildDateBucketSql(
               for (const rel of config.relations.pivots) {
                 const items = data[rel.name];
                 if (Array.isArray(items)) {
+                  await assertPivotTenancy(tx, rel, items, tenancy);
                   for (const item of items) {
                     await tx.insert(rel.table, { ...item, [rel.foreignKey]: parentId });
                   }
@@ -4210,6 +4249,7 @@ function buildDateBucketSql(
                     stmts.push(tx.getDb().delete(rel.table).where(ops.eq(adapter.getColumn(rel.table, rel.foreignKey), id)));
                   }
                   
+                  await assertPivotTenancy(tx, rel, data[rel.name], tenancy);
                   for (const item of data[rel.name]) {
                     stmts.push(tx.insertStmt(rel.table, { ...item, [rel.foreignKey]: id }));
                   }
@@ -4339,7 +4379,7 @@ function buildDateBucketSql(
             if (config.relations.pivots) {
               for (const rel of config.relations.pivots) {
                 if (Array.isArray(data[rel.name])) {
-                  const relStmts = await syncRelations(tx, rel, id, data[rel.name], true);
+                  const relStmts = await syncRelations(tx, rel, id, data[rel.name], true, tenancy);
                   for (const stmt of relStmts) await stmt;
                 }
               }

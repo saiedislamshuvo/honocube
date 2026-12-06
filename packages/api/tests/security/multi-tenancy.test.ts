@@ -1,10 +1,73 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { createApp } from "../../src/core/factory.js";
-import { createTestDb, posts, tags, users } from "../fixtures/db.js";
+import { createTestDb, posts, postTags, tags, users } from "../fixtures/db.js";
 
+import { sqliteTable, integer, text } from "drizzle-orm/sqlite-core";
 import { createImportFeature } from "../../../import/src/index.js";
 describe("Multi-Tenancy Engine", () => {
+  for (const strategy of ["batch", "transaction"] as const) {
+    it(`enforces tenant ownership for pivot targets and allows global targets (${strategy})`, async () => {
+      const { adapter, client } = await createTestDb();
+      const tenantTags = sqliteTable("tenant_tags", {
+        id: integer("id").primaryKey({ autoIncrement: true }),
+        tenantId: text("tenant_id"),
+        name: text("name").notNull(),
+      });
+      const tenantTagLinks = sqliteTable("tenant_tag_links", {
+        id: integer("id").primaryKey({ autoIncrement: true }),
+        postId: integer("post_id").references(() => posts.id),
+        tagId: integer("tag_id").references(() => tenantTags.id),
+      });
+      await client.execute(`CREATE TABLE tenant_tags (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, name TEXT NOT NULL)`);
+      await client.execute(`CREATE TABLE tenant_tag_links (id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER REFERENCES posts(id), tag_id INTEGER REFERENCES tenant_tags(id))`);
+      const own = await adapter.insert(tenantTags, { tenantId: "org_a", name: "A tag" });
+      const foreign = await adapter.insert(tenantTags, { tenantId: "org_b", name: "B tag" });
+      const global = await adapter.insert(tags, { name: "Global tag" });
+      const resource = (targetTable: any, name: string) => createApp({ strategy, adapter,
+        tenancy: { resolve: () => "org_a" },
+      }).defineResource({
+        name,
+        table: posts,
+        validator: z.object({ title: z.string(), tenantId: z.string().optional(), tagLinks: z.array(z.object({ tagId: z.number() })).optional() }),
+        relations: { pivots: [{
+          name: "tagLinks", table: targetTable === tenantTags ? tenantTagLinks : postTags,
+          targetTable, foreignKey: "postId", referenceKey: "tagId",
+          targetReferenceKey: "id", relationName: "tagLinks",
+        }] },
+      });
+      const tenantResource = resource(tenantTags, "posts_with_tags");
+      const parent = await adapter.insert(posts, { title: "Parent", tenantId: "org_a" });
+
+      for (const [method, path, data] of [
+        ["POST", "/", { title: "Foreign pivot create" }],
+        ["PATCH", `/${parent.id}`, { title: "Foreign pivot update" }],
+      ] as const) {
+        const res = await tenantResource.request(path, {
+          method, headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...data, tagLinks: [{ tagId: foreign.id }] }),
+        });
+        expect(res.status).toBe(404);
+        expect((await res.json()).error.code).toBe("NOT_FOUND");
+      }
+      expect(await adapter.findFirst(posts, { where: (cols, { eq }: any) => eq(cols.id, parent.id) })).toMatchObject({ title: "Parent" });
+      expect(await adapter.findMany(postTags, {})).toHaveLength(0);
+
+      const good = await tenantResource.request("/", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Owned pivot", tagLinks: [{ tagId: own.id }] }),
+      });
+      expect(good.status).toBe(201);
+      expect(await adapter.findMany(tenantTagLinks, {})).toHaveLength(1);
+
+      const globalRes = await resource(tags, "posts_with_global_tags").request("/", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Global pivot", tagLinks: [{ tagId: global.id }] }),
+      });
+      expect(globalRes.status).toBe(201);
+      expect((await globalRes.json()).error).toBeUndefined();
+    });
+  }
   it("enforces tenant query isolation across list, detail, slug, and search", async () => {
     const { adapter } = await createTestDb();
 
