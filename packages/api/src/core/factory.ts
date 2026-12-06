@@ -1355,6 +1355,80 @@ export function defineResource<
     }
   };
 
+  /**
+   * Enforces the resource's workflow state rules for a mutation touching one
+   * record. Single-row mutations already enforce this inline; batch and toggle
+   * routes call this helper so every write path shares the same policy.
+   *
+   * `fields` lists the field names the mutation writes. Omitting it represents
+   * a delete, which is only allowed while the document is in an editable state.
+   * Returns the fields a "strip" strategy removed, so a shared batch payload can
+   * avoid writing fields a locked record does not permit.
+   */
+  const enforceWorkflowMutation = async (
+    record: any,
+    appContext: any,
+    fields?: string[]
+  ): Promise<Set<string>> => {
+    const stripped = new Set<string>();
+    if (!config.workflow) return stripped;
+
+    const statusField = config.workflow.field ?? "status";
+    const initialStatus = config.workflow.initial ?? "draft";
+    const currentState = record[statusField] ?? initialStatus;
+    const stateConfig = config.workflow.states?.[currentState];
+    const defaultEditableStates = config.workflow.editableStates ?? [initialStatus];
+    const isStateFullyEditable = stateConfig
+      ? stateConfig.editable === true
+      : defaultEditableStates.includes(currentState);
+
+    if (stateConfig?.roles) {
+      const userRoles = await getUserRoles(appContext);
+      const hasRole = userRoles.some((r) => stateConfig.roles!.includes(r));
+      if (!hasRole) {
+        throw new ApiError(
+          403,
+          "WORKFLOW_FORBIDDEN",
+          `Not authorized to modify documents in state '${currentState}'.`
+        );
+      }
+    }
+
+    if (isStateFullyEditable) return stripped;
+
+    if (fields === undefined) {
+      throw new ApiError(
+        403,
+        "WORKFLOW_LOCKED",
+        `Document in state '${currentState}' is locked and cannot be deleted.`
+      );
+    }
+
+    const allowedFields = stateConfig?.allowFields ?? [];
+    if (allowedFields.length === 0) {
+      throw new ApiError(
+        403,
+        "WORKFLOW_LOCKED",
+        `Document in state '${currentState}' is locked and cannot be modified.`
+      );
+    }
+
+    for (const field of fields) {
+      if (field === statusField) continue;
+      if (!allowedFields.includes(field)) {
+        if (config.fieldViolationStrategy === "reject") {
+          throw new ApiError(
+            403,
+            "FIELD_FORBIDDEN",
+            `Field '${field}' cannot be modified while document is in state '${currentState}'.`
+          );
+        }
+        stripped.add(field);
+      }
+    }
+    return stripped;
+  };
+
   const getTimestampFields = () => {
     if (!config.timestamps) return null;
     if (typeof config.timestamps === 'boolean') {
@@ -2437,17 +2511,32 @@ export function defineResource<
       let targetIds = parsed.ids;
       let updateData = parsed.data;
 
-      if (hasParentLockConfigured && targetIds.length > 0) {
-        const existingRecords: any[] = await adapter.findMany(config.table, {
-          where: (cols: any, { inArray }: any) => inArray(cols.id, targetIds),
-        }) as any[];
-        for (const rec of existingRecords) {
-          await checkWorkflowParentLock(adapter, rec);
-        }
-      }
-
       // Sanitize write payload (FLAC)
       updateData = await sanitizeWritePayload(updateData, appContext);
+
+      // Enforce per-row authorization and workflow policy on the rows this
+      // batch will actually touch (the same scope/tenancy constraints the bulk
+      // write applies), so batch mutations cannot bypass single-row rules.
+      if (targetIds.length > 0) {
+        const cols = adapter.getColumns(config.table as any) as any;
+        const ops = adapter.getOperators();
+        const rowConditions = [
+          ops.inArray(cols.id, targetIds),
+          ...buildConstraintConditions(appContext, adapter, tenancy.writeTenantCondition || tenancy.tenantCondition),
+        ];
+        const existingRecords: any[] = await adapter.findMany(config.table, {
+          where: rowConditions.length > 1 ? ops.and(...rowConditions) : rowConditions[0],
+        }) as any[];
+        const strippedFields = new Set<string>();
+        for (const rec of existingRecords) {
+          await checkAccess(appContext, "update", rec);
+          if (hasParentLockConfigured) await checkWorkflowParentLock(adapter, rec);
+          for (const field of await enforceWorkflowMutation(rec, appContext, Object.keys(updateData))) {
+            strippedFields.add(field);
+          }
+        }
+        for (const field of strippedFields) delete updateData[field];
+      }
 
       // Prevent tenant-hopping
       if (!tenancy.isBypassed && tenancy.isTenancyActive && tenancy.tenantField in updateData) {
@@ -2591,7 +2680,7 @@ export function defineResource<
       const updatedRecords: any[] = [];
       await runTransaction(c, async (tx) => {
         for (const targetId of ids) {
-          const recordPredicate = buildRecordPredicate(targetId, appContext, adapter, tenancy.tenantCondition);
+          const recordPredicate = buildRecordPredicate(targetId, appContext, adapter, tenancy.writeTenantCondition || tenancy.tenantCondition);
           const existing = await adapter.findFirst(config.table, {
             where: recordPredicate,
           });
@@ -2599,9 +2688,16 @@ export function defineResource<
 
           await checkAccess(appContext, "update", existing);
           await checkWorkflowParentLock(adapter, existing);
+          const workflowStrip = await enforceWorkflowMutation(existing, appContext, [field]);
+          if (workflowStrip.has(field)) {
+            throw new ApiError(403, "FIELD_FORBIDDEN", `Field '${field}' cannot be toggled while document is locked.`);
+          }
 
           const nextVal = explicitValue !== undefined ? explicitValue : !existing[field];
           const sanitized = await sanitizeWritePayload({ [field]: nextVal }, appContext, existing);
+          if (!(field in sanitized)) {
+            throw new ApiError(403, "FIELD_FORBIDDEN", `Not authorized to toggle field '${field}' on '${config.name}'.`);
+          }
 
           const ts = getTimestampFields();
           const payload: Record<string, any> = { ...sanitized };
@@ -2650,12 +2746,23 @@ export function defineResource<
       const parsed = parseBatchDeleteBody(body);
       let targetIds = parsed.ids;
 
-      if (hasParentLockForDelete && targetIds.length > 0) {
+      // Enforce per-row authorization and workflow policy on the rows this
+      // batch will actually delete (the same scope/tenancy constraints the bulk
+      // write applies), so batch deletes cannot bypass single-row rules.
+      if (targetIds.length > 0) {
+        const cols = adapter.getColumns(config.table as any) as any;
+        const ops = adapter.getOperators();
+        const rowConditions = [
+          ops.inArray(cols.id, targetIds),
+          ...buildConstraintConditions(appContext, adapter, tenancy.writeTenantCondition || tenancy.tenantCondition),
+        ];
         const existingRecords: any[] = await adapter.findMany(config.table, {
-          where: (cols: any, { inArray }: any) => inArray(cols.id, targetIds),
+          where: rowConditions.length > 1 ? ops.and(...rowConditions) : rowConditions[0],
         }) as any[];
         for (const rec of existingRecords) {
-          await checkWorkflowParentLock(adapter, rec);
+          await checkAccess(appContext, "delete", rec);
+          if (hasParentLockForDelete) await checkWorkflowParentLock(adapter, rec);
+          await enforceWorkflowMutation(rec, appContext);
         }
       }
 
@@ -4586,6 +4693,10 @@ function buildDateBucketSql(
 
       await checkAccess(appContext, "update", existingRecord);
       await checkWorkflowParentLock(adapter, existingRecord);
+      const workflowStrip = await enforceWorkflowMutation(existingRecord, appContext, [field]);
+      if (workflowStrip.has(field)) {
+        throw new ApiError(403, "FIELD_FORBIDDEN", `Field '${field}' cannot be toggled while document is locked.`);
+      }
 
       if (!(field in existingRecord)) {
         throw new ApiError(400, "INVALID_FIELD", `Field '${field}' does not exist on resource '${config.name}'.`);
@@ -4604,6 +4715,9 @@ function buildDateBucketSql(
       }
 
       const sanitized = await sanitizeWritePayload({ [field]: targetValue }, appContext, existingRecord);
+      if (!(field in sanitized)) {
+        throw new ApiError(403, "FIELD_FORBIDDEN", `Not authorized to toggle field '${field}' on '${config.name}'.`);
+      }
 
       const updated = await runTransaction(c, async (tx) => {
         const ts = getTimestampFields();
