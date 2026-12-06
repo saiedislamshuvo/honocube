@@ -158,7 +158,7 @@ export function createApp<Env extends Record<string, unknown> = Record<string, u
           features: appConfig.features,
         } as any as V;
       }
-      return defineApi<Env, TResources, V>(resources, finalOpts);
+      return defineApi<Env, TResources, V>(resources, finalOpts, appConfig);
     }
   };
 }
@@ -5126,8 +5126,17 @@ export function defineApi<
   V extends string | ApiOptions | undefined = undefined
 >(
   resources: TResources,
-  versionOrOptions?: V
+  versionOrOptions?: V,
+  globalConfig?: AppConfig<Env, any>
 ): ApiApp<Env, TResources, ExtractVersion<V>> {
+  const globalMiddleware = [...(globalConfig?.middleware ?? [])];
+  const contextSetter = async (c: Context, next: () => Promise<void>) => {
+    if (globalConfig?.getContext && (c as any).get?.("appContext") === undefined) {
+      (c as any).set("appContext", await globalConfig.getContext(c));
+    }
+    await next();
+  };
+
   let version: string | undefined;
   let docsConfig: OpenApiDocsConfig | undefined;
 
@@ -5165,6 +5174,11 @@ export function defineApi<
       }
       return cachedSpec;
     };
+
+    // Global docs routes run the same app middleware and context resolution
+    // as resources, so schema discovery is not left unprotected.
+    api.use(specPath, ...globalMiddleware, contextSetter);
+    api.use(docsPath, ...globalMiddleware, contextSetter);
 
     // Serve raw OpenAPI 3.1 JSON spec
     api.get(specPath, (c) => {
@@ -5269,9 +5283,30 @@ export function defineApi<
   // routes and sinks here. Nothing is mounted unless a feature is passed
   // (createApp forwards `features` through its defineApi options).
   const features: Feature[] = (versionOrOptions as any)?.features ?? [];
+  // Feature routes receive the same global middleware and request context as
+  // resource routes. The wrapper prepends them to each route a feature
+  // registers, without touching resource sub-apps (which already run it).
+  const guardedApp: any = Object.create(api);
+  for (const method of ["get", "post", "put", "patch", "delete", "all"]) {
+    const original = (api as any)[method].bind(api);
+    guardedApp[method] = (path: any, ...handlers: any[]) => {
+      if (typeof path === "string" && handlers.length > 0) {
+        return original(path, ...globalMiddleware, contextSetter, ...handlers);
+      }
+      return original(path, ...handlers);
+    };
+  }
+  const originalOn = (api as any).on.bind(api);
+  guardedApp.on = (method: any, path: any, ...handlers: any[]) => {
+    if (handlers.length > 0) {
+      return originalOn(method, path, ...globalMiddleware, contextSetter, ...handlers);
+    }
+    return originalOn(method, path, ...handlers);
+  };
+
   for (const feature of features) {
     feature.register({
-      app: api,
+      app: guardedApp,
       eventBus,
       resources: resources as Record<string, any>,
     });
