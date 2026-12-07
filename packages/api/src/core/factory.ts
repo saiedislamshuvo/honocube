@@ -1,5 +1,5 @@
 import { Hono, Context } from "hono";
-import { ResourceConfig, AppConfig, IdempotencyStorage, RateLimitStore, TenancyValue, AuditAction, OutboxEvent, OutboxRecord, OutboxStatus, EventBusSubscriptionFilter } from "../types.js";
+import { ResourceConfig, AppConfig, IdempotencyStorage, AuditAction, OutboxEvent, OutboxRecord, OutboxStatus, EventBusSubscriptionFilter } from "../types.js";
 import {
   parseIfMatchToken,
   versionsMatch,
@@ -12,7 +12,8 @@ import {
 } from "../utils/occ.js";
 import { ApiError, errorBody, ValidationError } from "../utils/errors.js";
 import { createMemoryIdempotencyStorage, computeFingerprint } from "../utils/idempotency.js";
-import { createMemoryRateLimitStore, parseWindow } from "../utils/rate-limit.js";
+import { createMemoryRateLimitStore } from "../utils/rate-limit.js";
+import { createServicePolicies } from "../infra/services.js";
 import { generateOpenApiSpec, renderScalarDocsHtml } from "../utils/openapi.js";
 import { createEventBus } from "../realtime/event-bus.js";
 import type { Feature } from "@honocube/contracts";
@@ -708,91 +709,9 @@ export function defineResource<
    * database and nothing is read from or written to the cache — sharing one
    * key between callers would leak rows between them.
    */
-  const getCacheKey = (
-    c: Context,
-    type: string,
-    id: string | number | undefined,
-    appContext: AppContext,
-    tenantVal?: TenancyValue,
-    isBypassed?: boolean
-  ): string | null => {
-    if (!config.cache?.enabled || !globalConfig?.cache) return null;
+  const { getCacheKey, invalidateCache, checkRateLimit } =
+    createServicePolicies(globalConfig, config);
 
-    const keyBy = config.cache.keyBy;
-    if (!keyBy) return null;
-
-    const caller = keyBy(appContext, c.req.query());
-    if (caller === undefined || caller === null || caller === '') return null;
-
-    const queryStr = new URL(c.req.url).search;
-    let tenantSegment = '';
-    const isSkipped = config.tenancy === false || (typeof config.tenancy === "object" && config.tenancy?.skip === true);
-    if (globalConfig?.tenancy && !isSkipped) {
-      if (isBypassed) {
-        tenantSegment = ':tenant:bypass';
-      } else if (tenantVal !== undefined && tenantVal !== null) {
-        const valStr = Array.isArray(tenantVal) ? [...tenantVal].map(String).sort().join(',') : String(tenantVal);
-        tenantSegment = `:tenant:${valStr}`;
-      }
-    }
-    return `res:${config.name}:${type}${id ? `:${id}` : ''}${tenantSegment}:${caller}:${queryStr}`;
-  };
-
-  const invalidateCache = async () => {
-    if (globalConfig?.cache && config.cache?.enabled) {
-      await globalConfig.cache.clear(`res:${config.name}:`);
-    }
-  };
-
-  const globalDefaultRateLimitStore = createMemoryRateLimitStore();
-
-  const checkRateLimit = async (c: Context, appContext: any) => {
-    const rateLimitConfig = config.rateLimit ?? globalConfig?.rateLimit;
-    if (!rateLimitConfig) return;
-
-    const limit = rateLimitConfig.limit;
-    const windowMs = rateLimitConfig.windowMs ?? parseWindow(rateLimitConfig.window);
-    const keyFn = rateLimitConfig.keyGenerator ?? rateLimitConfig.key;
-    const key = keyFn
-      ? await keyFn(c as any, appContext)
-      : `${c.req.path}:${c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'anon'}`;
-
-    // Legacy RateLimiter support (where user passed rateLimiter with only .check and no store):
-    if (globalConfig?.rateLimiter && !rateLimitConfig.store && !("increment" in globalConfig.rateLimiter)) {
-      const allowed = await globalConfig.rateLimiter.check(key, limit, rateLimitConfig.window ?? `${windowMs}ms`);
-      if (!allowed) throw ApiError.tooManyRequests();
-      return;
-    }
-
-    const store: RateLimitStore =
-      rateLimitConfig.store ??
-      (globalConfig?.rateLimiter && "increment" in globalConfig.rateLimiter ? (globalConfig.rateLimiter as any) : undefined) ??
-      globalDefaultRateLimitStore;
-
-    const cost = rateLimitConfig.cost ? rateLimitConfig.cost(c as any) : 1;
-    const result = await store.increment(key, cost, limit, windowMs);
-
-    c.header("RateLimit-Limit", String(result.limit));
-    c.header("RateLimit-Remaining", String(result.remaining));
-    c.header("RateLimit-Reset", String(result.reset));
-
-    if (!result.allowed) {
-      const retryAfter = result.retryAfter ?? result.reset;
-      c.header("Retry-After", String(retryAfter));
-      throw new ApiError(
-        429,
-        "TOO_MANY_REQUESTS",
-        "Too Many Requests",
-        undefined,
-        {
-          "Retry-After": String(retryAfter),
-          "RateLimit-Limit": String(result.limit),
-          "RateLimit-Remaining": "0",
-          "RateLimit-Reset": String(result.reset),
-        }
-      );
-    }
-  };
 
   // Realtime event-stream policy: composed here after the policy, tenancy and
   // rate-limit closures exist, and attached to the resource for the composed
