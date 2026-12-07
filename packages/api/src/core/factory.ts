@@ -41,6 +41,7 @@ import { createResource } from "../kernel/create.js";
 import { updateResource } from "../kernel/update.js";
 import { aggregateResources } from "../kernel/aggregate.js";
 import { syncDownstreamResource } from "../kernel/sync-downstream.js";
+import { mountRealtimeEvents } from "../http/events.js";
 import { generateSeriesNumber as generateSeriesNumberImpl } from "../kernel/naming-series.js";
 import { createUploadProcessor } from "../kernel/uploads.js";
 import { createProjector } from "../kernel/projection.js";
@@ -637,20 +638,7 @@ function buildDateBucketSql(
   }
 
   // Realtime Resource Event Stream (SSE)
-  const isRealtimeEnabled =
-    config.realtime !== false &&
-    (typeof config.realtime === "object" ? config.realtime.enabled !== false : true) &&
-    globalConfig?.realtime !== false;
-
-  if (isRealtimeEnabled && globalConfig?.eventBus) {
-    app.get("/events", async (c) => {
-      const filter = await realtimeSubscription(c);
-      if (!filter) return c.res;
-      const keepAliveMs =
-        (typeof globalConfig.realtime === "object" && globalConfig.realtime.keepAliveIntervalMs) || 15000;
-      return realtimeStreamResponse(c, (send) => globalConfig.eventBus!.subscribe(filter, send), keepAliveMs);
-    });
-  }
+  mountRealtimeEvents(app, globalConfig, config, realtimeSubscription);
 
   // Hierarchical Multi-Company Master Data Synchronization (Issue #137)
   const isSyncDownstreamEnabled =
