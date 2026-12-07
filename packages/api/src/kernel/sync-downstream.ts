@@ -1,4 +1,5 @@
 import { ApiError } from "../utils/errors.js";
+import { evaluateFieldRule } from "../policy/access/field.js";
 
 /**
  * Synchronizes master data from a parent tenant to its subsidiary tenants.
@@ -37,6 +38,13 @@ export async function syncDownstreamResource(deps: any, c: any) {
     throw new ApiError(400, "VALIDATION_ERROR", "Field 'targetTenantIds' array is required.");
   }
 
+  if (!globalConfig?.tenancy?.hierarchy?.getSubsidiaryIds) {
+    // Without the authoritative subsidiary membership port, accepting arbitrary
+    // targetTenantIds would let any updater clone sensitive records into other
+    // organizations. Self-targeting is also a no-op: refuse rather than pretend.
+    throw new ApiError(403, "DOWNSTREAM_SYNC_UNAUTHORIZED", "Downstream synchronization requires an authoritative subsidiary resolver.");
+  }
+
   // If hierarchy subsidiary resolver is configured, validate target tenants
   if (globalConfig?.tenancy?.hierarchy?.getSubsidiaryIds) {
     const allowedSubs = await globalConfig.tenancy.hierarchy.getSubsidiaryIds(tenancy.tenantVal, c, appContext);
@@ -54,6 +62,13 @@ export async function syncDownstreamResource(deps: any, c: any) {
   const tenantCol = cols[tenancy.tenantField];
 
   const sourceConditions: any[] = [ops.eq(tenantCol, tenancy.tenantVal)];
+  if (config.softDelete && cols[config.softDelete]) {
+    sourceConditions.push(ops.isNull(cols[config.softDelete]));
+  }
+  if (config.scope) {
+    const scoped = config.scope(cols, ops, appContext);
+    if (scoped) sourceConditions.push(scoped);
+  }
   if (recordIds && recordIds.length > 0) {
     sourceConditions.push(ops.inArray(cols.id, recordIds));
   }
@@ -61,6 +76,20 @@ export async function syncDownstreamResource(deps: any, c: any) {
   const sourceRecords: any[] = await adapter.findMany(config.table, {
     where: () => ops.and(...sourceConditions),
   });
+
+  // Each source row must independently be updatable before copying. Without
+  // this, a generic update permission becomes an unintended sync policy.
+  for (const record of sourceRecords) {
+    await checkAccess(appContext, "update", record);
+    if (config.fields) {
+      for (const [fieldName, rule] of Object.entries(config.fields as Record<string, any>)) {
+        if ((rule as any).read !== undefined) {
+          const allowed = await evaluateFieldRule((rule as any).read, globalConfig, appContext, record);
+          if (!allowed) delete (record as any)[fieldName];
+        }
+      }
+    }
+  }
 
   if (sourceRecords.length === 0) {
     return c.json({
@@ -108,11 +137,9 @@ export async function syncDownstreamResource(deps: any, c: any) {
 
             await tx.update(
               config.table,
-              ops.and(
-                ops.eq(cols.id, existing.id),
-                ops.eq(tenantCol, targetId)
-              ),
-              updatePayload as any
+              existing.id,
+              updatePayload as any,
+              ops.eq(tenantCol, targetId)
             );
             updatedCount++;
             continue;
