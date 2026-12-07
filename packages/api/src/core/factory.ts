@@ -35,7 +35,7 @@ import {
 } from "./validation.js";
 import { toBase64Url, fromBase64Url } from "../kernel/cursor.js";
 import { parseLimit, parsePage } from "../kernel/pagination.js";
-import { isRecursable, isDefaultNotFound } from "../kernel/guards.js";
+import { isDefaultNotFound } from "../kernel/guards.js";
 import { getClientIp, getUserAgent } from "../http/request-info.js";
 import { realtimeStreamResponse } from "../events/stream.js";
 import { createRealtimePolicy } from "../http/realtime.js";
@@ -44,6 +44,9 @@ import { createAuditSeams } from "../extensions/audit.js";
 import { createTenancyResolver } from "../tenancy/index.js";
 import { createPolicyEnforcer } from "../policy/index.js";
 import { createEventPublisher } from "../events/publisher.js";
+import { getTimestampFieldsFor } from "../kernel/timestamps.js";
+import { generateSeriesNumber as generateSeriesNumberImpl } from "../kernel/naming-series.js";
+import { createUploadProcessor } from "../kernel/uploads.js";
 import { createProjector } from "../kernel/projection.js";
 import { assertPivotTenancy, prepareRelationChild, syncRelations } from "../kernel/relations.js";
 
@@ -521,139 +524,14 @@ export function defineResource<
 
   const { getUserRoles, evaluateFieldRule, sanitizeWritePayload, checkAccess, enforceWorkflowMutation } =
     createPolicyEnforcer(globalConfig, config);
-  const generateSeriesNumber = async (
-    data: any,
-    appContext: any,
-    tenancy: any,
-    tx: any,
-    localSeriesTracker?: Map<string, number>
-  ): Promise<string> => {
-    if (!config.namingSeries) return "";
-
-    const { field, pattern, counter } = config.namingSeries;
-
-    // 1. Resolve pattern string (supports function or template string)
-    const rawPattern = typeof pattern === "function"
-      ? await pattern(appContext, data)
-      : pattern;
-
-    // 2. Resolve date tokens
-    const now = new Date();
-    const YYYY = String(now.getFullYear());
-    const YY = String(now.getFullYear()).slice(-2);
-    const MM = String(now.getMonth() + 1).padStart(2, "0");
-    const DD = String(now.getDate()).padStart(2, "0");
-
-    let resolved = rawPattern
-      .replace(/\{YYYY\}|\.YYYY\./g, YYYY)
-      .replace(/\{YY\}|\.YY\./g, YY)
-      .replace(/\{MM\}|\.MM\./g, MM)
-      .replace(/\{DD\}|\.DD\./g, DD);
-
-    // 3. Resolve tenant token
-    if (resolved.includes("{tenantId}") || resolved.includes(".tenantId.")) {
-      const tVal = tenancy?.tenantVal;
-      const tenantStr = tVal != null
-        ? (Array.isArray(tVal) ? (tVal[0] != null ? String(tVal[0]) : "") : String(tVal))
-        : "";
-      resolved = resolved
-        .replace(/\{tenantId\}/g, tenantStr)
-        .replace(/\.tenantId\./g, tenantStr);
-    }
-
-    // 4. Resolve record/payload tokens: {field} (skip hash counter placeholders like {#####})
-    resolved = resolved.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key) => {
-      if (/^#+$/.test(key)) return match;
-      return data[key] !== undefined && data[key] !== null ? String(data[key]) : "";
-    });
-
-    // 5. Match counter token: {#####} or .#####. or ##### or #+
-    const counterMatch = resolved.match(/(\.?\{#+\}\.?|\.?#+\.?)/);
-    let prefix: string;
-    let suffix: string;
-    let padLength = 5;
-
-    if (counterMatch && counterMatch.index !== undefined) {
-      prefix = resolved.slice(0, counterMatch.index);
-      suffix = resolved.slice(counterMatch.index + counterMatch[0].length);
-      const hashCount = counterMatch[0].replace(/[^#]/g, "").length;
-      if (hashCount > 0) padLength = hashCount;
-    } else {
-      prefix = resolved;
-      suffix = "";
-    }
-
-    // 6. Resolve next sequence number
-    let nextNum: number;
-    const activeCounter = counter ?? globalConfig?.namingSeries?.counter;
-
-    if (activeCounter) {
-      const tVal = tenancy?.tenantVal;
-      const tenantStr = tVal != null
-        ? (Array.isArray(tVal) ? (tVal[0] != null ? String(tVal[0]) : undefined) : String(tVal))
-        : undefined;
-      nextNum = await activeCounter.getNext(prefix, tenantStr, tx);
-    } else if (localSeriesTracker && localSeriesTracker.has(prefix)) {
-      nextNum = localSeriesTracker.get(prefix)! + 1;
-      localSeriesTracker.set(prefix, nextNum);
-    } else {
-      const dbAdapter = tx;
-      const ops = dbAdapter.getOperators();
-      const col = dbAdapter.getColumn(config.table, field);
-      const conditions: any[] = [ops.like(col, `${prefix}%`)];
-
-      if (tenancy?.tenantCondition) {
-        conditions.push(tenancy.tenantCondition);
-      }
-
-      if (config.softDelete) {
-        const cols = dbAdapter.getColumns(config.table as any) as any;
-        if (cols[config.softDelete]) {
-          conditions.push(ops.isNull(cols[config.softDelete]));
-        }
-      }
-
-      const existing = await dbAdapter.findMany(config.table, {
-        where: ops.and(...conditions),
-        limit: 1,
-        orderBy: { field, direction: "desc" },
-      });
-
-      if (existing && existing.length > 0 && existing[0][field]) {
-        const rawVal = String(existing[0][field]);
-        let numPart = rawVal.startsWith(prefix) ? rawVal.slice(prefix.length) : rawVal;
-        if (suffix && numPart.endsWith(suffix)) {
-          numPart = numPart.slice(0, -suffix.length);
-        }
-        const parsedNum = parseInt(numPart, 10);
-        nextNum = !isNaN(parsedNum) ? parsedNum + 1 : 1;
-      } else {
-        nextNum = 1;
-      }
-
-      if (localSeriesTracker) {
-        localSeriesTracker.set(prefix, nextNum);
-      }
-    }
-
-    const formattedNumber = String(nextNum).padStart(padLength, "0");
-    return `${prefix}${formattedNumber}${suffix}`;
-  };
+  const generateSeriesNumber = (
+    data: any, appContext: any, tenancy: any, tx: any, localSeriesTracker?: Map<string, number>
+  ): Promise<string> =>
+    generateSeriesNumberImpl(config, globalConfig, data, appContext, tenancy, tx, localSeriesTracker);
 
   const { finalize } = createProjector(globalConfig, config, evaluateFieldRule);
 
-  // Helper to check both permissions and authorize
-
-  const getTimestampFields = () => {
-    if (!config.timestamps) return null;
-    if (typeof config.timestamps === 'boolean') {
-      return { created: 'createdAt', updated: 'updatedAt' };
-    }
-    return {
-      created: config.timestamps.createdAt ?? 'createdAt',
-      updated: config.timestamps.updatedAt ?? 'updatedAt'
-    };
-  };
+  const getTimestampFields = () => getTimestampFieldsFor(config);
 
   const { resolveTenancyContext, buildConstraintConditions, buildRecordPredicate } =
     createTenancyResolver(globalConfig, config);
@@ -724,73 +602,8 @@ export function defineResource<
   /**
    * Helper to process file uploads in payload
    */
-  const processUploads = async (data: any, localConfig: any = config): Promise<any> => {
-    if (!data) return data;
-
-    // 1. Handle Array (for Many relations)
-    if (Array.isArray(data)) {
-      return await Promise.all(data.map(item => processUploads(item, localConfig)));
-    }
-
-    // Only a container can carry upload fields and relations. A string, a
-    // number or a boolean is returned unchanged instead of being spread into
-    // an object.
-    if (!isRecursable(data)) return data;
-
-    const out = { ...data };
-
-    // 2. Handle Local Uploads
-    if (localConfig.uploads && globalConfig?.storage) {
-      for (const fieldName in localConfig.uploads) {
-        const val = out[fieldName];
-        const uploadConfig = localConfig.uploads[fieldName];
-
-        // Is it a single file?
-        if (val && typeof val === 'object' && (val instanceof Blob || val.constructor?.name === 'File' || (val as any).name && (val as any).type)) {
-           const path = await globalConfig.storage.upload(val, { 
-             folder: uploadConfig.folder,
-             name: (val as any).name || `file_${Date.now()}`
-           });
-           out[fieldName] = path;
-        } 
-        // Is it an array of files?
-        else if (Array.isArray(val)) {
-          const uploadedPaths = [];
-          for (const item of val) {
-             if (item && typeof item === 'object' && (item instanceof Blob || item.constructor?.name === 'File' || (item as any).name)) {
-                const path = await globalConfig.storage.upload(item, { 
-                  folder: uploadConfig.folder,
-                  name: (item as any).name || `file_${Date.now()}`
-                });
-                uploadedPaths.push(path);
-             } else {
-                uploadedPaths.push(item);
-             }
-          }
-          out[fieldName] = uploadedPaths;
-        }
-      }
-    }
-
-    // 3. Recursive check for relations
-    if (localConfig.relations) {
-      const allRels = [
-        ...(localConfig.relations.one ?? []),
-        ...(localConfig.relations.many ?? []),
-        ...(localConfig.relations.pivots ?? [])
-      ];
-
-      for (const rel of allRels) {
-        // Ensure we only recurse if the property is actually a relation object/array,
-        // and NOT just a simple string URL from an upload field.
-        if (out[rel.name] !== undefined && isRecursable(out[rel.name])) {
-          out[rel.name] = await processUploads(out[rel.name], rel);
-        }
-      }
-    }
-
-    return out;
-  };
+  const processUploads = (data: any, localConfig: any = config): Promise<any> =>
+    createUploadProcessor(globalConfig)(data, localConfig);
 
   if (methods.has("list")) {
     app.get("/", async (c) => {
