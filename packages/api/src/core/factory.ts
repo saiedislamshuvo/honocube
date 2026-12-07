@@ -3,8 +3,6 @@ import { ResourceConfig, AppConfig, IdempotencyStorage, AuditAction, OutboxEvent
 import {
   parseIfMatchToken,
   versionsMatch,
-  buildVersionEtag,
-  isNotModified,
   requireExpectedVersion,
   nextVersionValue,
   preconditionFailedError,
@@ -46,6 +44,7 @@ import { createEventPublisher } from "../events/publisher.js";
 import { getTimestampFieldsFor } from "../kernel/timestamps.js";
 import { createWithResolver } from "../kernel/with-resolver.js";
 import { listResources } from "../kernel/list.js";
+import { detailResource, slugResource } from "../kernel/detail.js";
 import { generateSeriesNumber as generateSeriesNumberImpl } from "../kernel/naming-series.js";
 import { createUploadProcessor } from "../kernel/uploads.js";
 import { createProjector } from "../kernel/projection.js";
@@ -1655,177 +1654,22 @@ function buildDateBucketSql(
   }
 
   if (methods.has("detail")) {
-    app.get("/:id", async (c) => {
-      const adapter = getAdapter(c);
-      const appContext = (globalConfig?.getContext ? await globalConfig.getContext(c) : {}) as AppContext;
-      await checkRateLimit(c, appContext);
-      const id = c.req.param("id")!;
-
-      const tenancy = await resolveTenancyContext(c, appContext, adapter);
-      
-      // 0. Cache Check
-      const cacheKey = getCacheKey(c, "detail", id, appContext, tenancy.tenantVal, tenancy.isBypassed);
-      if (cacheKey) {
-        const cached = await globalConfig!.cache!.get(cacheKey);
-        if (cached) return c.json(cached);
-      }
-
-      if (config.hooks?.beforeFetch) {
-        await config.hooks.beforeFetch(c, { detailId: id }, appContext);
-      }
-
-      const withTree = resolveWith("detail");
-
-      const queryKey = config.queryKey ?? config.name;
-      const row = await adapter.findFirst(config.table, {
-        where: (cols: any, ops: any) => {
-          const { and, eq, isNull } = ops;
-          const conditions = [eq(cols.id, id)];
-          
-          if (tenancy.tenantCondition) {
-            conditions.push(tenancy.tenantCondition);
-          }
-
-          if (config.softDelete) {
-            conditions.push(isNull(cols[config.softDelete]));
-          }
-
-          if (config.scope) {
-            const scoped = config.scope(cols, ops, appContext);
-            if (scoped) conditions.push(scoped);
-          }
-
-          return conditions.length > 1 ? and(...conditions) : conditions[0];
-        },
-        with: withTree,
-        queryKey
-      });
-
-      if (!row) throw ApiError.notFound();
-
-      await checkAccess(appContext, "detail", row);
-
-      let resultRow: any = row;
-      if (config.hooks?.afterFetch) {
-        const after = await config.hooks.afterFetch([row], c, appContext);
-        if (after && after.length > 0) {
-          resultRow = after[0];
-        }
-      }
-
-      const response = {
-        success: true,
-        data: await finalize(resultRow as TSelect, appContext, config, c, "detail", tenancy)
-      };
-
-      if (versionControl) {
-        const currentVersion = (resultRow as any)?.[versionControl.field];
-        if (currentVersion !== undefined && currentVersion !== null) {
-          const etag = buildVersionEtag(currentVersion);
-          c.header("ETag", etag);
-
-          const ifNoneMatch = c.req.header("If-None-Match") || c.req.header("if-none-match");
-          if (isNotModified(ifNoneMatch, currentVersion)) {
-            return c.body(null, 304);
-          }
-        }
-      }
-
-      if (cacheKey) {
-        await globalConfig!.cache!.set(cacheKey, response, config.cache?.ttl);
-      }
-
-      return c.json(response);
-    });
+    app.get("/:id", async (c) => detailResource({
+      config, globalConfig, getAdapter,
+      getContext: async (ctx) => (globalConfig?.getContext ? await globalConfig.getContext(ctx) : {}),
+      checkRateLimit, checkAccess, resolveTenancyContext, getCacheKey, resolveWith, finalize, versionControl,
+    }, c, c.req.param("id")!));
   }
 
   if (config.slugs) {
     for (const slugField of config.slugs) {
-      app.get(`/${slugField}/:value`, async (c) => {
-        const adapter = getAdapter(c);
-        const appContext = (globalConfig?.getContext ? await globalConfig.getContext(c) : {}) as AppContext;
-        await checkRateLimit(c, appContext);
-        const value = c.req.param("value");
-        
-        const tenancy = await resolveTenancyContext(c, appContext, adapter);
-
-        // Cache Check
-        const cacheKey = getCacheKey(c, `detail:${slugField}`, value, appContext, tenancy.tenantVal, tenancy.isBypassed);
-        if (cacheKey) {
-          const cached = await globalConfig!.cache!.get(cacheKey);
-          if (cached) return c.json(cached);
-        }
-
-        if (config.hooks?.beforeFetch) {
-          await config.hooks.beforeFetch(c, { detailId: value, slug: slugField }, appContext);
-        }
-
-        const withTree = resolveWith("slug");
-        const queryKey = config.queryKey ?? config.name;
-
-        const row = await adapter.findFirst(config.table, {
-          where: (cols: any, ops: any) => {
-            const { and, eq, isNull } = ops;
-            const conditions = [eq(cols[slugField], value)];
-            
-            if (tenancy.tenantCondition) {
-              conditions.push(tenancy.tenantCondition);
-            }
-
-            if (config.softDelete) {
-              conditions.push(isNull(cols[config.softDelete]));
-            }
-
-            if (config.scope) {
-              const scoped = config.scope(cols, ops, appContext);
-              if (scoped) conditions.push(scoped);
-            }
-
-            return conditions.length > 1 ? and(...conditions) : conditions[0];
-          },
-          with: withTree,
-          queryKey
-        });
-
-        if (!row) throw ApiError.notFound();
-
-        await checkAccess(appContext, "detail", row);
-
-        let resultRow: any = row;
-        if (config.hooks?.afterFetch) {
-          const after = await config.hooks.afterFetch([row], c, appContext);
-          if (after && after.length > 0) {
-            resultRow = after[0];
-          }
-        }
-
-        const response = {
-          success: true,
-          data: await finalize(resultRow as TSelect, appContext, config, c, "detail", tenancy)
-        };
-
-        if (versionControl) {
-          const currentVersion = (resultRow as any)?.[versionControl.field];
-          if (currentVersion !== undefined && currentVersion !== null) {
-            const etag = buildVersionEtag(currentVersion);
-            c.header("ETag", etag);
-
-            const ifNoneMatch = c.req.header("If-None-Match") || c.req.header("if-none-match");
-            if (isNotModified(ifNoneMatch, currentVersion)) {
-              return c.body(null, 304);
-            }
-          }
-        }
-
-        if (cacheKey) {
-          await globalConfig!.cache!.set(cacheKey, response, config.cache?.ttl);
-        }
-
-        return c.json(response);
-      });
+      app.get(`/${slugField}/:value`, async (c) => slugResource({
+        config, globalConfig, getAdapter,
+        getContext: async (ctx) => (globalConfig?.getContext ? await globalConfig.getContext(ctx) : {}),
+        checkRateLimit, checkAccess, resolveTenancyContext, getCacheKey, resolveWith, finalize, versionControl,
+      }, c, slugField, c.req.param("value")));
     }
   }
-
   if (methods.has("create")) {
     app.post("/", async (c) => {
       const adapter = getAdapter(c);
