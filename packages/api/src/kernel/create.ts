@@ -15,7 +15,7 @@ import { resolveValidators, validateWith } from "../core/validation.js";
 export async function createResource(deps: any, c: any) {
   const {
     config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess,
-    resolveTenancyContext, buildRecordPredicate, processUploads, sanitizeWritePayload,
+    resolveTenancyContext, processUploads, sanitizeWritePayload,
     runWriteValidation, generateSeriesNumber, getTimestampFields,
     shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry, getOutboxFeatures,
     shouldAuditAction, resolveActorId, dispatchAudit, auditConfigObj,

@@ -16,7 +16,6 @@ import {
 import { ApiOptions, OpenApiDocsConfig, ResourceApp, ApiApp, ExtractVersion, InferSelect, InferInsert } from "../types.js";
 import { DatabaseStrategy } from "../adapters/base.js";
 import {
-  resolveValidators,
   validateWith,
 } from "./validation.js";
 import { parseLimit } from "../kernel/pagination.js";
@@ -42,6 +41,7 @@ import { updateResource } from "../kernel/update.js";
 import { aggregateResources } from "../kernel/aggregate.js";
 import { syncDownstreamResource } from "../kernel/sync-downstream.js";
 import { mountRealtimeEvents } from "../http/events.js";
+import { mountImportRoutes } from "../kernel/import.js";
 import { generateSeriesNumber as generateSeriesNumberImpl } from "../kernel/naming-series.js";
 import { createUploadProcessor } from "../kernel/uploads.js";
 import { createProjector } from "../kernel/projection.js";
@@ -575,56 +575,6 @@ export function defineResource<
     }, c));
   }
 
-
-function buildDateBucketSql(
-  dialect: "postgresql" | "mysql" | "sqlite",
-  sqlTag: any,
-  column: any,
-  interval: "year" | "month" | "day" | "week" | "hour"
-) {
-  if (dialect === "postgresql") {
-    switch (interval) {
-      case "year":
-        return sqlTag`to_char(${column}, 'YYYY')`;
-      case "month":
-        return sqlTag`to_char(${column}, 'YYYY-MM')`;
-      case "day":
-        return sqlTag`to_char(${column}, 'YYYY-MM-DD')`;
-      case "week":
-        return sqlTag`to_char(${column}, 'IYYY-IW')`;
-      case "hour":
-        return sqlTag`to_char(${column}, 'YYYY-MM-DD HH24:00')`;
-    }
-  } else if (dialect === "mysql") {
-    switch (interval) {
-      case "year":
-        return sqlTag`DATE_FORMAT(${column}, '%Y')`;
-      case "month":
-        return sqlTag`DATE_FORMAT(${column}, '%Y-%m')`;
-      case "day":
-        return sqlTag`DATE_FORMAT(${column}, '%Y-%m-%d')`;
-      case "week":
-        return sqlTag`DATE_FORMAT(${column}, '%Y-u%u')`;
-      case "hour":
-        return sqlTag`DATE_FORMAT(${column}, '%Y-%m-%d %H:00')`;
-    }
-  } else {
-    // sqlite
-    switch (interval) {
-      case "year":
-        return sqlTag`strftime('%Y', ${column})`;
-      case "month":
-        return sqlTag`strftime('%Y-%m', ${column})`;
-      case "day":
-        return sqlTag`strftime('%Y-%m-%d', ${column})`;
-      case "week":
-        return sqlTag`strftime('%Y-W%W', ${column})`;
-      case "hour":
-        return sqlTag`strftime('%Y-%m-%d %H:00', ${column})`;
-    }
-  }
-}
-
   const isAggregateEnabled = methods.has("aggregate") || Boolean(config.aggregate);
   if (isAggregateEnabled) {
     const handleAggregate = (c: any) => aggregateResources({
@@ -720,113 +670,14 @@ function buildDateBucketSql(
   }
 
   // Import Engine
-  if (config.import && (methods.has("import-preview") || methods.has("import-execute") || methods.has("import-template"))) {
-    // Import execution lives in @honocube/import (RFC 0003 Phase 3.7): the
-    // kernel keeps only these thin routes and hands the feature everything
-    // kernel-owned (adapters, transactions, tenancy, search sync).
-    const findImportFeature = (): Feature | undefined => {
-      const all = new Set<Feature>([
-        ...((globalConfig?.features as Feature[] | undefined) ?? []),
-        ...(((config as any).features as Feature[] | undefined) ?? []),
-      ]);
-      for (const f of all) {
-        if (typeof f.importExecutor === "function") return f;
-      }
-      return undefined;
-    };
-
-    const importCtx = (c: any, isPreview: boolean) => ({
-      c,
-      isPreview,
-      config,
-      getAdapter,
-      getContext: async (cc: any) =>
-        (globalConfig?.getContext ? await globalConfig.getContext(cc) : {}) as any,
-      checkRateLimit: (cc: any, appContext: any) => checkRateLimit(cc, appContext),
-      checkAccess,
-      resolveTenancy: (cc: any, appContext: any, adapter: any) =>
-        resolveTenancyContext(cc, appContext, adapter),
-      runTransaction: (cc: any, fn: any) => runTransaction(cc, fn),
-      sanitizeWritePayload,
-      resolveValidators,
-      buildConstraintConditions,
-      emitEvent,
-      generateSeriesNumber,
-      getTimestampFields,
-      invalidateCache,
-      occFailedError,
-      resolveStrategy,
-      syncRelations,
-      validateWith,
-      versionControl,
-      syncSearch: async (action: any, record: any, tx: any) => {
-        if (config.search?.virtualTable?.sync === "hooks") {
-          await syncVirtualTableRecord(
-            action,
-            record,
-            config.search.virtualTable,
-            (config.search.fields || []) as string[],
-            tx
-          );
-        }
-      },
-      ApiError,
-    });
-
-    const handleImport = async (c: any, isPreview: boolean) => {
-      const feature = findImportFeature();
-      if (!feature?.importExecutor) {
-        throw new ApiError(
-          501,
-          "NO_IMPORT_EXECUTOR",
-          "Import requires an import feature (e.g. createImportFeature from @honocube/import)."
-        );
-      }
-      return feature.importExecutor(importCtx(c, isPreview) as any);
-    };
-
-    if (methods.has("import-preview")) {
-      app.post("/import/preview", (c) => handleImport(c, true));
-    }
-    if (methods.has("import-execute")) {
-      app.post("/import/execute", (c) => handleImport(c, false));
-    }
-    if (methods.has("import-preview") || methods.has("import-execute") || methods.has("import-template")) {
-      app.get("/import/template", async (c) => {
-        const feature = findImportFeature();
-        if (!feature?.importTemplate) {
-          throw new ApiError(
-            501,
-            "NO_IMPORT_EXECUTOR",
-            "Import templates require an import feature (e.g. createImportFeature from @honocube/import)."
-          );
-        }
-        const result = await feature.importTemplate({
-          c,
-          config,
-          format: c.req.query("format") || "csv",
-          withSample: c.req.query("sample") !== "false",
-          getAdapter,
-          getContext: async (cc: any) =>
-            (globalConfig?.getContext ? await globalConfig.getContext(cc) : {}) as any,
-          checkRateLimit: (cc: any, appContext: any) => checkRateLimit(cc, appContext),
-          checkAccess,
-          getTimestampFields,
-          versionControl,
-          methods,
-          ApiError,
-        } as any);
-
-        if (result?.kind === "json") {
-          return c.json({ fields: result.fields, sample: result.sample });
-        }
-        return c.text(result.csv, 200, {
-          "Content-Type": "text/csv; charset=utf-8",
-          "Content-Disposition": `attachment; filename="${result.filename}"`,
-        });
-      });
-    }
-  }
+  mountImportRoutes(app, {
+    config, globalConfig, getAdapter,
+    getContext: async (ctx: any) => (globalConfig?.getContext ? await globalConfig.getContext(ctx) : {}), checkRateLimit, checkAccess,
+    resolveTenancyContext, buildConstraintConditions, runTransaction,
+    sanitizeWritePayload, emitEvent, generateSeriesNumber, getTimestampFields,
+    invalidateCache, occFailedError, resolveStrategy, syncRelations,
+    validateWith, versionControl, methods,
+  });
   // Custom Actions
   if (config.actions) {
     for (const action of config.actions) {
