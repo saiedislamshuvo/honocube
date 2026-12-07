@@ -1,5 +1,5 @@
 import { Hono, Context } from "hono";
-import { ResourceConfig, AppConfig, IdempotencyStorage, EventBusSubscriptionFilter } from "../types.js";
+import { ResourceConfig, AppConfig, IdempotencyStorage } from "../types.js";
 import {
   occFailedError,
 } from "../utils/occ.js";
@@ -7,20 +7,17 @@ import { ApiError, errorBody, ValidationError } from "../utils/errors.js";
 import { createMemoryIdempotencyStorage, computeFingerprint } from "../utils/idempotency.js";
 import { createMemoryRateLimitStore } from "../utils/rate-limit.js";
 import { createServicePolicies } from "../infra/services.js";
-import { generateOpenApiSpec, renderScalarDocsHtml } from "../utils/openapi.js";
 import { createEventBus } from "../realtime/event-bus.js";
-import type { Feature } from "@honocube/contracts";
 import {
   syncVirtualTableRecord,
 } from "../search/engine.js";
-import { ApiOptions, OpenApiDocsConfig, ResourceApp, ApiApp, ExtractVersion, InferSelect, InferInsert } from "../types.js";
+import { ApiOptions, ResourceApp, ApiApp, ExtractVersion, InferSelect, InferInsert } from "../types.js";
 import { DatabaseStrategy } from "../adapters/base.js";
 import {
   validateWith,
 } from "./validation.js";
 import { parseLimit } from "../kernel/pagination.js";
 import { isDefaultNotFound } from "../kernel/guards.js";
-import { realtimeStreamResponse } from "../events/stream.js";
 import { createRealtimePolicy } from "../http/realtime.js";
 import { createAuditSeams } from "../extensions/audit.js";
 import { createTenancyResolver } from "../tenancy/index.js";
@@ -43,6 +40,7 @@ import { syncDownstreamResource } from "../kernel/sync-downstream.js";
 import { mountRealtimeEvents } from "../http/events.js";
 import { mountImportRoutes } from "../kernel/import.js";
 import { mountCustomActions } from "../kernel/actions.js";
+import { buildApi } from "../http/api-builder.js";
 import { generateSeriesNumber as generateSeriesNumberImpl } from "../kernel/naming-series.js";
 import { createUploadProcessor } from "../kernel/uploads.js";
 import { createProjector } from "../kernel/projection.js";
@@ -747,7 +745,6 @@ export function defineResource<
   (app as any)[RESOURCE_CONFIG] = config;
   return app as any as ResourceApp<Env, TSelect, TInsert>;
 }
-
 export function defineApi<
   Env extends Record<string, unknown> = Record<string, unknown>,
   TResources extends Record<string, Hono<any, any, any>> = Record<string, Hono<any, any, any>>,
@@ -757,215 +754,9 @@ export function defineApi<
   versionOrOptions?: V,
   globalConfig?: AppConfig<Env, any>
 ): ApiApp<Env, TResources, ExtractVersion<V>> {
-  const globalMiddleware = [...(globalConfig?.middleware ?? [])];
-  const contextSetter = async (c: Context, next: () => Promise<void>) => {
-    if (globalConfig?.getContext && (c as any).get?.("appContext") === undefined) {
-      (c as any).set("appContext", await globalConfig.getContext(c));
-    }
-    await next();
-  };
-
-  let version: string | undefined;
-  let docsConfig: OpenApiDocsConfig | undefined;
-
-  if (typeof versionOrOptions === "string") {
-    version = versionOrOptions;
-  } else if (versionOrOptions && typeof versionOrOptions === "object") {
-    version = versionOrOptions.version;
-    if (typeof versionOrOptions.docs === "object") {
-      docsConfig = { enabled: true, ...versionOrOptions.docs };
-    } else if (versionOrOptions.docs === true) {
-      docsConfig = { enabled: true };
-    }
-  }
-
-  const api = new Hono<{ Bindings: Env }>();
-  
-  for (const [path, resourceApp] of Object.entries(resources)) {
-    api.route(`/${path}`, resourceApp);
-  }
-
-  // OpenAPI & Scalar Documentation Engine (Lazy Evaluation)
-  if (docsConfig && docsConfig.enabled !== false) {
-    const docsPath = (docsConfig.path || "/docs").replace(/\/+$/, "");
-    const specPath = (docsConfig.specPath || "/openapi.json").replace(/\/+$/, "");
-
-    let cachedSpec: Record<string, any> | null = null;
-    const getSpec = () => {
-      if (!cachedSpec) {
-        cachedSpec = generateOpenApiSpec(resources, {
-          title: docsConfig?.title || "HonoCube API",
-          version: docsConfig?.version || version || "2.0.2",
-          description: docsConfig?.description,
-          include: docsConfig?.include,
-        });
-      }
-      return cachedSpec;
-    };
-
-    // Global docs routes run the same app middleware and context resolution
-    // as resources, so schema discovery is not left unprotected.
-    api.use(specPath, ...globalMiddleware, contextSetter);
-    api.use(docsPath, ...globalMiddleware, contextSetter);
-
-    // Serve raw OpenAPI 3.1 JSON spec
-    api.get(specPath, (c) => {
-      return c.json(getSpec());
-    });
-
-    // Serve interactive Scalar Documentation UI
-    api.get(docsPath, (c) => {
-      const fullSpecUrl = docsConfig?.specUrl || (version ? `/${version}${specPath}` : specPath);
-      return c.html(renderScalarDocsHtml(fullSpecUrl, docsConfig?.title || "HonoCube API Documentation"));
-    });
-  }
-
-  // Realtime Global Event Stream (SSE)
-  const eventBus: any = (versionOrOptions as any)?.eventBus;
-  if (eventBus) {
-    (api as any).eventBus = eventBus;
-    (api as any).broadcast = (event: any) => eventBus.publish(event);
-
-    api.get("/events", async (c) => {
-      const resourcesQuery = c.req.query("resources") || c.req.query("resource");
-      const typesQuery = c.req.query("types") || c.req.query("type");
-      if (c.req.query("tenantId") !== undefined) {
-        return c.json(errorBody(new ApiError(400, "INVALID_TENANT_FILTER", "Event stream tenants are resolved by resource middleware, not query parameters.")), 400);
-      }
-
-      const resourcesFilter = resourcesQuery
-        ? new Set(resourcesQuery.split(",").map((s: string) => s.trim()).filter(Boolean))
-        : undefined;
-      const typesFilter = typesQuery ? typesQuery.split(",").map((s: string) => s.trim()) : undefined;
-      const systemRequest = resourcesFilter?.has("system") ?? false;
-      const isPublicResource = (resourceApp: any) => {
-        const config = resourceApp[RESOURCE_CONFIG];
-        return config.tenancy === false || (typeof config.tenancy === "object" && config.tenancy.skip === true);
-      };
-      const selected = Object.entries(resources).filter(([path, resourceApp]) => {
-        const config = (resourceApp as any)[RESOURCE_CONFIG];
-        if (!config) return false;
-        const enabled = config.realtime !== false &&
-          (typeof config.realtime === "object" ? config.realtime.enabled !== false : true);
-        return enabled && (!resourcesFilter || resourcesFilter.has(path) || resourcesFilter.has(config.name) ||
-          (systemRequest && isPublicResource(resourceApp)));
-      });
-      if (selected.length === 0) {
-        return c.json(errorBody(new ApiError(404, "NOT_FOUND", "No realtime-enabled resources match this event stream.")), 404);
-      }
-
-      const filters: EventBusSubscriptionFilter[] = [];
-      const systemRequired = !selected.every(([, resourceApp]) => isPublicResource(resourceApp));
-      for (const [, resourceApp] of selected) {
-        const filter = await (resourceApp as any)[REALTIME_POLICY](c);
-        if (!filter) return c.res;
-        filters.push(filter);
-      }
-
-      // Custom system events inherit a resource boundary, never a client
-      // header/query. Without configured tenancy the API is public by design.
-      if (systemRequest && systemRequired) {
-        const first = filters[0]!;
-        if (!filters.every((filter) => JSON.stringify({ tenantId: filter.tenantId, tenantIds: filter.tenantIds }) ===
-          JSON.stringify({ tenantId: first.tenantId, tenantIds: first.tenantIds }))) {
-          return c.json(errorBody(new ApiError(403, "FORBIDDEN", "A custom system stream requires a shared authorized tenant scope.")), 403);
-        }
-      }
-
-      return realtimeStreamResponse(c, (send) => {
-        const deliver = (event: any) => {
-          if (event.resource !== "system" || systemRequest) {
-            if (!typesFilter || typesFilter.includes("*") || typesFilter.includes(event.type)) send(event);
-          }
-        };
-        const subscriptions = filters.map((filter) => eventBus.subscribe(filter, deliver));
-        if (systemRequest) {
-          subscriptions.push(eventBus.subscribe({ ...filters[0]!, resource: "system" }, deliver));
-        }
-        return () => subscriptions.forEach((unsubscribe) => unsubscribe());
-      });
-    });
-  }
-
-  // Shared guard for framework-admin routes: every admin route runs the
-  // feature's `authorize` hook when one is configured (RFC 0003 Phase 1.9).
-  const adminGuard = (
-    featureConfig:
-      | { authorize?: (c: any, appContext: any) => boolean | Promise<boolean> }
-      | undefined,
-    label: string
-  ) => {
-    return async (c: Context, next: () => Promise<void>): Promise<Response | void> => {
-      if (featureConfig?.authorize) {
-        const appContext = (c as any).get?.("appContext") || {};
-        const ok = await featureConfig.authorize(c, appContext);
-        if (!ok) {
-          return c.json({ error: `Unauthorized to manage ${label}.` }, 403);
-        }
-      }
-      await next();
-    };
-  };
-
-  // Feature mount seam (RFC 0003 Phase 3): optional packages register their
-  // routes and sinks here. Nothing is mounted unless a feature is passed
-  // (createApp forwards `features` through its defineApi options).
-  const features: Feature[] = (versionOrOptions as any)?.features ?? [];
-  // Feature routes receive the same global middleware and request context as
-  // resource routes. The wrapper prepends them to each route a feature
-  // registers, without touching resource sub-apps (which already run it).
-  const guardedApp: any = Object.create(api);
-  for (const method of ["get", "post", "put", "patch", "delete", "all"]) {
-    const original = (api as any)[method].bind(api);
-    guardedApp[method] = (path: any, ...handlers: any[]) => {
-      if (typeof path === "string" && handlers.length > 0) {
-        return original(path, ...globalMiddleware, contextSetter, ...handlers);
-      }
-      return original(path, ...handlers);
-    };
-  }
-  const originalOn = (api as any).on.bind(api);
-  guardedApp.on = (method: any, path: any, ...handlers: any[]) => {
-    if (handlers.length > 0) {
-      return originalOn(method, path, ...globalMiddleware, contextSetter, ...handlers);
-    }
-    return originalOn(method, path, ...handlers);
-  };
-
-  for (const feature of features) {
-    feature.register({
-      app: guardedApp,
-      eventBus,
-      resources: resources as Record<string, any>,
-    });
-  }
-  if (features.length > 0) {
-    // Make the sinks visible to resources built standalone (the same
-    // call-time config lookup the old audit manager used).
-    for (const resourceApp of Object.values(resources)) {
-      const resConfig = (resourceApp as any)[RESOURCE_CONFIG];
-      if (resConfig) {
-        (resConfig as any).features = [
-          ...(((resConfig as any).features as Feature[] | undefined) ?? []),
-          ...features,
-        ];
-      }
-    }
-  }
-
-  const apiConfig = { resources, version };
-
-  if (version) {
-    const versionedApi = new Hono<{ Bindings: Env }>();
-    versionedApi.route(`/${version}`, api);
-    (versionedApi as any)[API_CONFIG] = apiConfig;
-    if (eventBus) {
-      (versionedApi as any).eventBus = eventBus;
-      (versionedApi as any).broadcast = (api as any).broadcast;
-    }
-    return versionedApi as any;
-  }
-  
-  (api as any)[API_CONFIG] = apiConfig;
-  return api as any;
+  return buildApi(resources, versionOrOptions, globalConfig, {
+    resourceConfig: RESOURCE_CONFIG,
+    apiConfig: API_CONFIG,
+    realtimePolicy: REALTIME_POLICY,
+  });
 }
