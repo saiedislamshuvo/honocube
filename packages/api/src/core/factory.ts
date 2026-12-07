@@ -26,7 +26,7 @@ import {
   syncVirtualTableRecord,
 } from "../search/engine.js";
 import { ApiOptions, OpenApiDocsConfig, ResourceApp, ApiApp, ExtractVersion, InferSelect, InferInsert } from "../types.js";
-import { DatabaseAdapter, DatabaseStrategy } from "../adapters/base.js";
+import { DatabaseStrategy } from "../adapters/base.js";
 import {
   parseBatchDeleteBody,
   parseBatchUpdateBody,
@@ -42,6 +42,7 @@ import { createRealtimePolicy } from "../http/realtime.js";
 import { computeFieldDiff, sanitizeAuditSnapshot } from "../extensions/audit-helpers.js";
 import { createAuditSeams } from "../extensions/audit.js";
 import { createTenancyResolver } from "../tenancy/index.js";
+import { createAdapterResolver, createStrategyResolver, createTransactionRunner, DEFAULT_STRATEGY as DEFAULT_STRATEGY_IMPL } from "../data/execution.js";
 import { createPolicyEnforcer } from "../policy/index.js";
 import { createEventPublisher } from "../events/publisher.js";
 import { getTimestampFieldsFor } from "../kernel/timestamps.js";
@@ -57,7 +58,7 @@ import { assertPivotTenancy, prepareRelationChild, syncRelations } from "../kern
  * This is the single source of truth for the default — `createApp` and every
  * strategy-reading call site read it from here.
  */
-export const DEFAULT_STRATEGY: DatabaseStrategy = "batch";
+export const DEFAULT_STRATEGY: DatabaseStrategy = DEFAULT_STRATEGY_IMPL;
 
 /**
  * Whether a value is something the framework recurses into.
@@ -166,15 +167,8 @@ export function defineResource<
   globalConfig?: AppConfig<Env, AppContext>
 ): ResourceApp<Env, TSelect, TInsert> {
   const app = new Hono<{ Bindings: Env }>();
-  
-  const getAdapter = (c: Context<{ Bindings: Env }>) => {
-    const adapter = config.adapter ?? globalConfig?.adapter;
-    if (!adapter) {
-      throw ApiError.internal(`Adapter not found for resource: ${config.name}. Ensure it is provided in defineResource or createApp.`);
-    }
-    return typeof adapter === 'function' ? adapter(c) : adapter;
-  };
 
+  const getAdapter = createAdapterResolver(globalConfig, config);
   const versionControl: { field: string; strategy: "optimistic" } | undefined =
     config.versionControl === true
       ? { field: "version", strategy: "optimistic" }
@@ -283,38 +277,7 @@ export function defineResource<
       }
     }
   };
-
-  /**
-   * Resolves the execution strategy to use for a request.
-   *
-   * The `batch` strategy requires the underlying driver to expose
-   * `db.batch()`. Only some Drizzle drivers do — `d1`, `libsql`, `neon-http`
-   * and `sqlite-proxy` do; `postgres-js`, `node-postgres`, `mysql2` and
-   * `better-sqlite3` do not. On those drivers `tx.batch` is undefined and
-   * calling it throws "tx.batch is not a function", so a request would fail
-   * with a 500.
-   *
-   * When the driver cannot batch, we fall back to `transaction`, which is
-   * atomic on every driver that supports transactions. This keeps the
-   * "all or nothing" guarantee that `batch` provides rather than silently
-   * degrading to non-atomic sequential writes.
-   *
-   * Adapters that do not implement `supportsBatch()` are assumed to support
-   * batching, because `batch()` is a required member of the adapter
-   * interface.
-   */
-  const resolveStrategy = (
-    adapter: DatabaseAdapter<TTable, TSelect, TInsert>,
-    requested?: DatabaseStrategy
-  ): DatabaseStrategy => {
-    const strategy = requested ?? globalConfig?.strategy ?? DEFAULT_STRATEGY;
-    if (strategy !== "batch") return strategy;
-
-    if (adapter.supportsBatch && !adapter.supportsBatch()) {
-      return "transaction";
-    }
-    return "batch";
-  };
+  const resolveStrategy = createStrategyResolver(globalConfig);
 
   // Apply Global App Middleware
   if (globalConfig?.middleware) {
@@ -1049,24 +1012,7 @@ export function defineResource<
     });
   }
 
-  const runTransaction = async <T>(
-    c: Context,
-    cb: (tx: DatabaseAdapter<TTable, TSelect, TInsert>) => Promise<T>,
-    forceTransaction = false
-  ): Promise<T> => {
-    const adapter = getAdapter(c) as DatabaseAdapter<TTable, TSelect, TInsert>;
-    const strategy = resolveStrategy(adapter);
-
-    if (strategy === "transaction" || forceTransaction) {
-      return await adapter.transaction(cb);
-    } else if (strategy === "none" || strategy === "batch") {
-      // For batch, we don't wrap in a transaction here because the inner logic
-      // will call tx.batch() which handles atomicity.
-      return await cb(adapter);
-    } else {
-      return await adapter.transaction(cb);
-    }
-  };
+  const runTransaction = createTransactionRunner(getAdapter, resolveStrategy);
 
   if (methods.has("batch-update")) {
     app.patch("/batch-update", async (c) => {
