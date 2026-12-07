@@ -42,6 +42,7 @@ import { aggregateResources } from "../kernel/aggregate.js";
 import { syncDownstreamResource } from "../kernel/sync-downstream.js";
 import { mountRealtimeEvents } from "../http/events.js";
 import { mountImportRoutes } from "../kernel/import.js";
+import { mountCustomActions } from "../kernel/actions.js";
 import { generateSeriesNumber as generateSeriesNumberImpl } from "../kernel/naming-series.js";
 import { createUploadProcessor } from "../kernel/uploads.js";
 import { createProjector } from "../kernel/projection.js";
@@ -679,26 +680,7 @@ export function defineResource<
     validateWith, versionControl, methods,
   });
   // Custom Actions
-  if (config.actions) {
-    for (const action of config.actions) {
-      app[action.method](action.path, async (c) => {
-        // Resolve the adapter early, so a missing one is reported before any
-        // work is done.
-        getAdapter(c);
-      const appContext = (globalConfig?.getContext ? await globalConfig.getContext(c) : {}) as AppContext;
-        await checkRateLimit(c, appContext);
-        let validatedData = undefined;
-
-        if (action.validator) {
-          const body = await c.req.json();
-          validatedData = await validateWith(action.validator, body);
-        }
-
-        const result = await action.handler(c, appContext, validatedData);
-        return c.json({ success: true, data: result });
-      });
-    }
-  }
+  mountCustomActions(app, { config, globalConfig, getAdapter, checkRateLimit });
 
   /**
    * Answers a request that no route of this resource handled.
