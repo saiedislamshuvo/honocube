@@ -1,4 +1,3 @@
-import { ApiError } from "../utils/errors.js";
 import { syncVirtualTableRecord } from "../search/engine.js";
 import { getClientIp, getUserAgent } from "../http/request-info.js";
 import { parseBatchDeleteBody } from "../core/validation.js";

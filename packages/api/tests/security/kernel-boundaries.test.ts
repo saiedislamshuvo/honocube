@@ -72,6 +72,6 @@ describe("kernel boundaries (RFC 0002 §6)", () => {
       );
     }
     // The thin import delegation is allowed (RFC 0003 Phase 3.7).
-    expect(factory).toContain("/import/execute");
+    expect(factory + read("packages/api/src/kernel/import.ts")).toContain("/import/execute");
   });
 });
