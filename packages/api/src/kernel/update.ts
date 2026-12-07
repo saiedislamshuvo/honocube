@@ -4,6 +4,7 @@ import { computeFieldDiff, sanitizeAuditSnapshot } from "../extensions/audit-hel
 import { syncVirtualTableRecord } from "../search/engine.js";
 import { prepareRelationChild, assertPivotTenancy, syncRelations } from "./relations.js";
 import { resolveValidators, validateWith } from "../core/validation.js";
+import { evaluateWorkflowUpdate, type WorkflowEvaluation } from "../policy/workflow-update.js";
 import {
   parseIfMatchToken,
   versionsMatch,
@@ -89,197 +90,15 @@ export async function updateResource(deps: any, c: any) {
   body = await sanitizeWritePayload(body, appContext, existingRecord);
   await runWriteValidation(body, "update");
 
-  let workflowAfterHook: (() => Promise<void>) | null = null;
-  let workflowMatchingTransition: any = null;
-  let workflowCurrentState: string | undefined;
-  let workflowTargetState: string | undefined;
-  let isWorkflowTransitionAttempted = false;
+  const evaluation: WorkflowEvaluation = await evaluateWorkflowUpdate(
+    globalConfig, config, existingRecord, body, appContext, adapter, c, undefined,
+  );
+  const workflowMatchingTransition = evaluation.matchingTransition ?? null;
+  const workflowCurrentState = evaluation.currentState;
+  const workflowTargetState = evaluation.targetState;
+  const isWorkflowTransitionAttempted = evaluation.isTransitionAttempted;
+  const workflowAfterHook = evaluation.afterTransition ?? null;
 
-  // Document Workflow: Enforce state transitions & per-state field locks
-  if (config.workflow) {
-    const statusField = config.workflow.field ?? "status";
-    const initialStatus = config.workflow.initial ?? "draft";
-    const currentState = existingRecord[statusField] ?? initialStatus;
-    const targetState = body[statusField];
-    const isTransitionAttempted = targetState !== undefined && targetState !== currentState;
-
-    workflowCurrentState = currentState;
-    workflowTargetState = targetState;
-    isWorkflowTransitionAttempted = isTransitionAttempted;
-
-    const stateConfig = config.workflow.states?.[currentState];
-    const defaultEditableStates = config.workflow.editableStates ?? [initialStatus];
-    const isStateFullyEditable = stateConfig ? (stateConfig.editable === true) : defaultEditableStates.includes(currentState);
-
-    if (stateConfig?.roles) {
-      // State-level roles are resolved through the policy enforcer in deps' checkAccess;
-      // here we preserve the inline guard from the original handler.
-      const getUserRoles = deps.getUserRoles;
-      const userRoles = await getUserRoles(appContext);
-      const hasRole = userRoles.some((r: string) => stateConfig.roles!.includes(r));
-      if (!hasRole) {
-        throw new ApiError(403, "WORKFLOW_FORBIDDEN", `Not authorized to modify documents in state '${currentState}'.`);
-      }
-    }
-
-    if (!isTransitionAttempted) {
-      if (!isStateFullyEditable) {
-        const allowedFields = stateConfig?.allowFields ?? [];
-        const fieldsAttempted = Object.keys(body).filter(k => k !== statusField);
-        if (allowedFields.length === 0) {
-          throw new ApiError(403, "WORKFLOW_LOCKED", `Document in state '${currentState}' is locked and cannot be modified.`);
-        }
-        for (const f of fieldsAttempted) {
-          if (!allowedFields.includes(f)) {
-            if (config.fieldViolationStrategy === "reject") {
-              throw new ApiError(403, "FIELD_FORBIDDEN", `Field '${f}' cannot be modified while document is in state '${currentState}'.`);
-            } else {
-              delete body[f];
-            }
-          }
-        }
-      }
-    } else {
-      const matchingTransition = config.workflow.transitions.find((t: any) => {
-        if (t.to !== targetState) return false;
-        if (t.from === "*") return true;
-        if (Array.isArray(t.from)) return t.from.includes(currentState);
-        return t.from === currentState;
-      });
-
-      if (!matchingTransition) {
-        throw new ApiError(400, "INVALID_TRANSITION", `Cannot transition document from '${currentState}' to '${targetState}'.`);
-      }
-
-      workflowMatchingTransition = matchingTransition;
-
-      if (matchingTransition.roles) {
-        const userRoles = await deps.getUserRoles(appContext);
-        const hasRole = userRoles.some((r: string) => matchingTransition.roles!.includes(r));
-        if (!hasRole) {
-          throw new ApiError(403, "FORBIDDEN", `Not authorized to execute transition to '${targetState}'.`);
-        }
-      }
-
-      if (matchingTransition.permission && globalConfig?.auth?.can) {
-        const hasPerm = await globalConfig.auth.can(appContext, matchingTransition.permission, existingRecord);
-        if (!hasPerm) {
-          throw new ApiError(403, "FORBIDDEN", `Permission '${matchingTransition.permission}' required to transition to '${targetState}'.`);
-        }
-      }
-
-      if (matchingTransition.guard) {
-        const isAllowed = await matchingTransition.guard(appContext, existingRecord);
-        if (!isAllowed) {
-          throw new ApiError(403, "TRANSITION_GUARD_FAILED", `Transition to '${targetState}' is not permitted by guard condition.`);
-        }
-      }
-
-      // Check declarative child requirements (requireChildren)
-      if (matchingTransition.requireChildren && matchingTransition.requireChildren.length > 0) {
-        for (const req of matchingTransition.requireChildren) {
-          const rel = config.relations?.many?.find((r: any) => r.name === req.relation);
-          if (!rel) {
-            throw new ApiError(500, "CONFIG_ERROR", `Relation '${req.relation}' not found in resource '${config.name}' relations.many.`);
-          }
-          const children: any[] = await adapter.findMany(rel.table, {
-            where: (cols: any, { eq }: any) => eq(cols[rel.foreignKey], id),
-          }) as any[];
-
-          if (req.minCount !== undefined && children.length < req.minCount) {
-            throw new ApiError(
-              400,
-              "WORKFLOW_REQUIREMENT_FAILED",
-              `Transition to '${targetState}' requires at least ${req.minCount} '${req.relation}' (found ${children.length}).`,
-              { relation: req.relation, requiredMin: req.minCount, actual: children.length }
-            );
-          }
-
-          if (req.maxCount !== undefined && children.length > req.maxCount) {
-            throw new ApiError(
-              400,
-              "WORKFLOW_REQUIREMENT_FAILED",
-              `Transition to '${targetState}' allows at most ${req.maxCount} '${req.relation}' (found ${children.length}).`,
-              { relation: req.relation, requiredMax: req.maxCount, actual: children.length }
-            );
-          }
-
-          if (req.match) {
-            for (const child of children) {
-              for (const [matchKey, expectedVal] of Object.entries(req.match)) {
-                if (child[matchKey] !== expectedVal) {
-                  throw new ApiError(
-                    400,
-                    "WORKFLOW_REQUIREMENT_FAILED",
-                    `Child '${req.relation}' item with id '${child.id}' does not match required ${matchKey}='${expectedVal}' (current: '${child[matchKey]}').`,
-                    { relation: req.relation, childId: child.id, field: matchKey, expected: expectedVal, actual: child[matchKey] }
-                  );
-                }
-              }
-            }
-          }
-
-          if (req.validate) {
-            const valResult = await req.validate(children, appContext, existingRecord);
-            if (valResult === false || typeof valResult === "string") {
-              const errorMsg = typeof valResult === "string" ? valResult : "Child validation failed.";
-              throw new ApiError(400, "WORKFLOW_REQUIREMENT_FAILED", errorMsg, { relation: req.relation });
-            }
-          }
-        }
-      }
-
-      // Check if other fields in payload are allowed in currentState
-      if (!isStateFullyEditable) {
-        const allowedFields = stateConfig?.allowFields ?? [];
-        const otherFields = Object.keys(body).filter(k => k !== statusField);
-        for (const f of otherFields) {
-          if (!allowedFields.includes(f)) {
-            if (config.fieldViolationStrategy === "reject") {
-              throw new ApiError(403, "FIELD_FORBIDDEN", `Field '${f}' cannot be modified while document is in state '${currentState}'.`);
-            } else {
-              delete body[f];
-            }
-          }
-        }
-      }
-
-      // Automatically merge transition fields (e.g. approvedBy, approvedAt)
-      if (matchingTransition.fields) {
-        const extraFields = typeof matchingTransition.fields === "function"
-          ? await matchingTransition.fields(appContext, existingRecord)
-          : matchingTransition.fields;
-        if (extraFields && typeof extraFields === "object") {
-          Object.assign(body, extraFields);
-        }
-      }
-
-      if (config.workflow.hooks?.beforeTransition) {
-        const hookRes = await config.workflow.hooks.beforeTransition(
-          { from: currentState, to: targetState, action: matchingTransition.action },
-          existingRecord,
-          c,
-          adapter,
-          appContext
-        );
-        if (hookRes && typeof hookRes === "object") {
-          Object.assign(body, hookRes);
-        }
-      }
-
-      if (config.workflow.hooks?.afterTransition) {
-        workflowAfterHook = async () => {
-          await config.workflow!.hooks!.afterTransition!(
-            { from: currentState, to: targetState, action: matchingTransition.action },
-            record,
-            c,
-            adapter,
-            appContext
-          );
-        };
-      }
-    }
-  }
 
   // Prevent tenant-hopping
   if (!tenancy.isBypassed && tenancy.isTenancyActive && tenancy.tenantField in body) {
