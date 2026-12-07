@@ -45,6 +45,7 @@ import { createTenancyResolver } from "../tenancy/index.js";
 import { createPolicyEnforcer } from "../policy/index.js";
 import { createEventPublisher } from "../events/publisher.js";
 import { getTimestampFieldsFor } from "../kernel/timestamps.js";
+import { createWithResolver } from "../kernel/with-resolver.js";
 import { generateSeriesNumber as generateSeriesNumberImpl } from "../kernel/naming-series.js";
 import { createUploadProcessor } from "../kernel/uploads.js";
 import { createProjector } from "../kernel/projection.js";
@@ -536,38 +537,7 @@ export function defineResource<
   const { resolveTenancyContext, buildConstraintConditions, buildRecordPredicate } =
     createTenancyResolver(globalConfig, config);
 
-  /**
-   * Resolves the Drizzle 'with' tree for a specific query target:
-   * - "list" for GET /
-   * - "detail" for GET /:id and mutation reloads
-   * - "slug" for GET /:slugField/:value
-   *
-   * Supports uniform `with: { author: true }`, or scoped `with: { list: false, detail: { ... }, slug: { ... } }`.
-   */
-  const resolveWith = (target: "list" | "detail" | "slug"): Record<string, any> | undefined => {
-    if (!config.with) return undefined;
-
-    const isScoped =
-      typeof config.with === "object" &&
-      ("list" in config.with || "detail" in config.with || "slug" in config.with);
-
-    if (isScoped) {
-      const scoped = config.with as any;
-      if (target === "list") {
-        return scoped.list === false ? undefined : scoped.list;
-      }
-      if (target === "slug") {
-        if (scoped.slug === false) return undefined;
-        if (scoped.slug !== undefined) return scoped.slug;
-        return scoped.detail === false ? undefined : scoped.detail;
-      }
-      if (target === "detail") {
-        return scoped.detail === false ? undefined : scoped.detail;
-      }
-    }
-
-    return config.with as Record<string, any>;
-  };
+  const resolveWith = createWithResolver(config);
 
 
 
