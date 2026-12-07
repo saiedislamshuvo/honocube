@@ -1,0 +1,120 @@
+import { ApiError } from "../utils/errors.js";
+import { enforceWorkflowRoles, stripDisallowedFields, resolveTransition } from "./workflow.js";
+import { getUserRoles } from "./roles.js";
+
+/** Outcome of evaluating a mutation against its current workflow state. */
+export interface WorkflowEvaluation {
+  currentState: string;
+  targetState?: string;
+  isTransitionAttempted: boolean;
+  matchingTransition?: any;
+  afterTransition?: () => Promise<void>;
+}
+
+/** Workflow hooks and transition requirements for a single update. */
+export async function evaluateWorkflowUpdate(
+  globalConfig: any,
+  config: any,
+  existingRecord: any,
+  body: any,
+  appContext: any,
+  adapter: any,
+  c: any,
+  record?: any,
+): Promise<WorkflowEvaluation> {
+  if (!config.workflow) {
+    return { currentState: "", targetState: undefined, isTransitionAttempted: false };
+  }
+  const statusField = config.workflow.field ?? "status";
+  const initialStatus = config.workflow.initial ?? "draft";
+  const currentState = existingRecord[statusField] ?? initialStatus;
+  const targetState = body[statusField];
+  const isTransitionAttempted = targetState !== undefined && targetState !== currentState;
+  const stateConfig = config.workflow.states?.[currentState];
+  const editableStates = config.workflow.editableStates ?? [initialStatus];
+  const isStateFullyEditable = stateConfig ? stateConfig.editable === true : editableStates.includes(currentState);
+
+  await enforceWorkflowRoles(globalConfig, stateConfig, appContext, currentState);
+  const matchingTransition = resolveTransition(config.workflow, currentState, targetState);
+  let afterTransition: (() => Promise<void>) | undefined;
+  if (!isTransitionAttempted) {
+    if (!isStateFullyEditable && (stateConfig?.allowFields ?? []).length === 0) {
+      throw new ApiError(403, "WORKFLOW_LOCKED", `Document in state '${currentState}' is locked and cannot be modified.`);
+    }
+    stripDisallowedFields(config, { ...stateConfig, currentState }, body, statusField, currentState);
+    return { currentState, targetState, isTransitionAttempted, matchingTransition: undefined, afterTransition };
+  }
+
+  if (matchingTransition.roles) {
+    const userRoles = await getUserRoles(globalConfig, appContext);
+    if (!userRoles.some((r: string) => matchingTransition.roles!.includes(r))) {
+      throw new ApiError(403, "FORBIDDEN", `Not authorized to execute transition to '${targetState}'.`);
+    }
+  }
+  if (matchingTransition.permission && globalConfig?.auth?.can) {
+    const hasPermission = await globalConfig.auth.can(appContext, matchingTransition.permission, existingRecord);
+    if (!hasPermission) {
+      throw new ApiError(403, "FORBIDDEN", `Permission '${matchingTransition.permission}' required to transition to '${targetState}'.`);
+    }
+  }
+  if (matchingTransition.guard) {
+    const isAllowed = await matchingTransition.guard(appContext, existingRecord);
+    if (!isAllowed) {
+      throw new ApiError(403, "TRANSITION_GUARD_FAILED", `Transition to '${targetState}' is not permitted by guard condition.`);
+    }
+  }
+
+  if (matchingTransition.requireChildren) {
+    for (const requirement of matchingTransition.requireChildren) {
+      const relation = config.relations?.many?.find((r: any) => r.name === requirement.relation);
+      if (!relation) throw new ApiError(500, "CONFIG_ERROR", `Relation '${requirement.relation}' not found.`);
+      const children: any[] = await adapter.findMany(relation.table, {
+        where: (cols: any, { eq }: any) => eq(cols[relation.foreignKey], c.req.param("id")),
+      });
+      if (requirement.minCount !== undefined && children.length < requirement.minCount) {
+        throw new ApiError(400, "WORKFLOW_REQUIREMENT_FAILED", `Transition requires at least ${requirement.minCount} '${requirement.relation}' (found ${children.length}).`, { relation: requirement.relation, requiredMin: requirement.minCount, actual: children.length });
+      }
+      if (requirement.maxCount !== undefined && children.length > requirement.maxCount) {
+        throw new ApiError(400, "WORKFLOW_REQUIREMENT_FAILED", `Transition allows at most ${requirement.maxCount} '${requirement.relation}' (found ${children.length}).`, { relation: requirement.relation, requiredMax: requirement.maxCount, actual: children.length });
+      }
+      if (requirement.match) {
+        for (const child of children) {
+          for (const [matchKey, expectedVal] of Object.entries(requirement.match)) {
+            if (child[matchKey] !== expectedVal) {
+              throw new ApiError(400, "WORKFLOW_REQUIREMENT_FAILED", `Child '${requirement.relation}' item does not match required ${matchKey}='${expectedVal}'.`, { relation: requirement.relation, childId: child.id, field: matchKey, expected: expectedVal, actual: child[matchKey] });
+            }
+          }
+        }
+      }
+      if (requirement.validate) {
+        const valResult = await requirement.validate(children, appContext, existingRecord);
+        if (valResult === false || typeof valResult === "string") {
+          throw new ApiError(400, "WORKFLOW_REQUIREMENT_FAILED", typeof valResult === "string" ? valResult : "Child validation failed.", { relation: requirement.relation });
+        }
+      }
+    }
+  }
+
+  stripDisallowedFields(config, { ...stateConfig, currentState }, body, statusField, currentState);
+  if (matchingTransition.fields) {
+    const extraFields = typeof matchingTransition.fields === "function"
+      ? await matchingTransition.fields(appContext, existingRecord)
+      : matchingTransition.fields;
+    if (extraFields && typeof extraFields === "object") Object.assign(body, extraFields);
+  }
+
+  if (config.workflow.hooks?.beforeTransition) {
+    const hookRes = await config.workflow.hooks.beforeTransition(
+      { from: currentState, to: targetState, action: matchingTransition.action }, existingRecord, c, adapter, appContext,
+    );
+    if (hookRes && typeof hookRes === "object") Object.assign(body, hookRes);
+  }
+  if (config.workflow.hooks?.afterTransition) {
+    afterTransition = async () => {
+      await config.workflow.hooks.afterTransition!({ from: currentState, to: targetState, action: matchingTransition.action }, record, c, adapter, appContext);
+    };
+  }
+
+  return { currentState, targetState, isTransitionAttempted, matchingTransition, afterTransition };
+}
+
