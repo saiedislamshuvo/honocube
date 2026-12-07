@@ -4,6 +4,8 @@ import type { ApiOptions, OpenApiDocsConfig, AppConfig, ExtractVersion, ApiApp, 
 import { generateOpenApiSpec, renderScalarDocsHtml } from "../utils/openapi.js";
 import { realtimeStreamResponse } from "../events/stream.js";
 import { ApiError, errorBody } from "../utils/errors.js";
+import { createPluginApp, asFeatureContext } from "../plugin/index.js";
+
 
 /**
  * Builds the composed Hono API from resource sub-apps: docs/spec routes with
@@ -157,25 +159,8 @@ export function buildApi<
   }
 
   // Feature routes receive the same global middleware and request context as
-  // resource routes. The wrapper prepends them to each route a feature
-  // registers, without touching resource sub-apps (which already run it).
-  const guardedApp: any = Object.create(api);
-  for (const method of ["get", "post", "put", "patch", "delete", "all"]) {
-    const original = (api as any)[method].bind(api);
-    guardedApp[method] = (path: any, ...handlers: any[]) => {
-      if (typeof path === "string" && handlers.length > 0) {
-        return original(path, ...globalMiddleware, contextSetter, ...handlers);
-      }
-      return original(path, ...handlers);
-    };
-  }
-  const originalOn = (api as any).on.bind(api);
-  guardedApp.on = (method: any, path: any, ...handlers: any[]) => {
-    if (handlers.length > 0) {
-      return originalOn(method, path, ...globalMiddleware, contextSetter, ...handlers);
-    }
-    return originalOn(method, path, ...handlers);
-  };
+  // resource routes, through a guarded plugin app.
+  const guardedApp = createPluginApp(api, globalMiddleware, contextSetter);
 
   // Feature mount seam (RFC 0003 Phase 3): optional packages register their
   // routes and sinks here. Nothing is mounted unless a feature is passed
@@ -183,11 +168,11 @@ export function buildApi<
   const features: Feature[] = (versionOrOptions as any)?.features ?? [];
 
   for (const feature of features) {
-    feature.register({
+    feature.register(asFeatureContext({
       app: guardedApp,
       eventBus,
       resources: resources as Record<string, any>,
-    });
+    }));
   }
   if (features.length > 0) {
     // Make the sinks visible to resources built standalone (the same
