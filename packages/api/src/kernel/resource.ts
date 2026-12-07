@@ -645,7 +645,10 @@ export function defineResourceRouter<
     // Use the framework logger for unexpected errors
     globalConfig?.logger?.error("Internal Error:", err);
 
-    return c.json({ success: false, error: { code: "INTERNAL_ERROR", message: "Internal Server Error", debug: err.message } }, 500);
+    // Unexpected errors are detailed only in server-side logs. Exposing
+    // driver/SQL/integration messages to clients can disclose schema details,
+    // table/column names, connection credentials, or hints useful to recon.
+    return c.json({ success: false, error: { code: "INTERNAL_ERROR", message: "Internal Server Error" } }, 500);
   });
 
   (app as any)[RESOURCE_CONFIG] = config;
