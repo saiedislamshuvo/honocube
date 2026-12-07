@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppConfig, ApiOptions, ApiApp, ExtractVersion, InferSelect, InferInsert, ResourceConfig, ResourceApp } from "../types.js";
-import { createApp as createAppImpl } from "../interface/create-app.js";
-import { defineApi as defineApiImpl } from "../interface/define-api.js";
+import { createApp as createAppImpl } from "../config/create-app.js";
+import { buildApi } from "../http/api-builder.js";
 import { defineResourceRouter } from "../kernel/resource.js";
 
 /**
@@ -56,7 +56,7 @@ export function defineApi<
   versionOrOptions?: V,
   globalConfig?: AppConfig<Env, any>
 ): ApiApp<Env, TResources, ExtractVersion<V>> {
-  return defineApiImpl(resources, versionOrOptions, globalConfig, {
+  return buildApi(resources, versionOrOptions, globalConfig, {
     resourceConfig: RESOURCE_CONFIG,
     apiConfig: API_CONFIG,
     realtimePolicy: REALTIME_POLICY,

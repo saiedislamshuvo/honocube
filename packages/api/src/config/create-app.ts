@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { AppConfig, ApiOptions, ApiApp, ExtractVersion, InferSelect, InferInsert, ResourceConfig } from "../types.js";
 import { createEventBus } from "../realtime/event-bus.js";
-import { defineApi } from "./define-api.js";
+import { buildApi } from "../http/api-builder.js";
 import { defineResourceRouter } from "../kernel/resource.js";
 import { createMemoryRateLimitStore } from "../utils/rate-limit.js";
 import { createMemoryIdempotencyStorage } from "../utils/idempotency.js";
@@ -93,7 +93,7 @@ export function createApp<Env extends Record<string, unknown> = Record<string, u
           features: appConfig.features,
         } as any as V;
       }
-      return defineApi<Env, TResources, V>(resources, finalOpts, appConfig, symbols) as ApiApp<Env, TResources, ExtractVersion<V>>;
+      return buildApi(resources, finalOpts, appConfig, symbols) as ApiApp<Env, TResources, ExtractVersion<V>>;
     }
   };
 }
