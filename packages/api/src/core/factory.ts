@@ -45,6 +45,7 @@ import { getTimestampFieldsFor } from "../kernel/timestamps.js";
 import { createWithResolver } from "../kernel/with-resolver.js";
 import { listResources } from "../kernel/list.js";
 import { detailResource, slugResource } from "../kernel/detail.js";
+import { deleteResource } from "../kernel/delete.js";
 import { generateSeriesNumber as generateSeriesNumberImpl } from "../kernel/naming-series.js";
 import { createUploadProcessor } from "../kernel/uploads.js";
 import { createProjector } from "../kernel/projection.js";
@@ -539,7 +540,7 @@ export function defineResource<
   if (methods.has("list")) {
     app.get("/", async (c) => listResources({
       config, globalConfig, getAdapter,
-      getContext: async (ctx) => (globalConfig?.getContext ? await globalConfig.getContext(ctx) : {}),
+      getContext: async (ctx: any) => (globalConfig?.getContext ? await globalConfig.getContext(ctx) : {}),
       checkRateLimit, checkAccess, resolveTenancyContext, getCacheKey, resolveWith, finalize,
     }, c));
   }
@@ -1656,7 +1657,7 @@ function buildDateBucketSql(
   if (methods.has("detail")) {
     app.get("/:id", async (c) => detailResource({
       config, globalConfig, getAdapter,
-      getContext: async (ctx) => (globalConfig?.getContext ? await globalConfig.getContext(ctx) : {}),
+      getContext: async (ctx: any) => (globalConfig?.getContext ? await globalConfig.getContext(ctx) : {}),
       checkRateLimit, checkAccess, resolveTenancyContext, getCacheKey, resolveWith, finalize, versionControl,
     }, c, c.req.param("id")!));
   }
@@ -1665,7 +1666,7 @@ function buildDateBucketSql(
     for (const slugField of config.slugs) {
       app.get(`/${slugField}/:value`, async (c) => slugResource({
         config, globalConfig, getAdapter,
-        getContext: async (ctx) => (globalConfig?.getContext ? await globalConfig.getContext(ctx) : {}),
+        getContext: async (ctx: any) => (globalConfig?.getContext ? await globalConfig.getContext(ctx) : {}),
         checkRateLimit, checkAccess, resolveTenancyContext, getCacheKey, resolveWith, finalize, versionControl,
       }, c, slugField, c.req.param("value")));
     }
@@ -2657,120 +2658,15 @@ function buildDateBucketSql(
   }
 
   if (methods.has("delete")) {
-    app.delete("/:id", async (c) => {
-      const adapter = getAdapter(c);
-      const appContext = (globalConfig?.getContext ? await globalConfig.getContext(c) : {}) as AppContext;
-      await checkRateLimit(c, appContext);
-      const id = c.req.param("id")!;
-
-      const tenancy = await resolveTenancyContext(c, appContext, adapter);
-
-      // The scope and soft-delete filters are part of the lookup, so a row
-      // outside the caller's scope is reported as not found instead of
-      // confirming that it exists.
-      const recordPredicate = buildRecordPredicate(id, appContext, adapter, tenancy.writeTenantCondition || tenancy.tenantCondition);
-
-      const existingRecord = await adapter.findFirst(config.table, {
-        where: recordPredicate,
-      });
-
-      if (!existingRecord) throw ApiError.notFound();
-
-      // Optimistic Concurrency Control (OCC) If-Match Header Verification
-      if (versionControl) {
-        const currentVersion = (existingRecord as any)[versionControl.field];
-        const ifMatchRaw = c.req.header("If-Match") || c.req.header("if-match");
-        if (ifMatchRaw) {
-          const parsedIfMatch = parseIfMatchToken(ifMatchRaw, currentVersion);
-          if (!versionsMatch(currentVersion, parsedIfMatch)) {
-            throw preconditionFailedError(currentVersion, parsedIfMatch, existingRecord);
-          }
-        }
-      }
-
-      await checkAccess(appContext, "delete", existingRecord);
-      await checkWorkflowParentLock(adapter, existingRecord);
-
-      // Document Workflow: Lock against delete in non-editable states
-      if (config.workflow) {
-        const statusField = config.workflow.field ?? "status";
-        const initialStatus = config.workflow.initial ?? "draft";
-        const currentState = existingRecord[statusField] ?? initialStatus;
-        const stateConfig = config.workflow.states?.[currentState];
-        const defaultEditableStates = config.workflow.editableStates ?? [initialStatus];
-        const isEditable = stateConfig ? (stateConfig.editable === true) : defaultEditableStates.includes(currentState);
-
-        if (!isEditable) {
-          throw new ApiError(403, "WORKFLOW_LOCKED", `Document in state '${currentState}' is locked and cannot be deleted.`);
-        }
-      }
-
-      let deletedOutboxEntry: OutboxRecord | undefined;
-      await runTransaction(c, async (tx) => {
-        const stmts: any[] = [];
-        if (config.hooks?.beforeDelete) {
-          await config.hooks.beforeDelete(id, c, tx, appContext, stmts);
-        }
-
-        if (shouldRecordOutboxEvent("delete")) {
-          deletedOutboxEntry = createOutboxEntry(
-            "delete",
-            id,
-            {
-              id,
-              previous: existingRecord,
-              tenantId: tenancy.isTenancyActive ? tenancy.tenantVal : null,
-            },
-            tenancy.isTenancyActive ? tenancy.tenantVal : null
-          );
-          await persistOutboxEntry(deletedOutboxEntry, tx, c, appContext);
-        }
-
-        if (config.softDelete) {
-          await tx.update(config.table, id, { [config.softDelete]: new Date().toISOString() } as any, recordPredicate);
-        } else {
-          await tx.delete(config.table, id, true, recordPredicate);
-        }
-
-        if (config.search?.virtualTable?.sync === "hooks") {
-          await syncVirtualTableRecord("delete", { id }, config.search.virtualTable, (config.search.fields || []) as string[], tx);
-        }
-
-        if (config.hooks?.afterDelete) {
-          await config.hooks.afterDelete(id, c, tx, appContext);
-        }
-      });
-
-      if (deletedOutboxEntry) {
-      }
-
-      await emitEvent(appContext, "delete", undefined, [id], tenancy, c);
-      await invalidateCache();
-
-      if (shouldAuditAction("delete")) {
-        const actorId = await resolveActorId(c, appContext);
-        let customMeta: Record<string, unknown> | undefined;
-        if (auditConfigObj?.metadata) {
-          customMeta = await auditConfigObj.metadata(c, appContext, existingRecord as any);
-        }
-        await dispatchAudit({
-          resource: config.name,
-          recordId: id,
-          action: "delete",
-          actorId,
-          tenantId: tenancy.isTenancyActive ? String(tenancy.tenantVal) : null,
-          diff: [],
-          oldData: auditConfigObj?.includeSnapshots ? sanitizeAuditSnapshot(existingRecord, auditExcludeFields, auditMaskFields, auditMaskString) : null,
-          newData: null,
-          metadata: customMeta,
-          ip: getClientIp(c),
-          userAgent: getUserAgent(c),
-          timestamp: new Date().toISOString(),
-        }, c, appContext);
-      }
-
-      return c.json({ success: true });
-    });
+    app.delete("/:id", async (c) => deleteResource({
+      config, getAdapter,
+      getContext: async (ctx: any) => (globalConfig?.getContext ? await globalConfig.getContext(ctx) : {}),
+      checkRateLimit, checkAccess, resolveTenancyContext, buildRecordPredicate, runTransaction,
+      shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry,
+      shouldAuditAction, resolveActorId, dispatchAudit, auditConfigObj,
+      auditExcludeFields, auditMaskFields, auditMaskString,
+      versionControl, checkWorkflowParentLock, emitEvent, invalidateCache,
+    }, c));
   }
 
   // Import Engine
