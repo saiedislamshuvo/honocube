@@ -1,4 +1,5 @@
 import { ApiError } from "../utils/errors.js";
+import { evaluateFieldRule } from "../policy/access/field.js";
 import { parseLimit } from "./pagination.js";
 import { buildDateBucketSql } from "./date-buckets.js";
 import {
@@ -62,6 +63,21 @@ export async function aggregateResources(deps: any, c: any) {
   // 2. Build Search Subqueries if q is provided
   const q = queryParams.q;
   const searchStrategy = resolveSearchStrategy(config.search, dialect);
+
+  /**
+   * Aggregate SELECT expressions must satisfy the same read field policy as
+   * detail/list responses. This complements the aggregate-specific allowlist:
+   * an intentionally exposed aggregate field still cannot override a hidden or
+   * role-protected resource field.
+   */
+  const assertFieldCanBeRead = async (column: string): Promise<void> => {
+    const fieldRule = config.fields?.[column];
+    if (!fieldRule) return;
+    const allowed = await evaluateFieldRule(fieldRule.read, globalConfig, appContext);
+    if (!allowed) {
+      throw new ApiError(403, "FIELD_FORBIDDEN", `Field '${column}' is not readable on resource '${config.name}'.`);
+    }
+  };
 
   const buildAggSearchSubqueries = () => {
     const subqueries: any[] = [];
@@ -290,6 +306,7 @@ export async function aggregateResources(deps: any, c: any) {
     }
 
     if (col) {
+      await assertFieldCanBeRead(col);
       if (!cols[col]) {
         throw new ApiError(400, "INVALID_COLUMN", `Column '${col}' does not exist on table '${config.name}'.`);
       }
@@ -327,6 +344,7 @@ export async function aggregateResources(deps: any, c: any) {
         throw new ApiError(400, "INVALID_GROUP_INTERVAL", `Invalid time bucket interval '${intervalRaw}'. Allowed: year, month, day, week, hour.`);
       }
       const colName = field!.trim();
+      await assertFieldCanBeRead(colName);
       if (!cols[colName]) {
         throw new ApiError(400, "INVALID_COLUMN", `Column '${colName}' does not exist on table '${config.name}'.`);
       }
@@ -341,11 +359,13 @@ export async function aggregateResources(deps: any, c: any) {
         throw new ApiError(400, "INVALID_GROUP_BY", `Cannot group by '${item}' because resource '${config.name}' does not have a configured date column.`);
       }
       const bucketSql = buildDateBucketSql(dialect, sqlTag, cols[dateCol], interval);
+      await assertFieldCanBeRead(dateCol);
       selectObj.period = bucketSql;
       if (dateCol !== "period") selectObj[dateCol] = bucketSql;
       groupByExpressions.push(bucketSql);
       parsedGroupByMeta.push(item);
     } else {
+      await assertFieldCanBeRead(item);
       if (!cols[item]) {
         throw new ApiError(400, "INVALID_COLUMN", `Column '${item}' does not exist on table '${config.name}'.`);
       }
