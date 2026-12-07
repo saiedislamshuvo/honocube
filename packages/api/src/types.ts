@@ -229,6 +229,17 @@ export interface TenancyHierarchyConfig<
   ) => Promise<TenantId[]> | TenantId[];
 
   /**
+   * Authorizes an explicit `includeSubsidiaries=true` request. By default such
+   * expansion is allowed only on master-data resources, not arbitrary tenant
+   * data. Called per resolved tenant membership; false denies expansion.
+   */
+  authorizeSubsidiaryExpansion?: (
+    tenantId: TenantId,
+    c: Context<{ Bindings: Env }>,
+    appContext: AppContext
+  ) => Promise<boolean> | boolean;
+
+  /**
    * Global default for whether child subsidiaries automatically inherit master data from parent tenants.
    */
   allowHoldingInheritance?: boolean;

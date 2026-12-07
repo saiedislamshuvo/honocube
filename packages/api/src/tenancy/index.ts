@@ -97,11 +97,29 @@ export function createTenancyResolver(globalConfig: any, config: any) {
         (typeof config.tenancy === "object" && (config.tenancy.inheritFromParent || config.tenancy.masterData)) ||
         (hierarchy.allowHoldingInheritance && config.tenancy !== false);
 
+      const isMasterData =
+        typeof config.tenancy === "object" &&
+        (config.tenancy.inheritFromParent || config.tenancy.masterData);
       const includeSubs = c.req.query("includeSubsidiaries") === "true";
+      if (includeSubs && !isMasterData) {
+        throw new ApiError(
+          403,
+          "SUBSIDIARY_EXPANSION_DENIED",
+          "Subsidiary expansion is only available on declared master-data resources."
+        );
+      }
 
       const baseIds: (string | number)[] = (
         Array.isArray(tenantVal) ? tenantVal : [tenantVal]
       ).filter((id): id is string | number => id !== null && id !== undefined);
+
+      if (includeSubs && hierarchy.authorizeSubsidiaryExpansion) {
+        for (const tenantId of baseIds) {
+          if (!(await hierarchy.authorizeSubsidiaryExpansion(tenantId, c, appContext))) {
+            throw new ApiError(403, "SUBSIDIARY_EXPANSION_DENIED", "You are not authorized to include subsidiary tenants.");
+          }
+        }
+      }
 
       const expandedTenants = new Set<string | number>(baseIds);
 
