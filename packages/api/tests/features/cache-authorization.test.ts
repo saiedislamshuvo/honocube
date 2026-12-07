@@ -1,0 +1,130 @@
+import { describe, it, expect } from "vitest";
+import { z } from "zod";
+import { createApp } from "../../src/core/factory.js";
+import { createTestDb, posts, users } from "../fixtures/db.js";
+
+describe("Cached detail/slug responses re-authorize source records (issue #326)", () => {
+  it("denies a previously cached detail page after the caller loses ownership", async () => {
+    const { adapter } = await createTestDb();
+    let owner = 1;
+    const cache = new Map<string, any>();
+    const app = createApp<{ Bindings: Record<string, unknown> }, { ownerId: number; canEdit: boolean }>({
+      adapter,
+      getContext: () => ({ ownerId: owner, canEdit: false }),
+      cache: {
+        get: async (key: string) => cache.get(key),
+        set: async (key, value) => { cache.set(key, value); },
+        delete: async (key) => { cache.delete(key); },
+        clear: async (prefix) => { for (const key of cache.keys()) if (key.startsWith(prefix)) cache.delete(key); },
+      },
+    });
+
+    const resource = app.defineResource({
+      name: "posts",
+      table: posts,
+      validator: z.object({ title: z.string(), content: z.string().optional() }),
+      authorize: (_appContext, action, record?: any) =>
+        action !== "detail" || record.authorId === _appContext.ownerId,
+      cache: { enabled: true, keyBy: () => "current-user" },
+    });
+
+    await adapter.insert(users, { name: "Owner", email: "owner@example.com" });
+    await adapter.insert(users, { name: "Other", email: "other@example.com" });
+    const post: any = await adapter.insert(posts, {
+      title: "Private post",
+      authorId: 1,
+      content: "classified",
+    });
+
+    const allowed = await resource.request(`/${post.id}`);
+    expect(allowed.status).toBe(200);
+    const allowedBody: any = await allowed.json();
+    expect(allowedBody.data.title).toBe("Private post");
+    expect(cache.size).toBeGreaterThan(0);
+
+    // Ownership is now held by the other user, so even an already cached page
+    // should fail their per-record authorization and NOT return old content.
+    owner = 2;
+    const stale = await resource.request(`/${post.id}`);
+    expect(stale.status).toBe(403);
+    const staleBody: any = await stale.json();
+    expect(staleBody.error.code).toBe("FORBIDDEN");
+  });
+
+  it("denies a previously cached slug page after ownership changes", async () => {
+    const { adapter } = await createTestDb();
+    let owner = 1;
+    const cache = new Map<string, any>();
+    const app = createApp<{ Bindings: Record<string, unknown> }, { ownerId: number; canEdit: boolean }>({
+      adapter,
+      getContext: () => ({ ownerId: owner, canEdit: false }),
+      cache: {
+        get: async (key: string) => cache.get(key),
+        set: async (key, value) => { cache.set(key, value); },
+        delete: async (key) => { cache.delete(key); },
+        clear: async (prefix) => { for (const key of cache.keys()) if (key.startsWith(prefix)) cache.delete(key); },
+      },
+    });
+    const resource = app.defineResource({
+      name: "posts",
+      table: posts,
+      slugs: ["slug"],
+      validator: z.object({ title: z.string(), slug: z.string().optional() }),
+      authorize: (_appContext, action, record?: any) =>
+        action !== "detail" || record.authorId === _appContext.ownerId,
+      cache: { enabled: true, keyBy: () => "current-user" },
+    });
+    await adapter.insert(users, { name: "Owner", email: "owner@example.com" });
+    await adapter.insert(users, { name: "Other", email: "other@example.com" });
+    await adapter.insert(posts, { title: "Secret", slug: "secret-post", authorId: 1 });
+
+    expect((await resource.request("/slug/secret-post")).status).toBe(200);
+    owner = 2;
+    const stale = await resource.request("/slug/secret-post");
+    expect(stale.status).toBe(403);
+    expect((await stale.json()).error.code).toBe("FORBIDDEN");
+  });
+
+  it("projects sensitive cached fields using the caller's current field policy", async () => {
+    const { adapter } = await createTestDb();
+    let canReadContent = false;
+    const cache = new Map<string, any>();
+    const app = createApp<{ Bindings: Record<string, unknown> }, { ownerId: number; canEdit: boolean }>({
+      adapter,
+      getContext: () => ({ ownerId: 1, canEdit: canReadContent }),
+      cache: {
+        get: async (key: string) => cache.get(key),
+        set: async (key, value) => { cache.set(key, value); },
+        delete: async (key) => { cache.delete(key); },
+        clear: async (prefix) => { for (const key of cache.keys()) if (key.startsWith(prefix)) cache.delete(key); },
+      },
+    });
+
+    const resource = app.defineResource({
+      name: "posts",
+      table: posts,
+      validator: z.object({ title: z.string(), content: z.string().optional() }),
+      authorize: () => true,
+      fields: {
+        content: { read: (appContext: any) => appContext.canEdit ?? false },
+      },
+      cache: { enabled: true, keyBy: () => "current-user" },
+    });
+
+    await adapter.insert(users, { name: "Owner", email: "owner@example.com" });
+    const post: any = await adapter.insert(posts, { title: "Sensitive", authorId: 1, content: "classified" });
+
+    const first = await resource.request(`/${post.id}`);
+    expect(first.status).toBe(200);
+    expect((await first.json()).data.content).toBeUndefined();
+
+    canReadContent = true;
+    const next = await resource.request(`/${post.id}`);
+    expect(next.status).toBe(200);
+    const body: any = await next.json();
+    expect(body.data.content).toBe("classified");
+
+    const cacheEntry: any = [...cache.values()][0];
+    expect(JSON.stringify(cacheEntry)).not.toContain("_record");
+  });
+});
