@@ -48,6 +48,7 @@ import { detailResource, slugResource } from "../kernel/detail.js";
 import { deleteResource } from "../kernel/delete.js";
 import { batchDeleteResources } from "../kernel/batch-delete.js";
 import { batchUpdateResources } from "../kernel/batch-update.js";
+import { batchToggleResources } from "../kernel/batch-toggle.js";
 import { generateSeriesNumber as generateSeriesNumberImpl } from "../kernel/naming-series.js";
 import { createUploadProcessor } from "../kernel/uploads.js";
 import { createProjector } from "../kernel/projection.js";
@@ -561,73 +562,15 @@ export function defineResource<
   }
 
   if (methods.has("batch-update") || methods.has("update")) {
-    app.post("/batch-toggle", async (c) => {
-      const adapter = getAdapter(c);
-      const appContext = (globalConfig?.getContext ? await globalConfig.getContext(c) : {}) as AppContext;
-      await checkRateLimit(c, appContext);
-      await checkAccess(appContext, "update");
-
-      const tenancy = await resolveTenancyContext(c, appContext, adapter);
-      const body = await c.req.json();
-      const ids: Array<string | number> = Array.isArray(body?.ids) ? body.ids : [];
-      const field = typeof body?.field === "string" ? body.field : "";
-      const explicitValue: boolean | undefined = typeof body?.value === "boolean" ? body.value : undefined;
-
-      if (ids.length === 0) {
-        throw new ApiError(400, "MISSING_IDS", "Batch toggle requires an array of record 'ids'.");
-      }
-      if (!field) {
-        throw new ApiError(400, "MISSING_FIELD", "Batch toggle requires a target 'field' name.");
-      }
-
-      const updatedRecords: any[] = [];
-      await runTransaction(c, async (tx) => {
-        for (const targetId of ids) {
-          const recordPredicate = buildRecordPredicate(targetId, appContext, adapter, tenancy.writeTenantCondition || tenancy.tenantCondition);
-          const existing = await adapter.findFirst(config.table, {
-            where: recordPredicate,
-          });
-          if (!existing) continue;
-
-          await checkAccess(appContext, "update", existing);
-          await checkWorkflowParentLock(adapter, existing);
-          const workflowStrip = await enforceWorkflowMutation(existing, appContext, [field]);
-          if (workflowStrip.has(field)) {
-            throw new ApiError(403, "FIELD_FORBIDDEN", `Field '${field}' cannot be toggled while document is locked.`);
-          }
-
-          const nextVal = explicitValue !== undefined ? explicitValue : !existing[field];
-          const sanitized = await sanitizeWritePayload({ [field]: nextVal }, appContext, existing);
-          if (!(field in sanitized)) {
-            throw new ApiError(403, "FIELD_FORBIDDEN", `Not authorized to toggle field '${field}' on '${config.name}'.`);
-          }
-
-          const ts = getTimestampFields();
-          const payload: Record<string, any> = { ...sanitized };
-          if (ts && ts.updated) {
-            payload[ts.updated] = new Date().toISOString();
-          }
-
-          let query: any = tx.updateStmt(config.table, targetId, payload as any);
-          if (recordPredicate) {
-            query = query.where(recordPredicate);
-          }
-          const results = await query;
-          const updated = Array.isArray(results) ? results[0] : results;
-          updatedRecords.push(updated);
-        }
-      });
-
-      await invalidateCache();
-
-      return c.json({
-        success: true,
-        count: updatedRecords.length,
-        field,
-        data: updatedRecords,
-      });
-    });
+    app.post("/batch-toggle", async (c) => batchToggleResources({
+      config, getAdapter,
+      getContext: async (ctx: any) => (globalConfig?.getContext ? await globalConfig.getContext(ctx) : {}),
+      checkRateLimit, checkAccess, resolveTenancyContext, buildRecordPredicate,
+      checkWorkflowParentLock, enforceWorkflowMutation, sanitizeWritePayload, getTimestampFields,
+      runTransaction, invalidateCache,
+    }, c));
   }
+
   if (methods.has("batch-delete")) {
     app.post("/batch-delete", async (c) => batchDeleteResources({
       config, globalConfig, getAdapter,
