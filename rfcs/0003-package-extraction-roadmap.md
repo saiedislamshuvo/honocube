@@ -1,10 +1,11 @@
 # RFC 0003: Package Extraction Roadmap
 
 - **RFC Number:** 0003
-- **Status:** Draft — for human review (no phase is started)
+- **Status:** Architectural intent, implemented in part; see [`implementation-status.md`](./implementation-status.md) for current state and remaining package work
 - **Author:** Honocube Core Team
 - **Created:** 2026-11-30
 - **Implements:** [RFC 0002: Kernel Boundaries and Port-First Persistence](./0002-kernel-boundaries.md)
+- **Companion addendum:** [`implementation-status.md`](./implementation-status.md) — updated 2026-12-08
 - **Supersedes:** RFC 0001 §7 (phased roadmap) where they conflict
 
 ---

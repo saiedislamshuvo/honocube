@@ -90,9 +90,34 @@ The kernel's tenant resolution runs *after* your `tenancy.resolve` hook; `auth.r
 
 ---
 
-## Securing admin routes
+```ts
+createApp({
+  adapter,
+  middleware: [async (c, next) => {
+    const session = await auth.api.getSession({ headers: c.req.raw.headers });
+    if (!session) return c.json({ error: "Unauthenticated" }, 401);
+    c.set("sessionUser", session.user);
+    await next();
+  }],
+  getContext: (c) => ({ user: c.get("sessionUser") }),
+  auth: createBetterAuthAdapter(auth, {
+    getTenantId: (user) => user.tenantId ?? null,
+  }),
+  tenancy: {
+    field: "tenantId",
+    // Read only the validated session context, not a client-selected tenant.
+    resolve: (_c, appContext) => appContext?.user?.tenantId ?? null,
+  },
+});
+```
 
-Every optional package's admin routes accept an `authorize` hook — run your Better Auth session check there:
+For dynamic organizations, a custom `tenancy.resolve` hook must validate the caller's membership before returning the selected tenant. Supplying `auth.resolve` alone does not populate `getContext`; the two hooks occupy separate configuration ports.
+
+---
+
+## Securing feature-management routes
+
+Every optional package's management routes accept an `authorize` hook — run your Better Auth session check there:
 
 ```ts
 createAuditFeature({
@@ -103,6 +128,12 @@ createAuditFeature({
   },
 });
 ```
+
+---
+
+## Realtime access
+
+SSE is disabled unless `createApp({ realtime: true })` / `realtime: { enabled: true }` is configured or an event bus is explicitly supplied. Resource-level event delivery defaults on when an app event bus exists; `realtime: false` / `{ enabled: false }` disables it per resource. The platform resolves each resource's tenancy and field-read policy for the connected request; `/events?tenantId=...` is rejected, not used to impersonate another tenant. This does not replace authentication on the composed app and resource real-time policies.
 
 ---
 

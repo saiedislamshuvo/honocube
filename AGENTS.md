@@ -25,15 +25,24 @@ Turborepo + Yarn 1 workspaces.
 | Path | Purpose |
 |---|---|
 | `packages/api` | The server framework — `@honocube/api`. **This is where kernel work happens.** |
-| `packages/api/src/core/factory.ts` | The kernel's core file (~6,900 lines as of 2026-11; RFC 0003 plans to shrink it). Most bugs live here. |
+| `packages/api/src/core/factory.ts` | Thin public entrypoint (~64 lines currently). Most logic lives in extracted modules — read [`rfcs/implementation-status.md`](./rfcs/implementation-status.md) |
+| `packages/api/src/config/` | App defaults, metadata symbols and resource configuration composition. |
+| `packages/api/src/plugin/` | Feature mounting through shared global middleware and request context. |
+| `packages/api/src/kernel/` | Universal resource engine: list/detail/mutation/relations/projection. |
+| `packages/api/src/auth/` | Actor resolution and permission boundary (not a session implementation). |
+| `packages/api/src/policy/` | Roles, field permissions, workflows and row-level access. |
+| `packages/api/src/tenancy/` | Tenant resolution and read/write scope predicates. |
 | `packages/api/src/adapters/` | `base.ts` (abstraction) and `drizzle.ts` (Drizzle implementation). |
+| `packages/api/src/data/` | Adapter resolution and execution strategies. |
 | `packages/api/src/types.ts` | Public type definitions, including `ResourceConfig`. |
 | `packages/api/src/utils/errors.ts` | The `ApiError` envelope — all errors route through here. |
+| `packages/contracts` | Shared types, ports and pure helpers — **no runtime package dependencies**. |
+| `packages/audit`, `webhooks`, `custom-fields` | Feature packages with SQLite/PostgreSQL/MySQL schema factories. |
 | `packages/core` | `@honocube/core` — headless admin data layer, state machines, theme contracts. Must not import `@honocube/api` runtime (RFC 0002 §2). |
 | `packages/app` | `@honocube/app` — turnkey admin/workspace UI on top of core + ui. |
 | `apps/docs` | Docusaurus documentation site. |
 | `packages/ui`, `packages/eslint-config`, `packages/typescript-config` | Shared tooling and presentation primitives. |
-| `rfcs/` | Architecture contracts and roadmaps. **Read `rfcs/0002-kernel-boundaries.md` before adding any feature.** |
+| `rfcs/` | Architecture contracts and roadmaps. **Read `rfcs/0002-kernel-boundaries.md` before adding any feature. Current status: `rfcs/implementation-status.md`.** |
 
 `@honocube/api` is the published framework (npm, currently 2.0.2). `@honocube/core`,
 `@honocube/app` and `@honocube/ui` are versioned workspace packages not yet published
@@ -45,9 +54,9 @@ always a human step.
 - It is **ESM only** (`"type": "module"`).
 - `hono`, `zod` and `drizzle-orm` are **peer dependencies**. The consumer's copy runs.
   Do not add them to `dependencies`.
-- `zod` is a **runtime value** import, not type-only: `z.object()` and
-  `instanceof z.ZodType` are used. `instanceof` is copy-sensitive — a second copy of
-  zod in the tree breaks it.
+- `zod` is optional: resource validators use the **Standard Schema** protocol
+  (`schema["~standard"].validate`). No runtime `instanceof` check is used.
+  Consumers may use Zod 3.25+/4, Valibot, or ArkType. `zod` remains a peer.
 - `drizzle-orm` cannot be made an optional peer: `ResourceConfig.table` **is** a
   Drizzle table object, so the framework is Drizzle-coupled at the type level.
 - The package ships `dist/` and `dist` is gitignored. `packages/api` must be built

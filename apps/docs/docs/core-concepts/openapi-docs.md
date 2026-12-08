@@ -81,6 +81,10 @@ HonoCube inspects your resource configuration and generates:
 
 ---
 
+## Global documentation middleware
+
+The composed `createApp({ middleware, getContext })` pipeline also guards `/docs` and `/openapi.json`. Configuring a resource or auth port does not itself make your entire application authenticated; configure global middleware and/or the application authorization policy appropriate to your deployment.
+
 ## Zero Startup Overhead & Edge Memory Safety
 
 ### Lazy Spec Generation
