@@ -47,10 +47,10 @@ daemon/recovery behavior are not implied by that check. When an adapter is
 absent, memory-backed behavior is clearly labeled, not advertised as
 production persistence.
 
-The package manifests expose table-source paths that match their named
-packages. Schema-export existence and copied repository paths have separate
-implementation changes pending review; passing TypeScript builds and API
-regression tests do not certify every optional feature store.
+`@honocube/contracts` includes tests for schema-source exports, repository
+metadata and kernel/core dependency boundaries. Passing TypeScript builds and
+runtime regression tests do not certify every optional feature store for
+production; only the delivered ports and tested adapters are supported.
 
 ## Remaining roadmap — not done
 
