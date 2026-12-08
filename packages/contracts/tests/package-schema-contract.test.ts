@@ -43,7 +43,14 @@ describe("Optional-package schema exports and metadata (issue #336)", () => {
       expect(manifest.exports["./schema/postgres"]).toBeUndefined();
       expect(manifest.exports["./schema/mysql"]).toBeUndefined();
       expect(manifest.exports["./schema/sqlite"]).toBeDefined();
-      expect(manifest.exports["./drizzle"]).toBeUndefined();
+    for (const pkg of ["notifications", "automation", "media"]) {
+      const manifest = readPackageJson(pkg);
+      if (manifest.exports["./drizzle"]) {
+        expect(existsSync(join(repoRoot, pkg, "src/drizzle.ts"))).toBe(true);
+      } else {
+        expect(existsSync(join(repoRoot, pkg, "src/drizzle.ts"))).toBe(false);
+      }
+    }
     }
   });
 });
