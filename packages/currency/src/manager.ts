@@ -1,294 +1,113 @@
-/**
- * Multi-Currency Management & Foreign Exchange Engine (Issue #152).
- * Provides base currency configuration, currency catalog management, exchange rate
- * lookups, and direct/inverse/triangular currency conversions for financial reporting.
- */
+export * from "./base-manager.js";
+import { createCurrencyManager } from "./base-manager.js";
+import type { CurrencyDefinition, CurrencyManager } from "@honocube/contracts";
+import type { PersistentCurrencyManager, PersistentCurrencyManagerConfig } from "./types.js";
 
-// Currency contracts, constants and the pure conversion/formatting algorithms
-// live in @honocube/contracts (RFC 0003 Phase 2.1); re-exported so the public
-// @honocube/api surface is unchanged. The manager below delegates to them.
-import {
-  STANDARD_CURRENCIES,
-  DEFAULT_BASE_CURRENCY,
-  DEFAULT_EXCHANGE_RATES,
-  formatMoney,
-  convertCurrency,
-  getExchangeRate,
-  type CurrencyDefinition,
-  type ExchangeRate,
-  type CurrencyFormatOptions,
-  type ConversionResult,
-  type CurrencyManagerConfig,
-  type CurrencyManager,
-} from "@honocube/contracts";
+/** Canonical-memory facade with awaited persistence and explicit rehydration. */
+export async function createPersistentCurrencyManager(
+  config: PersistentCurrencyManagerConfig = {},
+): Promise<PersistentCurrencyManager> {
+  let manager: CurrencyManager;
+  let base: string;
 
-export {
-  STANDARD_CURRENCIES,
-  DEFAULT_BASE_CURRENCY,
-  DEFAULT_EXCHANGE_RATES,
-  getCurrencyDefinition,
-  getExchangeRate,
-  formatMoney,
-  convertCurrency,
-} from "@honocube/contracts";
-
-export type {
-  CurrencyDefinition,
-  ExchangeRate,
-  MoneyValue,
-  CurrencyFormatOptions,
-  ConversionResult,
-  FxRatePort,
-  CurrencyManagerConfig,
-  CurrencyManager,
-} from "@honocube/contracts";
-
-
-export function createCurrencyManager(config: CurrencyManagerConfig = {}): CurrencyManager {
-  let baseCurrency = (config.baseCurrency || DEFAULT_BASE_CURRENCY).toUpperCase().trim();
-  const currencies = new Map<string, CurrencyDefinition>();
-  const rates = new Map<string, ExchangeRate>();
-
-  // Populate default standard currencies
-  for (const [code, def] of Object.entries(STANDARD_CURRENCIES)) {
-    currencies.set(code, {
-      ...def,
-      isBase: code === baseCurrency,
+  async function replaceFromStore() {
+    const currencies = config.store ? await config.store.list() : [];
+    const rates = config.rateStore ? await config.rateStore.list() : [];
+    base = config.store
+      ? (await config.store.getBaseCurrency?.()) ?? config.baseCurrency ?? "USD"
+      : config.baseCurrency ?? "USD";
+    manager = createCurrencyManager({
+      baseCurrency: base,
+      currencies: currencies.map((c) => ({ ...c, isBase: c.code === base })),
+      exchangeRates: rates,
     });
+    // Initial configuration supplies missing definitions, but cannot override
+    // durable entries with the same code or restored exchange-rate pairs.
+    for (const currency of config.currencies ?? []) {
+      if (!manager.getCurrency(currency.code)) manager.addCurrency(currency);
+    }
+    for (const rate of config.exchangeRates ?? []) {
+      if (!manager.getRate(rate.from, rate.to)) await manager.setRate(rate.from, rate.to, rate.rate, rate.source);
+    }
+    if (!manager.getCurrency(base)) throw new Error(`Base currency ${base} is not registered.`);
   }
 
-  // Populate custom currencies
-  if (config.currencies) {
-    for (const c of config.currencies) {
-      const code = c.code.toUpperCase().trim();
-      currencies.set(code, {
-        ...c,
-        code,
-        isBase: code === baseCurrency,
-      });
-    }
+  async function addCurrency(currency: CurrencyDefinition) {
+    const item = { ...currency, code: currency.code.toUpperCase(), isBase: currency.code.toUpperCase() === base };
+    if (config.store) await config.store.upsert(item);
+    return manager.addCurrency(item);
   }
 
-  // Populate rates
-  const initialRates = config.exchangeRates || DEFAULT_EXCHANGE_RATES;
-  for (const r of initialRates) {
-    const from = r.from.toUpperCase().trim();
-    const to = r.to.toUpperCase().trim();
-    const key = `${from}:${to}`;
-    rates.set(key, {
-      ...r,
-      from,
-      to,
-      inverseRate: r.inverseRate ?? (r.rate > 0 ? 1 / r.rate : 0),
-    });
+  async function removeCurrency(code: string) {
+    const upper = code.toUpperCase();
+    if (upper === base) throw new Error(`Cannot delete base currency (${upper}). Set another base currency first.`);
+    if (!manager.getCurrency(upper)) return false;
+    if (config.store && !(await config.store.get(upper))) return false;
+    if (config.store) await config.store.delete(upper);
+    return manager.removeCurrency(upper);
   }
 
-  const getBaseCurrency = (): string => baseCurrency;
+  async function setRate(from: string, to: string, rate: number, source?: string) {
+    if (!(rate > 0)) throw new Error("Exchange rate must be greater than 0");
+    const item = { from: from.toUpperCase(), to: to.toUpperCase(), rate, inverseRate: 1 / rate, source, updatedAt: new Date().toISOString() };
+    if (config.rateStore) await config.rateStore.upsert(item);
+    await manager.setRate(from, to, rate, source);
+    if (config.onRateUpdated) await config.onRateUpdated(item);
+    return item;
+  }
 
-  const setBaseCurrency = async (code: string): Promise<string> => {
-    const upper = code.toUpperCase().trim();
-    if (!currencies.has(upper)) {
-      throw new Error(`Currency ${upper} is not registered.`);
-    }
-    const oldBase = baseCurrency;
-    baseCurrency = upper;
-
-    // Update isBase flags
-    for (const [c, def] of currencies.entries()) {
-      currencies.set(c, {
-        ...def,
-        isBase: c === upper,
-      });
-    }
-
-    if (config.onBaseCurrencyChanged && oldBase !== upper) {
-      await config.onBaseCurrencyChanged(upper, oldBase);
-    }
-
-    return baseCurrency;
-  };
-
-  const listCurrencies = (filter?: { enabled?: boolean }): CurrencyDefinition[] => {
-    let list = Array.from(currencies.values());
-    if (filter?.enabled !== undefined) {
-      list = list.filter((c) => (c.enabled !== false) === filter.enabled);
-    }
-    return list.sort((a, b) => {
-      if (a.isBase) return -1;
-      if (b.isBase) return 1;
-      return a.code.localeCompare(b.code);
-    });
-  };
-
-  const getCurrency = (code: string): CurrencyDefinition | undefined => {
-    return currencies.get(code.toUpperCase().trim());
-  };
-
-  const addCurrency = (currency: CurrencyDefinition): CurrencyDefinition => {
-    const code = currency.code.toUpperCase().trim();
-    const created: CurrencyDefinition = {
-      ...currency,
-      code,
-      decimals: currency.decimals ?? 2,
-      symbol: currency.symbol || code,
-      symbolPosition: currency.symbolPosition || "prefix",
-      enabled: currency.enabled !== false,
-      isBase: code === baseCurrency,
-    };
-    currencies.set(code, created);
-    return created;
-  };
-
-  const updateCurrency = (code: string, updates: Partial<CurrencyDefinition>): CurrencyDefinition => {
-    const upper = code.toUpperCase().trim();
-    const existing = currencies.get(upper);
-    if (!existing) {
-      throw new Error(`Currency ${upper} not found.`);
-    }
-    const updated: CurrencyDefinition = {
-      ...existing,
-      ...updates,
-      code: upper,
-    };
-    currencies.set(upper, updated);
-    return updated;
-  };
-
-  const toggleCurrency = (code: string, enabled?: boolean): CurrencyDefinition => {
-    const upper = code.toUpperCase().trim();
-    const existing = currencies.get(upper);
-    if (!existing) {
-      throw new Error(`Currency ${upper} not found.`);
-    }
-    const nextEnabled = enabled !== undefined ? enabled : !existing.enabled;
-    const updated = { ...existing, enabled: nextEnabled };
-    currencies.set(upper, updated);
-    return updated;
-  };
-
-  const removeCurrency = (code: string): boolean => {
-    const upper = code.toUpperCase().trim();
-    if (upper === baseCurrency) {
-      throw new Error(`Cannot delete base currency (${upper}). Set another base currency first.`);
-    }
-    return currencies.delete(upper);
-  };
-
-  const listRates = (): ExchangeRate[] => {
-    return Array.from(rates.values()).sort((a, b) => a.from.localeCompare(b.from));
-  };
-
-  const getRate = (from: string, to: string): number | undefined => {
-    return getExchangeRate(listRates(), from, to, baseCurrency);
-  };
-
-  const setRate = async (
-    from: string,
-    to: string,
-    rate: number,
-    source: string = "Manual"
-  ): Promise<ExchangeRate> => {
-    if (rate <= 0) {
-      throw new Error("Exchange rate must be greater than 0");
-    }
-    const f = from.toUpperCase().trim();
-    const t = to.toUpperCase().trim();
-    const exchangeRate: ExchangeRate = {
-      from: f,
-      to: t,
-      rate,
-      inverseRate: 1 / rate,
-      source,
-      updatedAt: new Date().toISOString(),
-    };
-    rates.set(`${f}:${t}`, exchangeRate);
-
-    if (config.onRateUpdated) {
-      await config.onRateUpdated(exchangeRate);
-    }
-
-    return exchangeRate;
-  };
-
-  const deleteRate = (from: string, to: string): boolean => {
-    const f = from.toUpperCase().trim();
-    const t = to.toUpperCase().trim();
-    const deleted = rates.delete(`${f}:${t}`);
-    const invDeleted = rates.delete(`${t}:${f}`);
-    return deleted || invDeleted;
-  };
-
-  const refreshRates = async (): Promise<ExchangeRate[]> => {
-    if (!config.rateProvider) {
-      throw new Error(
-        "No rate provider configured. Pass createCurrencyManager({ rateProvider }) or set rates explicitly."
-      );
-    }
-    const fetched = await config.rateProvider(baseCurrency);
-    const now = new Date().toISOString();
-    for (const r of fetched || []) {
-      const f = r.from.toUpperCase().trim();
-      const t = r.to.toUpperCase().trim();
-      rates.set(`${f}:${t}`, {
-        ...r,
-        from: f,
-        to: t,
-        rate: r.rate,
-        inverseRate: r.inverseRate ?? (r.rate > 0 ? 1 / r.rate : 0),
-        updatedAt: r.updatedAt || now,
-      });
-    }
-    return listRates();
-  };
-
-  const convert = (amount: number, from: string, to: string): ConversionResult => {
-    const result = convertCurrency(amount, from, to, listRates(), baseCurrency);
-    return { ...result, updatedAt: new Date().toISOString() };
-  };
-
-  const normalizeToBase = (
-    amount: number,
-    from: string
-  ): { amount: number; baseAmount: number; rate: number; from: string; baseCurrency: string } => {
-    const res = convert(amount, from, baseCurrency);
-    return {
-      amount,
-      baseAmount: res.convertedAmount,
-      rate: res.rate,
-      from: res.from,
-      baseCurrency,
-    };
-  };
-
-  const formatAmount = (
-    amount: number,
-    currencyCode?: string,
-    options: CurrencyFormatOptions = {}
-  ): string => {
-    return formatMoney(
-      amount,
-      (currencyCode || baseCurrency).toUpperCase().trim(),
-      options,
-      Array.from(currencies.values())
-    );
-  };
-
-  return {
-    getBaseCurrency,
-    setBaseCurrency,
-    listCurrencies,
-    getCurrency,
+  const facade: PersistentCurrencyManager = {
+    hydrate: replaceFromStore,
+    getBaseCurrency: () => base,
+    setBaseCurrency: async (code) => {
+      const upper = code.toUpperCase();
+      if (!manager.getCurrency(upper)) throw new Error(`Currency ${upper} is not registered.`);
+      const old = base;
+      // Core manager always disables every former base marker.
+      await manager.setBaseCurrency(upper);
+      if (config.store) {
+        for (const currency of manager.listCurrencies()) {
+          await config.store.upsert({ ...currency, isBase: currency.code === upper });
+        }
+        await config.store.setBaseCurrency?.(upper);
+      }
+      base = upper;
+      if (config.onBaseCurrencyChanged && old !== upper) await config.onBaseCurrencyChanged(upper, old);
+      return upper;
+    },
+    listCurrencies: (filter) => manager.listCurrencies(filter),
+    getCurrency: (code) => manager.getCurrency(code),
+    addCurrencyAsync: addCurrency,
     addCurrency,
-    updateCurrency,
-    toggleCurrency,
+    updateCurrency: async (code, updates) => {
+      const existing = manager.getCurrency(code);
+      if (!existing) throw new Error(`Currency ${code.toUpperCase()} not found.`);
+      return addCurrency({ ...existing, ...updates, isBase: existing.isBase });
+    },
+    toggleCurrency: async (code, enabled) => {
+      const existing = manager.getCurrency(code);
+      if (!existing) throw new Error(`Currency ${code.toUpperCase()} not found.`);
+      return addCurrency({ ...existing, enabled: enabled ?? existing.enabled === false });
+    },
+    removeCurrencyAsync: removeCurrency,
     removeCurrency,
-    listRates,
-    getRate,
+    listRates: () => manager.listRates(),
+    getRate: (from, to) => manager.getRate(from, to),
+    setRatePersisted: setRate,
     setRate,
-    deleteRate,
-    refreshRates,
-    convert,
-    normalizeToBase,
-    formatAmount,
+    deleteRate: async (from, to) => {
+      if (config.rateStore && !(await config.rateStore.delete(from, to))) return false;
+      return manager.deleteRate(from, to);
+    },
+    refreshRates: async () => {
+      if (!config.rateProvider) throw new Error("No rate provider configured.");
+      for (const item of await config.rateProvider(base)) await setRate(item.from, item.to, item.rate, item.source);
+      return manager.listRates();
+    },
+    convert: (amount, from, to) => manager.convert(amount, from, to),
+    normalizeToBase: (amount, from) => manager.normalizeToBase(amount, from),
+    formatAmount: (amount, code, options) => manager.formatAmount(amount, code, options),
   };
+  await replaceFromStore();
+  return facade;
 }

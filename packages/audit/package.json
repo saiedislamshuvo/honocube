@@ -27,6 +27,11 @@
       "import": "./dist/schema/mysql.js",
       "default": "./dist/schema/mysql.js"
     },
+    "./drizzle": {
+      "types": "./dist/drizzle.d.ts",
+      "import": "./dist/drizzle.js",
+      "default": "./dist/drizzle.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
