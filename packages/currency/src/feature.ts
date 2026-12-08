@@ -8,18 +8,29 @@
  */
 
 import type { Feature, FeatureContext } from "@honocube/contracts";
-import type { CurrencyManager, CurrencyManagerConfig } from "@honocube/contracts";
-import { createCurrencyManager } from "./manager.js";
+import type { CurrencyManager } from "@honocube/contracts";
+import { createCurrencyManager } from "./base-manager.js";
+import { createPersistentCurrencyManager } from "./manager.js";
+import type { PersistentCurrencyManager, PersistentCurrencyManagerConfig } from "./types.js";
 
-export interface CurrencyFeatureOptions extends CurrencyManagerConfig {
-  /** Reuse an existing manager instead of creating one. */
-  manager?: CurrencyManager;
+export interface CurrencyFeatureOptions extends PersistentCurrencyManagerConfig {
+  manager?: CurrencyManager | PersistentCurrencyManager;
   authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
 }
 
 export function createCurrencyFeature(options: CurrencyFeatureOptions = {}): Feature {
   const { manager: provided, authorize, ...config } = options;
-  const manager = provided ?? createCurrencyManager(config);
+  let manager: CurrencyManager | PersistentCurrencyManager = provided ?? createCurrencyManager(config);
+  let persistentManager: Promise<PersistentCurrencyManager> | undefined = provided
+    ? Promise.resolve(provided as PersistentCurrencyManager)
+    : undefined;
+  const ensureManager = async () => {
+    if (!persistentManager && (config.store || config.rateStore)) {
+      persistentManager = createPersistentCurrencyManager(config);
+    }
+    if (persistentManager) manager = await persistentManager;
+    return manager;
+  };
 
   return {
     name: "currency",
@@ -29,6 +40,7 @@ export function createCurrencyFeature(options: CurrencyFeatureOptions = {}): Fea
       (api as any).currencyManager = manager;
 
       const guard = async (c: any): Promise<Response | null> => {
+        await ensureManager();
         if (!authorize) return null;
         const appContext = c.get?.("appContext") || {};
         const ok = await authorize(c, appContext);
@@ -49,7 +61,7 @@ export function createCurrencyFeature(options: CurrencyFeatureOptions = {}): Fea
         const body = await c.req.json().catch(() => ({}));
         if (!body.code) return c.json({ error: "Currency code is required." }, 400);
         try {
-          return c.json({ data: manager.addCurrency(body) }, 201);
+          return c.json({ data: await manager.addCurrency(body) }, 201);
         } catch (err: any) {
           return c.json({ error: err?.message || "Failed to add currency." }, 400);
         }
@@ -102,7 +114,7 @@ export function createCurrencyFeature(options: CurrencyFeatureOptions = {}): Fea
         const denied = await guard(c);
         if (denied) return denied;
         try {
-          return c.json({ success: manager.removeCurrency(c.req.param("code")) });
+          return c.json({ success: await manager.removeCurrency(c.req.param("code")) });
         } catch (err: any) {
           return c.json({ error: err?.message || "Failed to remove currency." }, 400);
         }

@@ -7,7 +7,10 @@
 
 export { createCurrencyFeature } from "./feature.js";
 export type { CurrencyFeatureOptions } from "./feature.js";
-export { createCurrencyManager } from "./manager.js";
+export { createCurrencyManager } from "./base-manager.js";
+export { createPersistentCurrencyManager } from "./manager.js";
+export type { CurrencyStore, ExchangeRateStore } from "./store.js";
+export type { PersistentCurrencyManager, PersistentCurrencyManagerConfig } from "./types.js";
 
 export {
   STANDARD_CURRENCIES,

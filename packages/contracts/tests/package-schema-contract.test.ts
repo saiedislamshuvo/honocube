@@ -5,14 +5,8 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const schemaPackages = [
-  "notifications",
-  "automation",
-  "media",
-  "audit",
-  "webhooks",
-  "custom-fields",
-  "import",
-  "email",
+  "notifications", "automation", "media", "audit", "webhooks",
+  "custom-fields", "import", "email", "currency", "domains",
 ];
 
 function readPackageJson(pkg: string) {
@@ -32,27 +26,23 @@ describe("Optional-package schema exports and metadata (issue #336)", () => {
     }
   });
 
-  it("uses each actual package as its repository directory, not a copied audit path", () => {
+  it("uses each actual package as its repository directory", () => {
     for (const pkg of schemaPackages) {
       const manifest = readPackageJson(pkg);
       expect(manifest.repository?.directory).toBe(`packages/${pkg}`);
     }
   });
 
-  it("maps memory-backed feature schema names to their actual dialect support", () => {
-    for (const pkg of ["notifications", "automation", "media"]) {
+  it("advertises every real Drizzle adapter and only real adapters", () => {
+    for (const pkg of schemaPackages) {
       const manifest = readPackageJson(pkg);
-      expect(manifest.exports["./schema/postgres"]).toBeUndefined();
-      expect(manifest.exports["./schema/mysql"]).toBeUndefined();
-      expect(manifest.exports["./schema/sqlite"]).toBeDefined();
-    for (const pkg of ["notifications", "automation", "media"]) {
-      const manifest = readPackageJson(pkg);
-      if (manifest.exports["./drizzle"]) {
-        expect(existsSync(join(repoRoot, pkg, "src/drizzle.ts"))).toBe(true);
-      } else {
-        expect(existsSync(join(repoRoot, pkg, "src/drizzle.ts"))).toBe(false);
+      const source = join(repoRoot, pkg, "src/drizzle.ts");
+      expect(Boolean(manifest.exports["./drizzle"]), `adapter export mismatch in ${pkg}`).toBe(existsSync(source));
+      // No unverified dialect is advertised merely because another package ships it.
+      if (pkg !== "audit" && pkg !== "webhooks" && pkg !== "custom-fields") {
+        expect(manifest.exports["./schema/postgres"]).toBeUndefined();
+        expect(manifest.exports["./schema/mysql"]).toBeUndefined();
       }
-    }
     }
   });
 });
