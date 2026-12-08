@@ -1,5 +1,6 @@
 import { ApiError } from "../../utils/errors.js";
 import { getUserRoles } from "../roles.js";
+import { createPermissionChecker } from "../../auth/permission.js";
 
 /**
  * Evaluates resource-level access for an operation. Sequence is role-based
@@ -47,11 +48,9 @@ export async function checkAccess(
   }
   // 1. Check declarative permission string
   const requiredPermission = config.permissions?.[action];
-  if (requiredPermission && globalConfig?.auth?.can) {
-    const hasPermission = await globalConfig.auth.can(appContext, requiredPermission, record);
+  if (requiredPermission) {
+    const hasPermission = await createPermissionChecker(globalConfig)(appContext, requiredPermission, record);
     if (!hasPermission) throw ApiError.forbidden();
-  } else if (requiredPermission && !globalConfig?.auth?.can) {
-    throw ApiError.internal(`Resource requires permission '${requiredPermission}' but 'auth.can' is not configured in createApp.`);
   }
 
   // 2. Check custom authorize callback (Row-Level Security)

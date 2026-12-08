@@ -1,6 +1,7 @@
 import { ApiError } from "../utils/errors.js";
 import { enforceWorkflowRoles, stripDisallowedFields, resolveTransition } from "./workflow.js";
 import { getUserRoles } from "./roles.js";
+import { createPermissionChecker } from "../auth/permission.js";
 
 /** Outcome of evaluating a mutation against its current workflow state. */
 export interface WorkflowEvaluation {
@@ -51,8 +52,8 @@ export async function evaluateWorkflowUpdate(
       throw new ApiError(403, "FORBIDDEN", `Not authorized to execute transition to '${targetState}'.`);
     }
   }
-  if (matchingTransition.permission && globalConfig?.auth?.can) {
-    const hasPermission = await globalConfig.auth.can(appContext, matchingTransition.permission, existingRecord);
+  if (matchingTransition.permission) {
+    const hasPermission = await createPermissionChecker(globalConfig)(appContext, matchingTransition.permission, existingRecord);
     if (!hasPermission) {
       throw new ApiError(403, "FORBIDDEN", `Permission '${matchingTransition.permission}' required to transition to '${targetState}'.`);
     }
