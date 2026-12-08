@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createApp } from "../../src/core/factory.js";
 import { createTestDb, posts, users } from "../fixtures/db.js";
 
-describe("Cached detail/slug responses re-authorize source records (issue #326)", () => {
+describe("Cached detail/slug responses re-authorize current records (issues #326/#341)", () => {
   it("denies a previously cached detail page after the caller loses ownership", async () => {
     const { adapter } = await createTestDb();
     let owner = 1;
@@ -126,5 +126,41 @@ describe("Cached detail/slug responses re-authorize source records (issue #326)"
 
     const cacheEntry: any = [...cache.values()][0];
     expect(JSON.stringify(cacheEntry)).not.toContain("_record");
+  });
+
+  it("does not authorize a stale cached row after ownership moves to another caller", async () => {
+    const { adapter } = await createTestDb();
+    const cache = new Map<string, any>();
+    const app = createApp<{ Bindings: Record<string, unknown> }, { ownerId: number }>({
+      adapter,
+      getContext: () => ({ ownerId: 1 }),
+      cache: {
+        get: async (key: string) => cache.get(key),
+        set: async (key, value) => { cache.set(key, value); },
+        delete: async (key) => { cache.delete(key); },
+        clear: async (prefix) => { for (const key of cache.keys()) if (key.startsWith(prefix)) cache.delete(key); },
+      },
+    });
+    const resource = app.defineResource({
+      name: "posts",
+      table: posts,
+      validator: z.object({ title: z.string(), content: z.string().optional() }),
+      authorize: (context, action, record?: any) =>
+        action !== "detail" || record.authorId === context.ownerId,
+      cache: { enabled: true, keyBy: () => "owner-1" },
+    });
+
+    await adapter.insert(users, { name: "Owner", email: "owner@example.com" });
+    await adapter.insert(users, { name: "Other", email: "other@example.com" });
+    const post: any = await adapter.insert(posts, { title: "Original", authorId: 1, content: "old" });
+    expect((await resource.request(`/${post.id}`)).status).toBe(200);
+    expect(cache.size).toBeGreaterThan(0);
+
+    // Simulate an external transfer or admin mutation that does not pass this
+    // application's cache invalidator. The old cached record says owner 1.
+    await adapter.update(posts, post.id, { authorId: 2, content: "new" });
+    const response = await resource.request(`/${post.id}`);
+    expect(response.status).toBe(403);
+    expect((await response.json()).error.code).toBe("FORBIDDEN");
   });
 });

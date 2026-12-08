@@ -1,46 +1,6 @@
 import { ApiError } from "../utils/errors.js";
 import { buildVersionEtag, isNotModified } from "../utils/occ.js";
 
-/**
- * Re-authorizes a cached detail result against the current caller and their
- * row-level policy. Cached responses include their source record internally.
- * We never return that internal property to the client: it is only used to
- * re-run access checks and field projection for the caller's current context.
- */
-async function serveCachedDetailResponse(
-  response: any,
-  deps: DetailDeps,
-  c: any
-): Promise<Response | null> {
-  if (!response || typeof response !== "object" || !("_record" in response)) return null;
-
-  const { config, checkAccess, finalize, versionControl } = deps;
-  const appContext = await deps.getContext(c);
-  const sourceRecord = (response as any)._record;
-  await checkAccess(appContext, "detail", sourceRecord);
-
-  let resultRow = sourceRecord;
-  if (config.hooks?.afterFetch) {
-    const after = await config.hooks.afterFetch([sourceRecord], c, appContext);
-    if (after && after.length > 0) resultRow = after[0];
-  }
-
-  const tenancy = await deps.resolveTenancyContext(c, appContext, deps.getAdapter(c));
-  if (versionControl) {
-    const currentVersion = resultRow?.[versionControl.field];
-    if (currentVersion !== undefined && currentVersion !== null) {
-      c.header("ETag", buildVersionEtag(currentVersion));
-      const ifNoneMatch = c.req.header("If-None-Match") || c.req.header("if-none-match");
-      if (isNotModified(ifNoneMatch, currentVersion)) return c.body(null, 304);
-    }
-  }
-
-  return c.json({
-    ...response,
-    success: true,
-    data: await finalize(resultRow, appContext, config, c, "detail", tenancy),
-  });
-}
 export interface DetailDeps {
   getAdapter(c: any): any;
   getContext(c: any): Promise<any>;
@@ -61,10 +21,17 @@ export interface DetailDeps {
 }
 
 /**
- * Fetches a single record by id, applying tenancy/scope, caching, response
- * projection and optimistic-concurrency ETag handling.
+ * Detail/slug reads have one authoritative lookup and projection pipeline.
+ * A cache hit may reuse a stored HTTP response only after a current database
+ * read and current caller authorization; the cached source snapshot must not
+ * be the authorization evidence.
  */
-export async function detailResource(deps: DetailDeps, c: any, id: string) {
+async function readDetail(
+  deps: DetailDeps,
+  c: any,
+  selector: { field: "id" } | { field: string; slug: true },
+  value: string
+) {
   const {
     config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess,
     resolveTenancyContext, getCacheKey, resolveWith, finalize, versionControl,
@@ -73,28 +40,33 @@ export async function detailResource(deps: DetailDeps, c: any, id: string) {
   const adapter = getAdapter(c);
   const appContext = await getContext(c);
   await checkRateLimit(c, appContext);
-
   const tenancy = await resolveTenancyContext(c, appContext, adapter);
 
-  const cacheKey = getCacheKey(c, "detail", id, appContext, tenancy.tenantVal, tenancy.isBypassed);
-  if (cacheKey) {
-    const cached = await globalConfig!.cache!.get(cacheKey);
-    if (cached) {
-      const revalidated = await serveCachedDetailResponse(cached, deps, c);
-      if (revalidated) return revalidated;
-    }
-  }
+  const isSlug = "slug" in selector;
+  const cacheKey = getCacheKey(
+    c,
+    isSlug ? `detail:${selector.field}` : "detail",
+    value,
+    appContext,
+    tenancy.tenantVal,
+    tenancy.isBypassed
+  );
+  const cached = cacheKey ? await globalConfig.cache.get(cacheKey) : undefined;
 
+  // Cache lookup is intentionally an optimization for metadata/invalidation,
+  // never a substitute for loading current source data and its relations.
   if (config.hooks?.beforeFetch) {
-    await config.hooks.beforeFetch(c, { detailId: id }, appContext);
+    await config.hooks.beforeFetch(
+      c,
+      isSlug ? { detailId: value, slug: selector.field } : { detailId: value },
+      appContext
+    );
   }
 
-  const withTree = resolveWith("detail");
-  const queryKey = config.queryKey ?? config.name;
   const row = await adapter.findFirst(config.table, {
     where: (cols: any, ops: any) => {
       const { and, eq, isNull } = ops;
-      const conditions = [eq(cols.id, id)];
+      const conditions = [eq(cols[selector.field], value)];
       if (tenancy.tenantCondition) conditions.push(tenancy.tenantCondition);
       if (config.softDelete) conditions.push(isNull(cols[config.softDelete]));
       if (config.scope) {
@@ -103,146 +75,45 @@ export async function detailResource(deps: DetailDeps, c: any, id: string) {
       }
       return conditions.length > 1 ? and(...conditions) : conditions[0];
     },
-    with: withTree,
-    queryKey
+    with: resolveWith(isSlug ? "slug" : "detail"),
+    queryKey: config.queryKey ?? config.name,
   });
 
   if (!row) throw ApiError.notFound();
-
   await checkAccess(appContext, "detail", row);
 
-  let resultRow: any = row;
+  let resultRow = row;
   if (config.hooks?.afterFetch) {
     const after = await config.hooks.afterFetch([row], c, appContext);
-    if (after && after.length > 0) {
-      resultRow = after[0];
-    }
+    if (after && after.length > 0) resultRow = after[0];
   }
 
-  const response = {
-    success: true,
-    data: await finalize(resultRow, appContext, config, c, "detail", tenancy)
-  };
-
   if (versionControl) {
-    const currentVersion = (resultRow as any)?.[versionControl.field];
+    const currentVersion = resultRow?.[versionControl.field];
     if (currentVersion !== undefined && currentVersion !== null) {
       c.header("ETag", buildVersionEtag(currentVersion));
       const ifNoneMatch = c.req.header("If-None-Match") || c.req.header("if-none-match");
-      if (isNotModified(ifNoneMatch, currentVersion)) {
-        return c.body(null, 304);
-      }
+      if (isNotModified(ifNoneMatch, currentVersion)) return c.body(null, 304);
     }
   }
 
-  if (cacheKey) {
-    if (!Object.prototype.hasOwnProperty.call(response, "_record")) {
-      // In-memory caches revalidate the cached record against current caller
-      // permissions. Persistence that drops this private field safely falls
-      // back to a normal database query, not to stale authorization.
-      Object.defineProperty(response, "_record", {
-        value: resultRow,
-        enumerable: false,
-        writable: false,
-        configurable: false,
-      });
-    }
-    await globalConfig!.cache!.set(cacheKey, response, config.cache?.ttl);
-  }
-
+  // Store the fully projected response only after fresh authorization. This
+  // preserves the cache contract without placing an untracked private object
+  // in it or relying on cached data as proof of current access.
+  const response = {
+    success: true,
+    data: await finalize(resultRow, appContext, config, c, "detail", tenancy),
+  };
+  if (cacheKey) await globalConfig.cache.set(cacheKey, response, config.cache?.ttl);
   return c.json(response);
 }
 
-/**
- * Fetches a record by a configured slug field — the same read pipeline as
- * detail, keyed on the slug column rather than `id`.
- */
+/** Fetches a single current record by id, applying every read policy. */
+export async function detailResource(deps: DetailDeps, c: any, id: string) {
+  return readDetail(deps, c, { field: "id" }, id);
+}
+
+/** Fetches a single current record by slug through the same read pipeline. */
 export async function slugResource(deps: DetailDeps, c: any, slugField: string, value: string) {
-  const {
-    config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess,
-    resolveTenancyContext, getCacheKey, resolveWith, finalize, versionControl,
-  } = deps;
-
-  const adapter = getAdapter(c);
-  const appContext = await getContext(c);
-  await checkRateLimit(c, appContext);
-
-  const tenancy = await resolveTenancyContext(c, appContext, adapter);
-
-  const cacheKey = getCacheKey(c, `detail:${slugField}`, value, appContext, tenancy.tenantVal, tenancy.isBypassed);
-  if (cacheKey) {
-    const cached = await globalConfig!.cache!.get(cacheKey);
-    if (cached) {
-      const revalidated = await serveCachedDetailResponse(cached, deps, c);
-      if (revalidated) return revalidated;
-    }
-  }
-
-  if (config.hooks?.beforeFetch) {
-    await config.hooks.beforeFetch(c, { detailId: value, slug: slugField }, appContext);
-  }
-
-  const withTree = resolveWith("slug");
-  const queryKey = config.queryKey ?? config.name;
-
-  const row = await adapter.findFirst(config.table, {
-    where: (cols: any, ops: any) => {
-      const { and, eq, isNull } = ops;
-      const conditions = [eq(cols[slugField], value)];
-      if (tenancy.tenantCondition) conditions.push(tenancy.tenantCondition);
-      if (config.softDelete) conditions.push(isNull(cols[config.softDelete]));
-      if (config.scope) {
-        const scoped = config.scope(cols, ops, appContext);
-        if (scoped) conditions.push(scoped);
-      }
-      return conditions.length > 1 ? and(...conditions) : conditions[0];
-    },
-    with: withTree,
-    queryKey
-  });
-
-  if (!row) throw ApiError.notFound();
-
-  await checkAccess(appContext, "detail", row);
-
-  let resultRow: any = row;
-  if (config.hooks?.afterFetch) {
-    const after = await config.hooks.afterFetch([row], c, appContext);
-    if (after && after.length > 0) {
-      resultRow = after[0];
-    }
-  }
-
-  const response = {
-    success: true,
-    data: await finalize(resultRow, appContext, config, c, "detail", tenancy)
-  };
-
-  if (versionControl) {
-    const currentVersion = (resultRow as any)?.[versionControl.field];
-    if (currentVersion !== undefined && currentVersion !== null) {
-      c.header("ETag", buildVersionEtag(currentVersion));
-      const ifNoneMatch = c.req.header("If-None-Match") || c.req.header("if-none-match");
-      if (isNotModified(ifNoneMatch, currentVersion)) {
-        return c.body(null, 304);
-      }
-    }
-  }
-
-  if (cacheKey) {
-    if (!Object.prototype.hasOwnProperty.call(response, "_record")) {
-      // In-memory caches revalidate the cached record against current caller
-      // permissions. Persistence that drops this private field safely falls
-      // back to a normal database query, not to stale authorization.
-      Object.defineProperty(response, "_record", {
-        value: resultRow,
-        enumerable: false,
-        writable: false,
-        configurable: false,
-      });
-    }
-    await globalConfig!.cache!.set(cacheKey, response, config.cache?.ttl);
-  }
-
-  return c.json(response);
+  return readDetail(deps, c, { field: slugField, slug: true }, value);
 }
