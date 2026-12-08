@@ -33,9 +33,14 @@ export function createAutomationEngine(
   options: AutomationEngineExOptions = {}
 ): AutomationEngine {
   const ruleStore = options.ruleStore ?? createMemoryAutomationRuleStore(options.initialRules ?? []);
+  const ruleInitialization = options.ruleStore
+    ? Promise.all((options.initialRules ?? []).map((rule) => ruleStore.add(rule)))
+    : Promise.resolve([]);
   const runStore = options.runStore ?? createMemoryAutomationRunStore(options.maxLogsLimit || 500);
+  // Observe initialization rejections immediately so a supplied failing port
+  // cannot become an unhandled rejection before its next awaited operation.
+  ruleInitialization.catch(() => undefined);
   const actionHandlers = new Map<string, ActionHandler>();
-  const maxLogs = options.maxLogsLimit || 500;
   const eventBus = options.eventBus;
   const notificationEngine = options.notificationEngine;
 
@@ -59,8 +64,12 @@ export function createAutomationEngine(
     const title = interpolateTemplate(titleTemplate, record);
     const body = interpolateTemplate(bodyTemplate, record);
 
+    if (!notificationEngine?.store && !eventBus) {
+      return { sent: false, reason: "No notification store or event transport configured" };
+    }
+
     if (notificationEngine && notificationEngine.store) {
-      notificationEngine.store.add({
+      await notificationEngine.store.add({
         id: `notif_auto_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
         title,
         body,
@@ -168,23 +177,17 @@ export function createAutomationEngine(
     }
   }
 
-  // Register initial rules (memory store is pre-seeded; custom stores get them here)
-  if (options.initialRules && !options.ruleStore) {
-    // already seeded by createMemoryAutomationRuleStore
-  } else if (options.initialRules) {
-    for (const rule of options.initialRules) {
-      ruleStore.add(rule);
-    }
-  }
+  // Caller-provided initial rules go through the same awaited barrier as
+  // processing; in-memory rules are seeded in the factory above.
 
   const engine: AutomationEngine = {
     addRule(rule) {
-      ruleStore.add(rule);
-      return rule;
+      return ruleInitialization.then(() => ruleStore.add(rule));
     },
 
-    getRules(resource) {
-      const all = ruleStore.list() as AutomationRule[];
+    async getRules(resource) {
+      await ruleInitialization;
+      const all = await ruleStore.list();
       if (resource && resource !== "*") {
         return all.filter((r) => r.resource === "*" || r.resource === resource);
       }
@@ -192,15 +195,14 @@ export function createAutomationEngine(
     },
 
     getRule(id) {
-      return ruleStore.get(id);
+      return ruleInitialization.then(() => ruleStore.get(id));
     },
 
-    updateRule(id, updates) {
-      const existing = ruleStore.get(id) as AutomationRule | undefined;
-      if (!existing) return undefined;
-      const updated = { ...existing, ...updates };
-      ruleStore.update(id, updated);
-      return updated;
+    async updateRule(id, updates) {
+      // The store owns read/merge/write semantics; an extra engine read would
+      // race concurrent changes and double the I/O on every update.
+      await ruleInitialization;
+      return Promise.resolve(ruleStore.update(id, updates));
     },
 
     removeRule(id) {
@@ -212,18 +214,19 @@ export function createAutomationEngine(
     },
 
     getExecutionLogs(limit = 100) {
-      return runStore.list(limit) as AutomationExecutionResult[];
+      return runStore.list(limit);
     },
 
     clearExecutionLogs() {
-      runStore.clear();
+      return runStore.clear();
     },
 
     async processEvent(event) {
+      await ruleInitialization;
       const record = event.data || {};
       const results: AutomationExecutionResult[] = [];
 
-      for (const rule of ruleStore.list() as AutomationRule[]) {
+      for (const rule of await ruleStore.list()) {
         if (!rule.enabled) continue;
 
         // 1. Resource match
@@ -312,7 +315,7 @@ export function createAutomationEngine(
           tenantId: event.tenantId,
         };
 
-        runStore.record(executionLog);
+        await runStore.record(executionLog);
 
         results.push(executionLog);
       }
@@ -350,12 +353,17 @@ export function createAutomationEngine(
     },
   };
 
+  // Event ordering is preserved for subscriptions. Persistent ports are
+  // awaited through each engine operation; synchronous caller APIs are not
+  // allowed to claim that the event has already completed processing.
+  let dispatchQueue = Promise.resolve<unknown>(undefined);
+
   // Auto-subscribe to EventBus if provided
   if (eventBus) {
     eventBus.subscribe("*", (event: RealtimeEvent) => {
-      // Don't recurse on internal events
       if (event.resource === "notifications" || event.resource === "automations") return;
-      engine.processEvent(event);
+      dispatchQueue = dispatchQueue.then(() => engine.processEvent(event));
+      dispatchQueue.catch((err) => console.error("[HonoCube AutomationEngine] Event processing failed:", err));
     });
   }
 

@@ -53,7 +53,7 @@ export function createAutomationFeature(options: AutomationFeatureOptions = {}):
       api.get("/automations", async (c: any) => {
         const denied = await guard(c);
         if (denied) return denied;
-        const rules = engine!.getRules(c.req.query("resource"));
+        const rules = await engine!.getRules(c.req.query("resource"));
         return c.json({ data: rules });
       });
 
@@ -61,20 +61,20 @@ export function createAutomationFeature(options: AutomationFeatureOptions = {}):
         const denied = await guard(c);
         if (denied) return denied;
         const body = await c.req.json();
-        const rule = engine!.addRule({ enabled: true, ...body } as AutomationRule);
+        const rule = await engine!.addRule({ enabled: true, ...body } as AutomationRule);
         return c.json({ data: rule }, 201);
       });
 
       api.get("/automations/logs", async (c: any) => {
         const denied = await guard(c);
         if (denied) return denied;
-        return c.json({ data: engine!.getExecutionLogs() });
+        return c.json({ data: await engine!.getExecutionLogs() });
       });
 
       api.get("/automations/:id", async (c: any) => {
         const denied = await guard(c);
         if (denied) return denied;
-        const rule = engine!.getRule(c.req.param("id"));
+        const rule = await engine!.getRule(c.req.param("id"));
         if (!rule) return c.json({ error: "Automation rule not found" }, 404);
         return c.json({ data: rule });
       });
@@ -82,7 +82,7 @@ export function createAutomationFeature(options: AutomationFeatureOptions = {}):
       api.put("/automations/:id", async (c: any) => {
         const denied = await guard(c);
         if (denied) return denied;
-        const updated = engine!.updateRule(c.req.param("id"), await c.req.json());
+        const updated = await engine!.updateRule(c.req.param("id"), await c.req.json());
         if (!updated) return c.json({ error: "Automation rule not found" }, 404);
         return c.json({ data: updated });
       });
@@ -90,7 +90,7 @@ export function createAutomationFeature(options: AutomationFeatureOptions = {}):
       api.delete("/automations/:id", async (c: any) => {
         const denied = await guard(c);
         if (denied) return denied;
-        return c.json({ success: engine!.removeRule(c.req.param("id")) });
+        return c.json({ success: await engine!.removeRule(c.req.param("id")) });
       });
 
       api.post("/automations/test", async (c: any) => {
