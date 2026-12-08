@@ -14,6 +14,11 @@ import type {
 
 export interface OutboxStore {
   record(entry: OutboxRecord): OutboxRecord | Promise<OutboxRecord>;
+  /**
+   * Rebind a store to the mutation's active database transaction when the
+   * backing adapter is Drizzle. Other ports do not require this optional seam.
+   */
+  inTransaction?(tx: any): OutboxStore;
   /** Pending entries whose nextRetryAt is due (or never set). */
   listDue?(limit?: number): OutboxRecord[] | Promise<OutboxRecord[]>;
   updateStatus?(

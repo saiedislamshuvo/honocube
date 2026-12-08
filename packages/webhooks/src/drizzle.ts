@@ -65,6 +65,9 @@ export function createDrizzleOutboxStore(options: { db: any; table: any }): Outb
   });
 
   return {
+    inTransaction(tx) {
+      return createDrizzleOutboxStore({ db: tx.getDb(), table });
+    },
     async record(entry) {
       await db.insert(table).values(toRow(entry));
       return entry;

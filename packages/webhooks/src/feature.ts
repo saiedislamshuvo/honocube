@@ -35,11 +35,9 @@ export interface WebhookFeatureOptions {
 
 export function createWebhookFeature(options: WebhookFeatureOptions = {}): Feature {
   const endpointStore = options.endpointStore ?? createMemoryWebhookEndpointStore();
-  if (options.endpoints?.length) {
-    for (const ep of options.endpoints) {
-      void endpointStore.register(ep);
-    }
-  }
+  const endpointRegistration = Promise.all(
+    (options.endpoints ?? []).map((ep) => endpointStore.register(ep))
+  );
   const outboxStore = options.outboxStore ?? createMemoryOutboxStore();
   const deliveryStore = options.deliveryStore ?? createMemoryDeliveryStore();
   const fetchFn = options.fetchFn ?? globalThis.fetch;
@@ -47,6 +45,7 @@ export function createWebhookFeature(options: WebhookFeatureOptions = {}): Featu
   const retryBackoffMs = options.retryBackoffMs ?? 1000;
 
   const deliver = async (record: OutboxRecord): Promise<void> => {
+    await endpointRegistration;
     const all = await endpointStore.list(
       record.tenantId != null ? String(record.tenantId) : undefined
     );
@@ -88,8 +87,11 @@ export function createWebhookFeature(options: WebhookFeatureOptions = {}): Featu
   return {
     name: "webhooks",
 
-    async outboxSink(entry: OutboxRecord, _tx: any, c: any) {
-      await outboxStore.record(entry);
+    async outboxSink(entry: OutboxRecord, tx: any, c: any) {
+      // The kernel calls this seam inside the consumer's mutation transaction.
+      // Drizzle store ports rebind to its DB rather than opening another write
+      // on a single-connection libSQL client.
+      await (outboxStore.inTransaction?.(tx) ?? outboxStore).record(entry);
       const run = deliver(entry).catch((err) => {
         // Delivery failures never fail the mutation; they land in the log.
         console.error("[@honocube/webhooks] delivery error:", err);

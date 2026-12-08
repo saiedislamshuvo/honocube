@@ -91,7 +91,7 @@ describe("createWebhookFeature — kernel outbox seam + admin routes (Issue #238
           outboxStore,
           deliveryStore,
           fetchFn: fetchFn as any,
-          mode: "sync",
+          mode: "async",
           endpoints: [{ id: "ep1", url: "https://hooks.test/b", secret: "s", events: ["*"], enabled: true }],
         }),
       ],
@@ -101,13 +101,16 @@ describe("createWebhookFeature — kernel outbox seam + admin routes (Issue #238
       table: posts,
       validator: z.object({ title: z.string() }),
     });
-    await postsResource.request("/", {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const response = await postsResource.request("/", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ title: "Persisted" }),
     });
+    expect(response.status).toBe(201);
 
-    expect(await outboxStore.listDue!()).toBeDefined();
+    expect(await outboxStore.listDue!()).toHaveLength(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     const deliveries = await deliveryStore.list();
     expect(deliveries).toHaveLength(1);
   });
