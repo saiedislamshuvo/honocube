@@ -11,6 +11,8 @@ const schemaPackages = [
   "audit",
   "webhooks",
   "custom-fields",
+  "import",
+  "email",
 ];
 
 function readPackageJson(pkg: string) {

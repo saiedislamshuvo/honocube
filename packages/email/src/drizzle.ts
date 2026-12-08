@@ -1,0 +1,74 @@
+import { eq } from "drizzle-orm";
+import type { EmailTemplate } from "@honocube/contracts";
+import type { EmailTemplateStore } from "./store.js";
+
+export function createDrizzleEmailTemplateStore(options: { db: any; table: any }): EmailTemplateStore {
+  const { db, table } = options;
+  const toRow = (t: EmailTemplate) => ({
+    id: t.id,
+    name: t.name,
+    description: t.description ?? null,
+    category: t.category,
+    subject: t.subject,
+    previewText: t.previewText ?? null,
+    bodyHtml: t.bodyHtml,
+    bodyText: t.bodyText ?? null,
+    locale: t.locale ?? null,
+    translations: t.translations ? JSON.stringify(t.translations) : null,
+    tokens: t.tokens ? JSON.stringify(t.tokens) : null,
+    senderName: t.senderName ?? null,
+    senderEmail: t.senderEmail ?? null,
+    replyTo: t.replyTo ?? null,
+    layoutId: t.layoutId ?? null,
+    active: t.active,
+    tenantId: t.tenantId ?? null,
+    createdAt: t.createdAt ?? null,
+    updatedAt: t.updatedAt ?? null,
+  });
+  const fromRow = (r: any): EmailTemplate => ({
+    id: r.id,
+    name: r.name,
+    description: r.description ?? undefined,
+    category: r.category,
+    subject: r.subject,
+    previewText: r.previewText ?? undefined,
+    bodyHtml: r.bodyHtml,
+    bodyText: r.bodyText ?? undefined,
+    locale: r.locale ?? undefined,
+    translations: r.translations ? JSON.parse(r.translations) : undefined,
+    tokens: r.tokens ? JSON.parse(r.tokens) : undefined,
+    senderName: r.senderName ?? undefined,
+    senderEmail: r.senderEmail ?? undefined,
+    replyTo: r.replyTo ?? undefined,
+    layoutId: r.layoutId ?? undefined,
+    active: Boolean(r.active),
+    tenantId: r.tenantId ?? undefined,
+    createdAt: r.createdAt ?? undefined,
+    updatedAt: r.updatedAt ?? undefined,
+  });
+  const store: EmailTemplateStore = {
+    async list(filter) {
+      let items = (await db.select().from(table)).map(fromRow);
+      if (filter?.category) items = items.filter((t: EmailTemplate) => t.category === filter.category);
+      if (filter?.locale) items = items.filter((t: EmailTemplate) => t.locale === filter.locale);
+      return items;
+    },
+    async get(id) {
+      const [row] = await db.select().from(table).where(eq(table.id, id)).limit(1);
+      return row ? fromRow(row) : undefined;
+    },
+    async upsert(template) {
+      const existing = await store.get(template.id);
+      const item = { ...template, updatedAt: Date.now(), createdAt: template.createdAt ?? existing?.createdAt ?? Date.now() };
+      if (existing) await db.update(table).set(toRow(item)).where(eq(table.id, template.id));
+      else await db.insert(table).values(toRow(item));
+      return item;
+    },
+    async delete(id) {
+      if (!(await store.get(id))) return false;
+      await db.delete(table).where(eq(table.id, id));
+      return true;
+    },
+  };
+  return store;
+}

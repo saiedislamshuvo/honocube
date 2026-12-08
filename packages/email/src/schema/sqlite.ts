@@ -1,20 +1,29 @@
 /**
- * SQLite table factory for email templates.
- * The single column contract — `schema/sqlite.sql` is generated from this.
+ * Canonical SQLite email-template row shape. Complete shared contracts are
+ * preserved as JSON where a portable SQL type is not appropriate.
  */
-
-import { sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
 
 export function declareEmailTemplateTable(name = "email_templates") {
   return sqliteTable(name, {
     id: text("id").primaryKey(),
-    category: text("category"),
+    name: text("name").notNull(),
+    description: text("description"),
+    category: text("category").notNull(),
     subject: text("subject").notNull(),
-    preheader: text("preheader"),
-    bodyHtml: text("body_html"),
+    previewText: text("preview_text"),
+    bodyHtml: text("body_html").notNull(),
     bodyText: text("body_text"),
     locale: text("locale"),
+    translations: text("translations"), // JSON
+    tokens: text("tokens"), // JSON
+    senderName: text("sender_name"),
+    senderEmail: text("sender_email"),
+    replyTo: text("reply_to"),
     layoutId: text("layout_id"),
-    updatedAt: text("updated_at"),
+    active: integer("active", { mode: "boolean" }).notNull().default(true),
+    tenantId: text("tenant_id"),
+    createdAt: integer("created_at"), // epoch milliseconds
+    updatedAt: integer("updated_at"), // epoch milliseconds
   });
 }
