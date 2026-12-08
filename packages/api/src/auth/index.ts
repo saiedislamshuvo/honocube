@@ -5,3 +5,4 @@
  */
 export type { Actor, ThirdPartyAuthPort, BaseAuthPort } from "./port.js";
 export { resolveActor, resolveActorObject } from "./resolver.js";
+export { authorizePermission, createPermissionChecker, toContractsPermissionInput } from "./permission.js";
