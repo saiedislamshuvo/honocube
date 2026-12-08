@@ -17,16 +17,6 @@
       "import": "./dist/schema/sqlite.js",
       "default": "./dist/schema/sqlite.js"
     },
-    "./schema/postgres": {
-      "types": "./dist/schema/postgres.d.ts",
-      "import": "./dist/schema/postgres.js",
-      "default": "./dist/schema/postgres.js"
-    },
-    "./schema/mysql": {
-      "types": "./dist/schema/mysql.d.ts",
-      "import": "./dist/schema/mysql.js",
-      "default": "./dist/schema/mysql.js"
-    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -43,7 +33,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/saiedislamshuvo/honocube.git",
-    "directory": "packages/audit"
+    "directory": "packages/automation"
   },
   "homepage": "https://honocube.com",
   "bugs": {
