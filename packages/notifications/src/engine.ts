@@ -1,3 +1,5 @@
+import type { NotificationRuleStore } from "./rule-store.js";
+import { createMemoryNotificationRuleStore } from "./rule-store.js";
 import type {
   NotificationRule,
   NotificationChannelType,
@@ -6,32 +8,24 @@ import type {
   DispatchedNotification,
   RealtimeEvent,
 } from "@honocube/contracts";
-import {
-  evaluateRule,
-  renderNotification,
-} from "@honocube/contracts";
+import { evaluateRule, renderNotification } from "@honocube/contracts";
 
-export type ChannelHandler = (
-  notification: DispatchedNotification
-) => Promise<any> | any;
+export type ChannelHandler = (notification: DispatchedNotification) => Promise<any> | any;
 
 export interface NotificationStore {
-  add(notification: InAppNotification): InAppNotification;
-  list(filter?: {
-    tenantId?: string;
-    read?: boolean;
-    limit?: number;
-  }): InAppNotification[];
-  get(id: string): InAppNotification | undefined;
-  markAsRead(id: string): boolean;
-  markAllAsRead(tenantId?: string): number;
-  delete(id: string): boolean;
-  clear(): void;
+  add(notification: InAppNotification): InAppNotification | Promise<InAppNotification>;
+  list(filter?: { tenantId?: string; read?: boolean; limit?: number }): InAppNotification[] | Promise<InAppNotification[]>;
+  get(id: string): (InAppNotification | undefined) | Promise<InAppNotification | undefined>;
+  markAsRead(id: string): boolean | Promise<boolean>;
+  markAllAsRead(tenantId?: string): number | Promise<number>;
+  delete(id: string): boolean | Promise<boolean>;
+  clear(): void | Promise<void>;
 }
 
 export interface NotificationEngineOptions {
   eventBus?: any;
   store?: NotificationStore;
+  ruleStore?: NotificationRuleStore;
   initialRules?: NotificationRule[];
   channelHandlers?: Record<string, ChannelHandler>;
   maxHistorySize?: number;
@@ -39,109 +33,57 @@ export interface NotificationEngineOptions {
 
 export interface NotificationEngine {
   store: NotificationStore;
-  addRule(rule: NotificationRule): NotificationRule;
-  getRules(resource?: string): NotificationRule[];
-  getRule(id: string): NotificationRule | undefined;
-  updateRule(id: string, updates: Partial<NotificationRule>): NotificationRule | undefined;
-  removeRule(id: string): boolean;
-  registerChannelHandler(
-    type: NotificationChannelType | string,
-    handler: ChannelHandler
-  ): void;
+  ruleStore: NotificationRuleStore;
+  addRule(rule: NotificationRule): NotificationRule | Promise<NotificationRule>;
+  getRules(resource?: string): NotificationRule[] | Promise<NotificationRule[]>;
+  getRule(id: string): (NotificationRule | undefined) | Promise<NotificationRule | undefined>;
+  updateRule(id: string, updates: Partial<NotificationRule>): (NotificationRule | undefined) | Promise<NotificationRule | undefined>;
+  removeRule(id: string): boolean | Promise<boolean>;
+  registerChannelHandler(type: NotificationChannelType | string, handler: ChannelHandler): void;
   getDispatchedHistory(limit?: number): DispatchedNotification[];
   processEvent(event: RealtimeEvent): Promise<DispatchedNotification[]>;
-  testRule(
-    rule: NotificationRule,
-    mockEvent: any
-  ): { matched: boolean; rendered?: { title: string; body: string; severity: NotificationSeverity } };
+  testRule(rule: NotificationRule, mockEvent: any): { matched: boolean; rendered?: { title: string; body: string; severity: NotificationSeverity } };
 }
 
-/**
- * Creates an in-memory notification store for InAppNotification records.
- */
 export function createNotificationStore(): NotificationStore {
   const notifications = new Map<string, InAppNotification>();
-
   return {
-    add(notification) {
-      notifications.set(notification.id, notification);
-      return notification;
-    },
-
+    add(notification) { notifications.set(notification.id, notification); return notification; },
     list(filter = {}) {
-      let items = Array.from(notifications.values());
-
-      if (filter.tenantId) {
-        items = items.filter((n) => !n.tenantId || n.tenantId === filter.tenantId);
-      }
-
-      if (filter.read !== undefined) {
-        items = items.filter((n) => n.read === filter.read);
-      }
-
-      // Sort newest first
+      let items = [...notifications.values()];
+      if (filter.tenantId) items = items.filter((n) => !n.tenantId || n.tenantId === filter.tenantId);
+      if (filter.read !== undefined) items = items.filter((n) => n.read === filter.read);
       items.sort((a, b) => b.createdAt - a.createdAt);
-
-      if (filter.limit && filter.limit > 0) {
-        items = items.slice(0, filter.limit);
-      }
-
+      if (filter.limit && filter.limit > 0) items = items.slice(0, filter.limit);
       return items;
     },
-
-    get(id) {
-      return notifications.get(id);
-    },
-
-    markAsRead(id) {
-      const item = notifications.get(id);
-      if (item) {
-        item.read = true;
-        return true;
-      }
-      return false;
-    },
-
+    get(id) { return notifications.get(id); },
+    markAsRead(id) { const n = notifications.get(id); if (!n) return false; n.read = true; return true; },
     markAllAsRead(tenantId) {
       let count = 0;
-      for (const item of notifications.values()) {
-        if (!tenantId || item.tenantId === tenantId) {
-          if (!item.read) {
-            item.read = true;
-            count++;
-          }
-        }
+      for (const n of notifications.values()) {
+        if ((!tenantId || n.tenantId === tenantId) && !n.read) { n.read = true; count++; }
       }
       return count;
     },
-
-    delete(id) {
-      return notifications.delete(id);
-    },
-
-    clear() {
-      notifications.clear();
-    },
+    delete(id) { return notifications.delete(id); },
+    clear() { notifications.clear(); },
   };
 }
 
-/**
- * Creates a reactive Notification Engine capable of evaluating condition-based rules
- * on record mutation events and dispatching notifications across multiple channels.
- */
-export function createNotificationEngine(
-  options: NotificationEngineOptions = {}
-): NotificationEngine {
+export function createNotificationEngine(options: NotificationEngineOptions = {}): NotificationEngine {
   const store = options.store || createNotificationStore();
-  const rules = new Map<string, NotificationRule>();
   const channelHandlers = new Map<string, ChannelHandler>();
-  const dispatchHistory: DispatchedNotification[] = [];
+  const dispatched: DispatchedNotification[] = [];
   const maxHistory = options.maxHistorySize || 500;
   const eventBus = options.eventBus;
-
-  // Register default channel handlers
-  const defaultInAppHandler: ChannelHandler = (notification) => {
-    const inApp: InAppNotification = {
+  const ruleStore = options.ruleStore || createMemoryNotificationRuleStore(options.initialRules);
+  const initial = options.ruleStore
+    ? Promise.all((options.initialRules ?? []).map((rule) => ruleStore.add(rule)))
+    : Promise.resolve([]);
+  initial.catch(() => undefined);
+  channelHandlers.set("in_app", async (notification) => {
+    const item: InAppNotification = {
       id: notification.id,
       ruleId: notification.ruleId,
       title: notification.title,
@@ -154,134 +96,52 @@ export function createNotificationEngine(
       createdAt: notification.timestamp,
       tenantId: notification.tenantId,
     };
-
-    store.add(inApp);
-
-    // If event bus is present, broadcast instant notification event to live clients
-    if (eventBus) {
-      eventBus.publish({
-        type: "notification:received",
-        resource: "notifications",
-        data: inApp,
-        tenantId: inApp.tenantId,
-      });
-    }
-
-    return inApp;
-  };
-
-  channelHandlers.set("in_app", defaultInAppHandler);
-
-  // Register optional custom handlers passed via options
-  if (options.channelHandlers) {
-    for (const [type, handler] of Object.entries(options.channelHandlers)) {
-      channelHandlers.set(type, handler);
-    }
-  }
-
-  // Register initial rules
-  if (options.initialRules) {
-    for (const rule of options.initialRules) {
-      rules.set(rule.id, rule);
-    }
+    await store.add(item);
+    eventBus?.publish({ type: "notification:received", resource: "notifications", data: item, tenantId: item.tenantId });
+    return item;
+  });
+  for (const [type, handler] of Object.entries(options.channelHandlers ?? {})) {
+    channelHandlers.set(type, handler);
   }
 
   const engine: NotificationEngine = {
     store,
-
-    addRule(rule) {
-      rules.set(rule.id, rule);
-      return rule;
-    },
-
-    getRules(resource) {
-      const all = Array.from(rules.values());
-      if (resource && resource !== "*") {
-        return all.filter((r) => r.resource === "*" || r.resource === resource);
-      }
-      return all;
-    },
-
-    getRule(id) {
-      return rules.get(id);
-    },
-
-    updateRule(id, updates) {
-      const existing = rules.get(id);
-      if (!existing) return undefined;
-      const updated = { ...existing, ...updates };
-      rules.set(id, updated);
-      return updated;
-    },
-
-    removeRule(id) {
-      return rules.delete(id);
-    },
-
-    registerChannelHandler(type, handler) {
-      channelHandlers.set(type, handler);
-    },
-
-    getDispatchedHistory(limit = 100) {
-      return dispatchHistory.slice(0, limit);
-    },
-
+    ruleStore,
+    async addRule(rule) { await initial; return ruleStore.add(rule); },
+    async getRules(resource) { await initial; return ruleStore.list(resource); },
+    async getRule(id) { await initial; return ruleStore.get(id); },
+    async updateRule(id, updates) { await initial; return ruleStore.update(id, updates); },
+    async removeRule(id) { await initial; return ruleStore.delete(id); },
+    registerChannelHandler(type, handler) { channelHandlers.set(type, handler); },
+    getDispatchedHistory(limit = 100) { return dispatched.slice(0, limit); },
     async processEvent(event) {
-      const matchingRules: NotificationRule[] = [];
-
-      for (const rule of rules.values()) {
-        if (evaluateRule(rule, event)) {
-          matchingRules.push(rule);
-        }
-      }
-
-      if (matchingRules.length === 0) return [];
-
-      const dispatched: DispatchedNotification[] = [];
-
-      for (const rule of matchingRules) {
+      await initial;
+      const matching = (await ruleStore.list()).filter((rule) => evaluateRule(rule, event));
+      const output: DispatchedNotification[] = [];
+      for (const rule of matching) {
         const { title, body, severity } = renderNotification(rule, event);
-
         for (const channel of rule.channels) {
-          const notificationId = `notif_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-          const dispatchedItem: DispatchedNotification = {
-            id: notificationId,
-            ruleId: rule.id,
-            channel,
-            title,
-            body,
-            severity,
-            event,
-            timestamp: Date.now(),
-            tenantId: event.tenantId,
+          const item: DispatchedNotification = {
+            id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+            ruleId: rule.id, channel, title, body, severity, event,
+            timestamp: Date.now(), tenantId: event.tenantId,
           };
-
-          // Record in bounded history
-          dispatchHistory.unshift(dispatchedItem);
-          if (dispatchHistory.length > maxHistory) {
-            dispatchHistory.pop();
-          }
-
-          dispatched.push(dispatchedItem);
-
-          // Invoke handler if registered
           const handler = channelHandlers.get(channel.type);
-          if (handler) {
+          if (!handler) item.error = `No handler registered for channel '${channel.type}'`;
+          else {
             try {
-              await handler(dispatchedItem);
+              await handler(item);
             } catch (err) {
-              console.error(
-                `[HonoCube NotificationEngine] Failed dispatch on channel '${channel.type}':`,
-                err
-              );
+              item.error = err instanceof Error ? err.message : String(err);
             }
           }
+          dispatched.unshift(item);
+          if (dispatched.length > maxHistory) dispatched.pop();
+          output.push(item);
         }
       }
-
-      return dispatched;
+      return output;
     },
-
     testRule(rule, mockEvent) {
       const event = {
         resource: rule.resource === "*" ? "test" : rule.resource,
@@ -289,25 +149,13 @@ export function createNotificationEngine(
         data: mockEvent?.data || mockEvent,
         ...mockEvent,
       };
-
-      const matched = evaluateRule(rule, event);
-      if (!matched) {
-        return { matched: false };
-      }
-
-      const rendered = renderNotification(rule, event);
-      return { matched: true, rendered };
+      if (!evaluateRule(rule, event)) return { matched: false };
+      return { matched: true, rendered: renderNotification(rule, event) };
     },
   };
-
-  // If eventBus provided, automatically listen to all events
-  if (eventBus) {
-    eventBus.subscribe("*", (event: RealtimeEvent) => {
-      // Don't loop on notification events
-      if (event.resource === "notifications") return;
-      engine.processEvent(event);
-    });
-  }
-
+  eventBus?.subscribe("*", (event: RealtimeEvent) => {
+    if (event.resource === "notifications") return;
+    void engine.processEvent(event).catch((err) => console.error("[HonoCube Notifications] Event processing failed:", err));
+  });
   return engine;
 }

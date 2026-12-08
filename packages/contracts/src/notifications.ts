@@ -87,7 +87,10 @@ export interface DispatchedNotification {
   event: any;
   timestamp: number;
   tenantId?: string;
+  /** Missing sender or transport failure; successful persisted dispatch may be absent. */
+  error?: string;
 }
+
 
 /**
  * Evaluates whether a single condition holds true for a record.
