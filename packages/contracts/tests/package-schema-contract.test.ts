@@ -37,12 +37,13 @@ describe("Optional-package schema exports and metadata (issue #336)", () => {
     }
   });
 
-  it("advertises no postgres/mysql storage path for memory-only packages", () => {
+  it("maps memory-backed feature schema names to their actual dialect support", () => {
     for (const pkg of ["notifications", "automation", "media"]) {
       const manifest = readPackageJson(pkg);
       expect(manifest.exports["./schema/postgres"]).toBeUndefined();
       expect(manifest.exports["./schema/mysql"]).toBeUndefined();
       expect(manifest.exports["./schema/sqlite"]).toBeDefined();
+      expect(manifest.exports["./drizzle"]).toBeUndefined();
     }
   });
 });
