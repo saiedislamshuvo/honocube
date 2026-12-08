@@ -19,10 +19,11 @@ import {
   type ChannelHandler,
   type NotificationEngine,
 } from "./engine.js";
+import { createMemoryNotificationRuleStore, type NotificationRuleStore } from "./rule-store.js";
 
 export interface NotificationsFeatureOptions {
-  /** Persistence port for in-app notifications (memory by default). */
   store?: NotificationStore;
+  ruleStore?: NotificationRuleStore;
   initialRules?: NotificationRule[];
   /** Channel adapters — keyed by channel type ("email", "slack", …). */
   channelSenders?: Record<string, ChannelHandler>;
@@ -45,7 +46,7 @@ export function createNotificationsFeature(
       engine = createNotificationEngine({
         eventBus: ctx.eventBus,
         store: options.store ?? createNotificationStore(),
-        initialRules: options.initialRules,
+        ruleStore: options.ruleStore ?? createMemoryNotificationRuleStore(options.initialRules),
         channelHandlers: options.channelSenders,
         maxHistorySize: options.maxHistorySize,
       });
@@ -66,8 +67,8 @@ export function createNotificationsFeature(
         const read = readParam !== undefined ? readParam === "true" : undefined;
         const tenantId = c.req.query("tenantId");
         const limit = c.req.query("limit") ? Number(c.req.query("limit")) : 50;
-        const items = engine!.store.list({ read, tenantId, limit });
-        const unreadCount = engine!.store.list({ read: false, tenantId }).length;
+        const items = await engine!.store.list({ read, tenantId, limit });
+        const unreadCount = (await engine!.store.list({ read: false, tenantId })).length;
         return c.json({ data: items, total: items.length, unreadCount });
       });
 
@@ -75,21 +76,21 @@ export function createNotificationsFeature(
         const denied = await guard(c);
         if (denied) return denied;
         const body = await c.req.json().catch(() => ({}));
-        const count = engine!.store.markAllAsRead(body.tenantId || c.get?.("tenantId"));
+        const count = await engine!.store.markAllAsRead(body.tenantId || c.get?.("tenantId"));
         return c.json({ success: true, updated: count });
       });
 
       api.delete("/notifications/:id", async (c: any) => {
         const denied = await guard(c);
         if (denied) return denied;
-        const removed = engine!.store.delete(c.req.param("id"));
+        const removed = await engine!.store.delete(c.req.param("id"));
         return c.json({ success: removed });
       });
 
       api.get("/notification-rules", async (c: any) => {
         const denied = await guard(c);
         if (denied) return denied;
-        const rules = engine!.getRules(c.req.query("resource"));
+        const rules = await engine!.getRules(c.req.query("resource"));
         return c.json({ data: rules, total: rules.length });
       });
 
@@ -97,14 +98,14 @@ export function createNotificationsFeature(
         const denied = await guard(c);
         if (denied) return denied;
         const body = await c.req.json();
-        const rule = engine!.addRule({ enabled: true, ...body });
+        const rule = await engine!.addRule({ enabled: true, ...body });
         return c.json({ data: rule }, 201);
       });
 
       api.put("/notification-rules/:id", async (c: any) => {
         const denied = await guard(c);
         if (denied) return denied;
-        const updated = engine!.updateRule(c.req.param("id"), await c.req.json());
+        const updated = await engine!.updateRule(c.req.param("id"), await c.req.json());
         if (!updated) return c.json({ error: "Rule not found" }, 404);
         return c.json({ data: updated });
       });
@@ -112,7 +113,7 @@ export function createNotificationsFeature(
       api.delete("/notification-rules/:id", async (c: any) => {
         const denied = await guard(c);
         if (denied) return denied;
-        return c.json({ success: engine!.removeRule(c.req.param("id")) });
+        return c.json({ success: await engine!.removeRule(c.req.param("id")) });
       });
 
       api.post("/notification-rules/test", async (c: any) => {
@@ -125,6 +126,8 @@ export function createNotificationsFeature(
   };
 }
 
-export type { NotificationStore, ChannelHandler, NotificationEngine };
+export { createMemoryNotificationRuleStore } from "./rule-store.js";
+export type { NotificationRuleStore } from "./rule-store.js";
+export type { NotificationStore, ChannelHandler, NotificationEngine } from "./engine.js";
 export { createNotificationEngine, createNotificationStore } from "./engine.js";
 export type { InAppNotification };

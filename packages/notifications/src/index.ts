@@ -16,7 +16,9 @@ export type {
   NotificationStore,
   ChannelHandler,
   NotificationEngine,
+  NotificationRuleStore,
 } from "./feature.js";
+export { createMemoryNotificationRuleStore } from "./feature.js";
 
 export type {
   NotificationSeverity,
