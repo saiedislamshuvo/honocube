@@ -12,15 +12,19 @@ This monorepo is managed by [Turborepo](https://turbo.build/) and [Yarn Workspac
 
 ### Packages
 
-- **`packages/api`**: The server framework (`@honocube/api`) — resources, CRUD, query/search, and the kernel ports.
-- **`packages/core`**: `@honocube/core` — headless data layer, state machines, and theme contracts for the admin.
+- **`packages/contracts`**: `@honocube/contracts` — dependency-free shared types, ports and pure helpers.
+- **`packages/api`**: The server framework (`@honocube/api`) — resources, CRUD, query/search, and the kernel ports. Framework code is organized into `config`, `auth`, `kernel`, `policy`, `tenancy`, `data`, `http`, `events`, `extensions`, `infra` and `testing` modules; `core/factory.ts` is a thin public entrypoint.
+- **Package schema contracts**: table factory implementations are grouped with each feature package; their exported paths and metadata should match their package before release.
+- **`packages/audit`, `webhooks`, `custom-fields`**: feature packages with SQLite/PostgreSQL/MySQL table factories and persistence ports. Available stores depend on the package; inspect the package README and source before choosing an adapter.
+- **Other optional feature packages**: backend capabilities behind ports. Memory-backed adapters are not a claim of complete production persistence; verify `src/` per package for delivered stores/adapters and dialect support.
+- **`packages/core`**: `@honocube/core` — headless data layer, state machines, and theme contracts for the admin; contracts are shared, server API runtime is not imported.
 - **`packages/app`**: `@honocube/app` — turnkey enterprise admin/workspace UI built on core + ui.
 - **`packages/ui`**: `@honocube/ui` — shadcn/ui presentation primitives.
 - **`packages/eslint-config`**: Shared ESLint configurations.
 - **`packages/typescript-config`**: Shared TypeScript configurations.
 
 Architecture boundaries and the package-extraction roadmap live in [`rfcs/`](./rfcs)
-— start with [`rfcs/0002-kernel-boundaries.md`](./rfcs/0002-kernel-boundaries.md).
+— start with [`rfcs/0002-kernel-boundaries.md`](./rfcs/0002-kernel-boundaries.md). The dated implementation addendum is at [`rfcs/implementation-status.md`](./rfcs/implementation-status.md). The original RFC documents remain design intent; the addendum distinguishes what currently ships from what remains planned.
 
 ## Getting Started
 

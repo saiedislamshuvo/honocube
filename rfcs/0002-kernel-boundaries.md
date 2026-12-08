@@ -1,10 +1,11 @@
 # RFC 0002: Kernel Boundaries and Port-First Persistence
 
 - **RFC Number:** 0002
-- **Status:** Draft — for human review (nothing in this RFC is implemented yet)
+- **Status:** Architectural intent, implemented in part; see [`implementation-status.md`](./implementation-status.md) for current state
 - **Author:** Honocube Core Team
 - **Created:** 2026-11-30
 - **Amends:** RFC 0001 (scope corrections; see §7)
+- **Implementation addendum:** [`implementation-status.md`](./implementation-status.md) — updated 2026-12-08
 - **Companion:** [RFC 0003: Package Extraction Roadmap](./0003-package-extraction-roadmap.md)
 
 ---

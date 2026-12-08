@@ -1,6 +1,6 @@
 # Audit Trail & Webhook Outbox
 
-HonoCube provides comprehensive enterprise compliance tooling: an automated **Field-Level Audit Trail** that tracks before/after diffs on all mutations, and a reliable **Webhook Outbox** for sending cryptographically signed events to external services.
+HonoCube provides opt-in **field-level audit entries** and a **webhook outbox** through separately registered feature packages. Audit storage and delivery behavior depend on the stores you provide.
 
 ---
 
@@ -8,88 +8,98 @@ HonoCube provides comprehensive enterprise compliance tooling: an automated **Fi
 
 The audit engine captures actor information, timestamps, IP addresses, and exact diffs whenever records are created, updated, or deleted.
 
-### Configuration
+Register an explicit persistence port through `features` (`createAuditFeature`), rather than storing an audit table on a resource config. `audit` enables selected mutation events; the store owns persistence.
 
 ```typescript
-export const accountsResource = defineResource({
+import { createApp } from "@honocube/api";
+import { createAuditFeature, createMemoryAuditLogStore } from "@honocube/audit";
+
+const auditFeature = createAuditFeature({
+  store: createMemoryAuditLogStore(), // For development; choose a persistent store for production.
+  authorize: (c, appContext) => appContext.user?.role === "admin",
+});
+
+export const app = createApp({
+  adapter,
+  features: [auditFeature],
+});
+
+export const accountsResource = app.defineResource({
   name: "accounts",
   table: accountsTable,
   audit: {
     enabled: true,
-    excludeFields: ["passwordHash", "apiKey"], // Redact sensitive fields
-    store: async (entry) => {
-      // Persist to audit database or log streaming service (Datadog, ClickHouse, etc.)
-      await db.insert(auditLogsTable).values({
-        resource: entry.resource,
-        action: entry.action,          // "create" | "update" | "delete"
-        recordId: String(entry.recordId),
-        actorId: entry.actorId,
-        ipAddress: entry.ipAddress,
-        diff: JSON.stringify(entry.diff), // Before/After delta
-        createdAt: new Date(),
-      });
-    },
+    excludeFields: ["passwordHash", "apiKey"],
   },
 });
 ```
 
-### Audit Diff Structure
-When updating an account from `creditLimit: 5000` to `creditLimit: 10000`, the generated diff is:
+### Audit diff structure
+
+Changing `creditLimit` from `5000` to `10000` produces this field diff:
 
 ```json
-{
-  "creditLimit": {
-    "old": 5000,
-    "new": 10000
-  }
-}
+[
+  { "field": "creditLimit", "from": 5000, "to": 10000 }
+]
 ```
 
-The audit runner runs safely: if the audit storage sink encounters an error, HonoCube logs the failure without blocking or aborting the primary user request.
+The audit runner logs persistence errors server-side without failing the main request. A custom store can implement `AuditLogStore` and adapt an existing table; consumers are not forced into a framework schema. Guard the feature's `/audit-logs` routes with `authorize` as part of your application authorization policy.
 
 ---
 
 ## Webhook Outbox
 
-Dispatch webhooks upon record lifecycle events with guaranteed delivery, payload signatures, and exponential backoff retry policies.
+Record selected resource mutations and attempt signed webhook deliveries with configurable retry metadata. Delivery is not guaranteed: configure persistent stores and a worker to process pending retries for a production deployment.
 
-### Configuration
+Dispatch signed outbox events by registering `@honocube/webhooks` explicitly through `features`. Resource-level `outbox` selects what gets emitted; the package owns registry, delivery and retry storage.
 
 ```typescript
-export const ordersResource = defineResource({
+import { createApp } from "@honocube/api";
+import { createWebhookFeature } from "@honocube/webhooks";
+
+const webhooksFeature = createWebhookFeature({
+  endpoints: [
+    {
+      url: "https://billing.example.com/webhooks/orders",
+      id: "orders-create-update",
+      secret: process.env.WEBHOOK_SECRET!,
+      events: ["orders.create", "orders.update"],
+      enabled: true,
+    },
+  ],
+  maxAttempts: 3,
+  retryBackoffMs: 1000,
+});
+
+export const app = createApp({
+  adapter,
+  features: [webhooksFeature],
+});
+
+export const ordersResource = app.defineResource({
   name: "orders",
   table: ordersTable,
-  webhooks: {
-    enabled: true,
-    secret: process.env.WEBHOOK_SECRET, // Used for HMAC-SHA256 signatures
-    endpoints: [
-      {
-        url: "https://billing.example.com/webhooks/orders",
-        events: ["orders.created", "orders.updated"],
-      },
-    ],
-    maxRetries: 3,
-    backoffMs: 1000,
-  },
+  outbox: { enabled: true },
 });
 ```
 
-### Signature Verification
+The feature records the outbox event through its `outboxStore`, then attempts delivery. Delivery errors are logged without rolling back the resource mutation. The default stores are memory-backed; persistent `outboxStore`, `deliveryStore` and `endpointStore` implementations are needed for durable delivery and restart recovery. A recorded pending event is not proof of delivery. Guard `/webhooks` routes with the feature's `authorize` hook.
 
-HonoCube signs every webhook request using an HMAC-SHA256 digest sent in the `X-Signature-SHA256` header:
+### Signature verification
+
+Deliveries carry `X-Honocube-Signature` in `t=<timestamp>,v1=<hex-signature>` format. Verify the raw request body with the helper from `@honocube/contracts`:
 
 ```typescript
-import { verifyWebhookSignature } from "@honocube/api";
+import { verifyWebhookSignature } from "@honocube/contracts";
 
-// In your receiving service:
-const signature = req.headers["x-signature-sha256"];
-const isValid = verifyWebhookSignature({
-  payload: rawRequestBody,
-  secret: process.env.WEBHOOK_SECRET,
-  signature,
-});
+const result = await verifyWebhookSignature(
+  rawRequestBody,
+  request.headers.get("x-honocube-signature"),
+  process.env.WEBHOOK_SECRET!,
+);
 
-if (!isValid) {
-  return res.status(401).send("Invalid webhook signature");
+if (!result.valid) {
+  return new Response("Invalid webhook signature", { status: 401 });
 }
 ```

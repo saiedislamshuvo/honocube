@@ -5,8 +5,8 @@ import { buildApi } from "../http/api-builder.js";
 import { defineResourceRouter } from "../kernel/resource.js";
 
 /**
- * The kernel's public entrypoint. `core/factory.ts` now keeps only the public
- * names and forwards the composition to the interface and kernel modules.
+ * The kernel's public entrypoint. It keeps only the public names and forwards
+ * composition to the config and kernel modules.
  * `RESOURCE_CONFIG`/`API_CONFIG` are public metadata symbols used for
  * introspection and boundary tests.
  */

@@ -157,13 +157,24 @@ export const postsResource = defineResource({
 
 ## Middleware
 
-You can also apply standard Hono middleware at the app or resource level.
+You can also apply standard Hono middleware at the app or resource level:
 
 ```typescript
-// Resource-level middleware
-middleware: [
-  jwt({ secret: 'secret' }),
-],
+export const app = createApp({
+  adapter,
+  middleware: [
+    jwt({ secret: process.env.AUTH_SECRET! }),
+  ],
+  getContext: async (c) => ({
+    user: c.get("jwtPayload"),
+  }),
+  auth: {
+    getRole: (ctx) => ctx.user?.role,
+    can: (ctx, permission) => ctx.user?.permissions?.includes(permission) ?? false,
+  },
+});
 ```
+
+Global middleware protects the resource routes, composed OpenAPI routes and feature management routes; resource-level `middleware` applies only to that resource. This is a Hono middleware demonstration (the corresponding `hono/jwt` import supplies `jwt`), not a complete session or permission implementation.
 
 Next, learn how to handle [File Uploads](./uploads.md).
