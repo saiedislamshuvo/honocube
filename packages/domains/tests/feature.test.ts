@@ -35,7 +35,7 @@ describe("createDomainsFeature — manager, honest DNS, routes (Issue #252)", ()
     expect(bad.mapping.error).toBe("TXT record not found");
   });
 
-  it("resolves tenants from hosts with subdomain fallbacks", async () => {
+  it("resolves only registered verified tenant hosts, never fabricates ownership", async () => {
     const manager = createDomainManager({
       rootDomain: "honocube.app",
       verifyDns: async () => ({ verified: true }),
@@ -44,8 +44,10 @@ describe("createDomainsFeature — manager, honest DNS, routes (Issue #252)", ()
     await manager.verifyDomain("portal.custom.com");
     const custom = await manager.resolveTenantFromHost("portal.custom.com");
     expect(custom.tenantId).toBe("tenant_custom");
+    manager.registerDomain({ tenantId: "tenant_acme", domain: "acme.honocube.app" });
     const sub = await manager.resolveTenantFromHost("acme.honocube.app");
-    expect(sub.tenantId).toBe("acme");
+    expect(sub.tenantId).toBe("tenant_acme");
+    expect((await manager.resolveTenantFromHost("other.honocube.app")).tenantId).toBe(null);
     expect(manager.isReservedSubdomain("api")).toBe(true);
   });
 

@@ -5,7 +5,13 @@
 
 export { createDomainsFeature } from "./feature.js";
 export type { DomainsFeatureOptions } from "./feature.js";
-export { createDomainManager, DEFAULT_RESERVED_SUBDOMAINS } from "./manager.js";
+export { createDomainManager, DEFAULT_RESERVED_SUBDOMAINS } from "./base-manager.js";
+export {
+  createPersistentDomainManager,
+  type PersistentDomainManager,
+  type PersistentDomainManagerOptions,
+} from "./manager.js";
+export type { TenantDomainStore } from "./store.js";
 
 export type {
   DomainType,
