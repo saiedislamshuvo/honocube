@@ -20,7 +20,8 @@ human reviews and merges. Not you.
 
 ## Repository layout
 
-Turborepo + Yarn 1 workspaces.
+Turborepo + Yarn 1 workspaces of framework packages and the documentation app.
+Standalone example applications and experimental consumers live outside this repository; none is maintained here.
 
 | Path | Purpose |
 |---|---|

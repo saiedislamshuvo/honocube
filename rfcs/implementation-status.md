@@ -1,6 +1,6 @@
 # Honocube API and package extraction status
 
-**Updated:** 2026-12-08
+**Updated:** 2026-12-09
 
 This addendum records the current implementation state. RFCs 0001–0003 remain
 architectural intent, not a release date or a promise that every optional
@@ -51,6 +51,11 @@ production persistence.
 metadata and kernel/core dependency boundaries. Passing TypeScript builds and
 runtime regression tests do not certify every optional feature store for
 production; only the delivered ports and tested adapters are supported.
+
+standalone experiments. The experimental in-repo `examples/crm` application was
+removed in #380; no example application is maintained or built by this workspace.
+Any external consumer acceptance results are scoped to the behavior actually
+executed and do not establish complete production-readiness.
 
 ## Remaining roadmap — not done
 

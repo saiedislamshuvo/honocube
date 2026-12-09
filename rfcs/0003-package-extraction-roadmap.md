@@ -7,6 +7,7 @@
 - **Implements:** [RFC 0002: Kernel Boundaries and Port-First Persistence](./0002-kernel-boundaries.md)
 - **Companion addendum:** [`implementation-status.md`](./implementation-status.md) — updated 2026-12-08
 - **Supersedes:** RFC 0001 §7 (phased roadmap) where they conflict
+- **2026-12-09 amendment:** #380 removed the experimental `examples/crm` workspace. Standalone examples must live outside this repository; promotion of an in-repo CRM is no longer planned.
 
 ---
 
@@ -154,15 +155,16 @@ logic; a Better Auth app can mount a honocube API with a ~20-line adapter.
 
 | # | Task |
 |---|---|
-| 5.1 | Print layouts (`print-document.tsx` invoice/packing-slip/receipt, `pdf-engine.ts` domain sections) → domain pack `@honocube/pack-documents` or `examples/`; generic print engine stays in `@honocube/app` (pdf generation delegated per P3) |
-| 5.2 | Warehouse scan-verification widget → `examples/` or `@honocube/pack-inventory`; generic scanner hooks stay |
-| 5.3 | Company-hierarchy tree + master-data-sync dialog → `@honocube/pack-org` or examples |
+| 5.1 | Print layouts (`print-document.tsx` invoice/packing-slip/receipt, `pdf-engine.ts` domain sections) → domain pack `@honocube/pack-documents` or a standalone external example; generic print engine stays in `@honocube/app` (pdf generation delegated per P3) |
+| 5.2 | Warehouse scan-verification widget → a standalone external example or `@honocube/pack-inventory`; generic scanner hooks stay |
+| 5.3 | Company-hierarchy tree + master-data-sync dialog → `@honocube/pack-org` or a standalone external example |
 | 5.4 | Currency-desk widgets follow `@honocube/currency` (3.8) |
 | 5.5 | `@honocube/core` final charter check: view prop types in `core/src/views/types.ts` (1,550 ln) slim down — UI props belong to `app`/`ui`; contracts stay in `contracts` |
-| 5.6 | Promote `examples/crm` to the showcase "ERP-class app on the kernel" (RFC 0002 §4.5) |
+| 5.6 | Keep experimental CRM applications standalone outside this repository; the in-repo example was removed in #380 (RFC 0002 §4.5 amendment) |
 
 **Exit criteria:** no business-document strings in `ui`/`core`/`app` generic
-paths; CRM example builds entirely from kernel + packages + packs.
+paths; package composition is verified by an executable application built from
+kernel + packages + packs. Verification claims remain scoped to tested behavior.
 
 ### Phase 6 — Docs, CI, release policy
 
@@ -186,7 +188,7 @@ Honocube is "the kernel of an ERP software builder" when all of the following ho
 3. Auth is **Better Auth** (or any `AuthPort` impl) — honocube has no
    impersonation/session/2FA code (P3).
 4. `@honocube/core` is runtime-clean of the api package; themes are pluggable.
-5. A Tier-1 CRUD app boots with the kernel alone; an ERP-class app (CRM showcase)
+5. A Tier-1 CRUD app boots with the kernel alone; a standalone ERP-class app
    is assembled from kernel + packages + packs, with **no forked framework code**.
 6. No stub, fabricated, or simulated behavior ships as done (P6).
 7. The kernel regression matrix runs in CI on every PR.
