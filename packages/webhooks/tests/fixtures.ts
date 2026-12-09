@@ -27,6 +27,11 @@ export async function createTestDb() {
     duration_ms INTEGER NOT NULL DEFAULT 0, error TEXT, request_headers TEXT,
     request_payload TEXT, response_body TEXT, timestamp TEXT NOT NULL
   )`);
+  await client.execute(`CREATE TABLE webhook_endpoints (
+    id TEXT PRIMARY KEY, name TEXT, description TEXT, url TEXT NOT NULL, secret TEXT NOT NULL,
+    events TEXT, headers TEXT, enabled INTEGER NOT NULL DEFAULT true, tenant_id TEXT,
+    created_at TEXT, updated_at TEXT
+  )`);
   const adapter = createDrizzleAdapter(db, { dialect: "sqlite" });
   return { client, db, adapter };
 }

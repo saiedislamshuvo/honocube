@@ -1,5 +1,6 @@
 import type { DatabaseAdapter, DatabaseStrategy } from "../adapters/base.js";
 import { ApiError } from "../utils/errors.js";
+import { flushAfterCommit } from "./post-commit.js";
 
 /**
  * Default execution strategy when the app does not ask for one. Batch is
@@ -65,11 +66,21 @@ export function createTransactionRunner(
     const strategy = resolveStrategy(adapter);
 
     if (strategy === "transaction" || forceTransaction) {
-      return await adapter.transaction(cb);
+      let transaction = adapter as DatabaseAdapter<any, any, any>;
+      const result = await adapter.transaction(async (tx) => {
+        transaction = tx;
+        return cb(tx);
+      });
+      // Drizzle must resolve its outer transaction callback before hooks run.
+      // A successful real commit has already returned at this point.
+      await flushAfterCommit(transaction);
+      return result;
     } else if (strategy === "none" || strategy === "batch") {
       // For batch, we don't wrap in a transaction here because the inner logic
       // will call tx.batch() which handles atomicity.
-      return await cb(adapter);
+      const result = await cb(adapter);
+      await flushAfterCommit(adapter);
+      return result;
     } else {
       return await adapter.transaction(cb);
     }

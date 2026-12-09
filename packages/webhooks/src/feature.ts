@@ -87,11 +87,13 @@ export function createWebhookFeature(options: WebhookFeatureOptions = {}): Featu
   return {
     name: "webhooks",
 
-    async outboxSink(entry: OutboxRecord, tx: any, c: any) {
-      // The kernel calls this seam inside the consumer's mutation transaction.
-      // Drizzle store ports rebind to its DB rather than opening another write
-      // on a single-connection libSQL client.
+    async outboxSink(entry: OutboxRecord, tx: any, _c: any) {
+      // Persist only within the caller's transaction. Delivery begins after
+      // its actual commit, not as a racing task during an open libSQL client.
       await (outboxStore.inTransaction?.(tx) ?? outboxStore).record(entry);
+    },
+
+    async afterCommit(entry: OutboxRecord, c: any) {
       const run = deliver(entry).catch((err) => {
         // Delivery failures never fail the mutation; they land in the log.
         console.error("[@honocube/webhooks] delivery error:", err);
