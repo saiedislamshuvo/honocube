@@ -10,12 +10,75 @@ import {
 import {
   createDrizzleOutboxStore,
   createDrizzleDeliveryStore,
+  createDrizzleWebhookEndpointStore,
 } from "../src/drizzle.js";
 import {
   declareOutboxTable,
   declareWebhookDeliveryTable,
+  declareWebhookEndpointTable,
 } from "../src/schema/sqlite.js";
 import { createTestDb, posts } from "./fixtures.js";
+
+describe("Outbox delivery only starts after the native transaction commits (issue #369)", () => {
+  it("does not deliver before commit or start another libSQL read while active", async () => {
+    const { adapter, db } = await createTestDb();
+    const outputStore = createDrizzleOutboxStore({ db, table: declareOutboxTable() });
+    const endpointStore = createDrizzleWebhookEndpointStore({ db, table: declareWebhookEndpointTable() });
+    const deliveryStore = createDrizzleDeliveryStore({ db, table: declareWebhookDeliveryTable() });
+    const consoleErrors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const statuses: string[] = [];
+    let delivered!: () => void;
+    let failed!: (error: unknown) => void;
+    const completed = new Promise<void>((resolve, reject) => { delivered = resolve; failed = reject; });
+    const fetchFn = vi.fn(async () => {
+      try {
+      const result = await db.select().from(posts);
+      statuses.push(result.length > 0 ? "committed" : "missing");
+      delivered();
+      return new Response("ok");
+      } catch (error) { failed(error); throw error; }
+    });
+    const app = createApp({
+      adapter,
+      outbox: { enabledByDefault: true },
+      features: [createWebhookFeature({
+        outboxStore: outputStore,
+        endpointStore,
+        deliveryStore,
+        endpoints: [{ id: "ep1", enabled: true, url: "https://hooks.test/a", secret: "x", events: ["posts.create"] }],
+        fetchFn: fetchFn as any,
+      })],
+    });
+    const resource = app.defineResource({ name: "posts", table: posts, validator: z.object({ title: z.string() }) });
+    await new Promise((r) => setTimeout(r, 0));
+    const response = await resource.request("/", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "committed" }) });
+    expect(response.status).toBe(201);
+    await completed;
+    expect(statuses).toEqual(["committed"]);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(consoleErrors).not.toHaveBeenCalled();
+    consoleErrors.mockRestore();
+  });
+
+  it("never delivers a failed mutation", async () => {
+    const { adapter } = await createTestDb();
+    const responses = vi.fn(async () => new Response("ok"));
+    const app = createApp({
+      adapter,
+      outbox: { enabledByDefault: true },
+      features: [createWebhookFeature({
+        endpoints: [{ id: "ep1", enabled: true, url: "https://hooks.test/plain", secret: "x", events: ["*"] }],
+        fetchFn: responses as any,
+      })],
+    });
+    const resource = app.defineResource({
+      name: "posts", table: posts, validator: z.object({ title: z.string() }),
+      hooks: { afterCreate: () => { throw new Error("rollback"); } },
+    });
+    expect((await resource.request("/", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "rollback" }) })).status).toBe(500);
+    expect(responses).not.toHaveBeenCalled();
+  });
+});
 
 describe("createWebhookFeature — kernel outbox seam + admin routes (Issue #238)", () => {
   const fetchOk = () => vi.fn(async () => new Response("ok", { status: 200 }));

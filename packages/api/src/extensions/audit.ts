@@ -9,6 +9,7 @@ import type {
   OutboxEvent,
 } from "../types.js";
 import type { DatabaseAdapter } from "../adapters/base.js";
+import { registerAfterCommit } from "../data/post-commit.js";
 
 /**
  * Builds the audit/outbox seams for a resource. The kernel computes audit
@@ -234,6 +235,9 @@ export function createAuditSeams(globalConfig: any, config: any) {
     }
     for (const feature of getOutboxFeatures()) {
       await feature.outboxSink!(outboxEntry, tx, c as any, appContext);
+      if (feature.afterCommit) {
+        registerAfterCommit(tx, () => feature.afterCommit!(outboxEntry, c, appContext));
+      }
     }
   };
 

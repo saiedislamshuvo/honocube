@@ -16,6 +16,8 @@ export interface FeatureContext {
   eventBus?: any;
   /** The resource apps registered on this api, keyed by name. */
   resources?: Record<string, any>;
+  /** Called by transactional feature work to enqueue commit-phase behavior. */
+  afterCommit?: (tx: any, handler: () => void | Promise<void>) => void;
 }
 
 export interface Feature {
@@ -36,6 +38,12 @@ export interface Feature {
   outboxSink?(
     entry: OutboxRecord,
     tx: any,
+    c: any,
+    appContext: any
+  ): void | Promise<void>;
+  /** Mutation commit phase: subscribe before the resource transaction runs. */
+  afterCommit?(
+    entry: OutboxRecord,
     c: any,
     appContext: any
   ): void | Promise<void>;
