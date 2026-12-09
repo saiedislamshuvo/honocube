@@ -162,7 +162,7 @@ export interface ImportRequest {
               valuesToResolve.add(srcVal);
             } else if (rule.sourceField !== rule.targetField) {
               const tgtVal = row[rule.targetField];
-              if (typeof tgtVal === "string" && isNaN(Number(tgtVal)) && tgtVal.trim() !== "") {
+                      if (tgtVal !== undefined && tgtVal !== null && (typeof tgtVal === "number" || (typeof tgtVal === "string" && tgtVal.trim() !== ""))) {
                 valuesToResolve.add(tgtVal);
               }
             }
@@ -175,17 +175,20 @@ export interface ImportRequest {
             if (lCol) {
               const targetRecords = await adapter.findMany(rule.table, {
                 where: (tCols: any, ops: any) => {
-                  if (valArray.length === 1) {
-                    return ops.eq(tCols[rule.lookupField], valArray[0]);
-                  }
-                  return ops.or(...valArray.map((v) => ops.eq(tCols[rule.lookupField], v)));
+                  const terms = valArray.flatMap((v) => [
+                    ops.eq(tCols[rule.lookupField], v),
+                    ops.eq(tCols[rule.referenceKey], v),
+                  ]);
+                  return terms.length === 1 ? terms[0] : ops.or(...terms);
                 },
               });
 
               const lookupMap = new Map<any, any>();
               for (const tr of targetRecords) {
-                lookupMap.set(tr[rule.lookupField], tr[rule.referenceKey]);
-                lookupMap.set(String(tr[rule.lookupField]), tr[rule.referenceKey]);
+                for (const key of [tr[rule.lookupField], tr[rule.referenceKey]]) {
+                  lookupMap.set(key, tr[rule.referenceKey]);
+                  lookupMap.set(String(key), tr[rule.referenceKey]);
+                }
               }
 
               for (let i = 0; i < body.length; i++) {
@@ -195,7 +198,7 @@ export interface ImportRequest {
 
                 const valToLookup = (srcVal !== undefined && srcVal !== null && srcVal !== "")
                   ? srcVal
-                  : (rule.sourceField !== rule.targetField && typeof tgtVal === "string" && isNaN(Number(tgtVal)) && tgtVal.trim() !== "")
+                  : (rule.sourceField !== rule.targetField && tgtVal !== undefined && tgtVal !== null && (typeof tgtVal === "number" || (typeof tgtVal === "string" && tgtVal.trim() !== "")))
                     ? tgtVal
                     : undefined;
 
