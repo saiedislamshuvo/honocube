@@ -1,4 +1,5 @@
 import { ApiError } from "../utils/errors.js";
+import { applyWriteTenant } from "../policy/write-tenancy.js";
 import { getClientIp, getUserAgent } from "../http/request-info.js";
 import { computeFieldDiff, sanitizeAuditSnapshot } from "../extensions/audit-helpers.js";
 import { syncVirtualTableRecord } from "../search/engine.js";
@@ -68,41 +69,16 @@ export async function createResource(deps: any, c: any) {
       if (hooked) data = hooked;
     }
 
-    // Automatic tenant stamping / validation on data
-    if (!tenancy.isBypassed && tenancy.isTenancyActive) {
-      if (Array.isArray(tenancy.tenantVal)) {
-        if (data[tenancy.tenantField] !== undefined) {
-          if (!tenancy.tenantVal.includes(data[tenancy.tenantField])) {
-            throw new ApiError(403, "TENANT_ACCESS_DENIED", "You do not have access to the specified tenant.");
-          }
-        } else if (tenancy.tenantVal.length === 1) {
-          data[tenancy.tenantField] = tenancy.tenantVal[0];
-        } else {
-          throw new ApiError(400, "TENANT_REQUIRED", "Tenant identifier is ambiguous; please specify tenant in payload.");
-        }
-      } else if (tenancy.tenantVal !== undefined && tenancy.tenantVal !== null) {
-        data[tenancy.tenantField] = tenancy.tenantVal;
-      }
-    }
+    // Reject explicit foreign tenancy before automatic supplementation of the
+    // caller's active tenant. This applies to sanitized and validated payloads.
+    applyWriteTenant(data, tenancy);
 
     // Resolve Create Validator
     const { create: validator } = resolveValidators(config.validator);
     const validated = await validateWith(validator, data);
 
-    // Ensure validated has tenant stamped as well
-    if (!tenancy.isBypassed && tenancy.isTenancyActive) {
-      if (Array.isArray(tenancy.tenantVal)) {
-        if (validated[tenancy.tenantField] !== undefined) {
-          if (!tenancy.tenantVal.includes(validated[tenancy.tenantField])) {
-            throw new ApiError(403, "TENANT_ACCESS_DENIED", "You do not have access to the specified tenant.");
-          }
-        } else if (tenancy.tenantVal.length === 1) {
-          validated[tenancy.tenantField] = tenancy.tenantVal[0];
-        }
-      } else if (tenancy.tenantVal !== undefined && tenancy.tenantVal !== null) {
-        validated[tenancy.tenantField] = tenancy.tenantVal;
-      }
-    }
+    // Validator transforms/defaults may not weaken the same field policy.
+    applyWriteTenant(validated, tenancy);
 
     // Auto Timestamps
     const ts = getTimestampFields();
