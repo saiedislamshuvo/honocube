@@ -5,6 +5,7 @@
  * Zero dependencies, zero state. (RFC 0002 P1/P2, RFC 0003 Phase 2.1.)
  */
 
+export * from "./tenancy-write.js";
 export * from "./errors.js";
 export * from "./realtime.js";
 export * from "./ports.js";

@@ -194,16 +194,10 @@ describe("Multi-Tenancy Engine", () => {
         tenantId: "evil_corp",
       }),
     });
-    expect(res2.status).toBe(201);
-    const created2 = await res2.json();
-    // Overwritten with verified active tenant
-    expect(created2.data.tenantId).toBe("org_alpha");
-
-    // Verify in database directly
-    const inDb: any = await adapter.findFirst(posts, {
-      where: (cols: any, { eq }: any) => eq(cols.id, created2.data.id),
-    });
-    expect(inDb.tenantId).toBe("org_alpha");
+    // An explicit other tenant is not a claim about the current tenant and is
+    // never silently rewritten into a row the destination tenant did not ask for.
+    expect(res2.status).toBe(403);
+    expect((await res2.json()).error.code).toBe("TENANT_ACCESS_DENIED");
   });
 
   it("enforces tenant immutability on update and blocks tenant-hopping", async () => {
