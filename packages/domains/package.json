@@ -17,6 +17,7 @@
       "import": "./dist/schema/sqlite.js",
       "default": "./dist/schema/sqlite.js"
     },
+    "./schema/sqlite.sql": "./schema/sqlite.sql",
     "./drizzle": {
       "types": "./dist/drizzle.d.ts",
       "import": "./dist/drizzle.js",

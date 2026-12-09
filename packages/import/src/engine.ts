@@ -1,3 +1,5 @@
+import { applyWriteTenant } from "@honocube/contracts";
+
 /**
  * The import executor — foreign-key resolution, validation, and row writes.
  * Moved from the kernel factory (RFC 0003 Phase 3.7). Everything the kernel
@@ -353,35 +355,25 @@ export interface ImportRequest {
 
            let validatedRow: any;
            try {
+              if (!isUpdate) {
+                // An explicit foreign tenant is a row rejection, not a silent
+                // overwrite into the caller's tenant. Keep parity with create.
+                applyWriteTenant(rawRow, tenancy, (_code, message) => new Error(message));
+              }
               validatedRow = isUpdate
                  ? await validateWith(updateValidator, rawRow)
                  : await validateWith(createValidator, rawRow);
               await sanitizeWritePayload(validatedRow, appContext, existing);
+              if (!isUpdate) {
+                // Validation transforms/defaults may not weaken the same policy.
+                applyWriteTenant(validatedRow, tenancy, (_code, message) => new Error(message));
+              }
            } catch (e: any) {
               results.errors.push({ index: i, error: e.issues || e.errors || e.message });
               continue;
            }
            
            if (!isUpdate) {
-              // Create
-              if (!tenancy.isBypassed && tenancy.isTenancyActive) {
-                 if (Array.isArray(tenancy.tenantVal)) {
-                    if (validatedRow[tenancy.tenantField] !== undefined) {
-                       if (!tenancy.tenantVal.includes(validatedRow[tenancy.tenantField])) {
-                          results.errors.push({ index: i, error: `Invalid tenant identifier: ${validatedRow[tenancy.tenantField]}` });
-                          continue;
-                       }
-                    } else if (tenancy.tenantVal.length === 1) {
-                       validatedRow[tenancy.tenantField] = tenancy.tenantVal[0];
-                    } else {
-                       results.errors.push({ index: i, error: `Tenant identifier is ambiguous for row ${i}.` });
-                       continue;
-                    }
-                 } else if (tenancy.tenantVal !== undefined && tenancy.tenantVal !== null) {
-                    validatedRow[tenancy.tenantField] = tenancy.tenantVal;
-                 }
-              }
-
               if (ts?.created && !validatedRow[ts.created]) validatedRow[ts.created] = new Date().toISOString();
               if (ts?.updated) validatedRow[ts.updated] = new Date().toISOString();
               

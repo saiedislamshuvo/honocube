@@ -66,6 +66,7 @@
     "@honocube/media": "*",
     "@honocube/import": "*",
     "@honocube/email": "*",
+    "@honocube/pack-erp": "*",
     "@honocube/ui-extras": "*"
   },
   "peerDependencies": {
