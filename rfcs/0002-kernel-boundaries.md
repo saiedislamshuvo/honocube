@@ -7,6 +7,7 @@
 - **Amends:** RFC 0001 (scope corrections; see §7)
 - **Implementation addendum:** [`implementation-status.md`](./implementation-status.md) — updated 2026-12-08
 - **Companion:** [RFC 0003: Package Extraction Roadmap](./0003-package-extraction-roadmap.md)
+- **2026-12-09 amendment:** `examples/crm` was experimental and has been removed (issue #380). Standalone example applications and experimental consumers must live outside this repository. The earlier §4.5 direction and its historical CRM entry are superseded.
 
 ---
 
@@ -248,16 +249,16 @@ The kernel ships no outbox table config — only the sink callback.
 
 ### 4.5 Domain packs and examples (the ERP-builder layer)
 
-Lives in `examples/` or future `@honocube/pack-*` packages; demonstrates the
-kernel's ceiling (references: dasherp, forkify, scalius-commerce-lite,
-infinityerp, trusttech):
+Domain packs may live in future `@honocube/pack-*` packages. Standalone example
+applications and experimental consumers live outside this repository. They
+demonstrate the kernel's ceiling (references: dasherp, forkify,
+scalius-commerce-lite, infinityerp, trusttech):
 
 - Invoice / packing-slip / receipt **print templates** (generic print engine may
   exist in `@honocube/app`; the document layouts do not)
 - Warehouse pick & pack scan-verification widget
 - Multi-company holding hierarchy + master-data sync views
-- CRM example (`examples/crm`) promoted to the canonical
-  "ERP-class app on the kernel" showcase
+- CRM application — historical `examples/crm` reference removed in #380; any replacement acceptance app remains standalone outside the repository
 - Payments, couriers, POS, helpdesk, SaaS plans — apps, not framework
 
 ### 4.6 The social-integration test
