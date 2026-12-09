@@ -185,4 +185,52 @@ describe("Relation tenant scoping and nested child writes (issue #282)", () => {
     });
     expect(res.status).toBe(403);
   });
+
+  it("stamps and validates children during imperative nested creates (issue #365)", async () => {
+    const { adapter } = await createTestDb();
+    const app = createApp({
+      adapter,
+      getContext: () => ({ tenantId: "tenant-A" }),
+      tenancy: { field: "tenantId", resolve: (_c: any, appContext: any) => appContext.tenantId },
+    });
+    const resource = app.defineResource({
+      name: "users",
+      table: users,
+      validator: z.object({ name: z.string(), email: z.string() }),
+      relations: {
+        many: [{
+          name: "posts",
+          table: posts,
+          foreignKey: "authorId",
+          referenceKey: "id",
+          schema: z.object({ title: z.string().min(3), tenantId: z.string().optional() }),
+        }],
+      },
+    });
+    const invalid = await resource.request("/", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Invalid parent", email: "invalid@example.com", posts: [{ title: "x" }] }),
+    });
+    expect(invalid.status).toBe(400);
+    expect(await adapter.count(posts)).toBe(0);
+
+    const foreign = await resource.request("/", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Foreign parent", email: "foreign@example.com", posts: [{ title: "Cross tenant", tenantId: "tenant-B" }] }),
+    });
+    expect(foreign.status).toBe(403);
+    expect(await adapter.count(posts)).toBe(0);
+
+    const created = await resource.request("/", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Created parent", email: "parent@example.com", posts: [{ title: "Joined child" }] }),
+    });
+    expect(created.status).toBe(201);
+    const createdBody: any = await created.json();
+    const child: any = await adapter.findFirst(posts, {
+      where: (cols: any, { eq }: any) => eq(cols.title, "Joined child"),
+    });
+    expect(child.authorId).toBe(createdBody.data.id);
+    expect(child.tenantId).toBe("tenant-A");
+  });
 });
