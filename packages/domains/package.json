@@ -12,6 +12,16 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./schema/sqlite": {
+      "types": "./dist/schema/sqlite.d.ts",
+      "import": "./dist/schema/sqlite.js",
+      "default": "./dist/schema/sqlite.js"
+    },
+    "./drizzle": {
+      "types": "./dist/drizzle.d.ts",
+      "import": "./dist/drizzle.js",
+      "default": "./dist/drizzle.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
