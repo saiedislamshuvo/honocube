@@ -687,6 +687,41 @@ describe("Multi-Tenancy Engine", () => {
     expect(postBInDb.tenantId).toBe("org_b");
   });
 
+  it("rejects explicit foreign-tenant import rows instead of rewriting their owner", async () => {
+    const { adapter } = await createTestDb();
+    const app = createApp({
+      adapter,
+      features: [createImportFeature()],
+      tenancy: { field: "tenantId", resolve: () => "org_b" },
+    });
+    const resource = app.defineResource({
+      name: "posts",
+      table: posts,
+      methods: ["import-preview", "import-execute"],
+      import: { lookupBy: "slug" },
+      validator: z.object({
+        title: z.string(),
+        slug: z.string(),
+        tenantId: z.string().optional(),
+      }),
+    });
+    const payload = [{ title: "Foreign import", slug: "foreign-import", tenantId: "org_a" }];
+
+    for (const method of ["preview", "execute"]) {
+      const response = await resource.request(`/import/${method}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      expect(response.status).toBe(200);
+      const result = await response.json();
+      expect(result.results.creates).toHaveLength(0);
+      expect(result.results.errors).toHaveLength(1);
+      expect(result.results.errors[0].error).toContain("specified tenant");
+    }
+    expect(await adapter.count(posts)).toBe(0);
+  });
+
   it("fails closed with 500 CONFIG_ERROR when table lacks tenant column and is not skipped", async () => {
     const { adapter } = await createTestDb();
 

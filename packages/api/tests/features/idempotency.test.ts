@@ -11,11 +11,17 @@ class CustomTestStorage implements IdempotencyStorage {
   public setCount = 0;
   public deleteCount = 0;
 
+  expiredKeys?: ReadonlySet<string>;
+
+  constructor(expiredKeys?: ReadonlySet<string>) {
+    this.expiredKeys = expiredKeys;
+  }
+
   async get(key: string) {
     this.getCount++;
     const record = this.store.get(key);
     if (!record) return null;
-    if (Date.now() > record.expiresAt) {
+    if (this.expiredKeys ? this.expiredKeys.has(key) : Date.now() > record.expiresAt) {
       this.store.delete(key);
       return null;
     }
@@ -316,7 +322,8 @@ describe("Mutation Idempotency Key Engine", () => {
   it("replays unexpired records and executes afresh after configured expiration", async () => {
     const { adapter } = await createTestDb();
     let insertCount = 0;
-    const storage = new CustomTestStorage();
+    const expiredKeys = new Set<string>();
+    const storage = new CustomTestStorage(expiredKeys);
     const app = createApp({ adapter });
     const postsResource = app.defineResource({
       name: "posts",
@@ -354,7 +361,8 @@ describe("Mutation Idempotency Key Engine", () => {
       expiresAt: expect.any(Number),
     });
 
-    // 2. Request before the record expires: Replayed, regardless of request duration.
+    // 2. The deterministic clock says this record remains live during replay.
+    const configuredExpiresAt = storage.store.get(idempotencyKey)!.expiresAt;
     const res2 = await postsResource.request("/", {
       method: "POST",
       headers: {
@@ -367,8 +375,9 @@ describe("Mutation Idempotency Key Engine", () => {
     expect(res2.headers.get("Idempotent-Replayed")).toBe("true");
     expect(insertCount).toBe(1);
 
-    // 3. Expire the stored record explicitly instead of waiting on wall-clock time.
-    storage.expire(idempotencyKey);
+    // 3. Restore the configured lifetime, then expire it explicitly.
+    expect(configuredExpiresAt - Date.now()).toBeLessThanOrEqual(50);
+    expiredKeys.add(idempotencyKey);
 
     // 4. Request after expiration: Executed afresh (insertCount incremented)
     const res3 = await postsResource.request("/", {

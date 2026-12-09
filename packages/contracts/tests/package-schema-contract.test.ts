@@ -26,6 +26,17 @@ describe("Optional-package schema exports and metadata (issue #336)", () => {
     }
   });
 
+  it("exports every shipped SQL schema for direct consumer migration flows", () => {
+    for (const pkg of schemaPackages) {
+      const manifest = readPackageJson(pkg);
+      for (const dialect of ["sqlite", "postgres", "mysql"]) {
+        const schemaPath = join(repoRoot, pkg, "schema", `${dialect}.sql`);
+        if (!existsSync(schemaPath)) continue;
+        expect(manifest.exports[`./schema/${dialect}.sql`], `${pkg} must export its shipped ${dialect} SQL`).toBe(`./schema/${dialect}.sql`);
+      }
+    }
+  });
+
   it("uses each actual package as its repository directory", () => {
     for (const pkg of schemaPackages) {
       const manifest = readPackageJson(pkg);

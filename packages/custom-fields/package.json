@@ -28,6 +28,9 @@
       "default": "./dist/schema/mysql.js"
     },
     "./package.json": "./package.json",
+    "./schema/sqlite.sql": "./schema/sqlite.sql",
+    "./schema/postgres.sql": "./schema/postgres.sql",
+    "./schema/mysql.sql": "./schema/mysql.sql",
     "./drizzle": {
       "types": "./dist/drizzle.d.ts",
       "import": "./dist/drizzle.js",
