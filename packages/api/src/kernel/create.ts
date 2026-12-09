@@ -208,7 +208,8 @@ export async function createResource(deps: any, c: any) {
             const children = data[rel.name];
             if (Array.isArray(children)) {
               for (const child of children) {
-                await tx.insert(rel.table, { ...child, [rel.foreignKey]: parentId });
+                const preparedChild = await prepareRelationChild(rel, child, appContext, tenancy, tx);
+                await tx.insert(rel.table, { ...preparedChild, [rel.foreignKey]: parentId });
               }
             }
           }
@@ -220,7 +221,8 @@ export async function createResource(deps: any, c: any) {
             if (Array.isArray(items)) {
               await assertPivotTenancy(tx, rel, items, tenancy);
               for (const item of items) {
-                await tx.insert(rel.table, { ...item, [rel.foreignKey]: parentId });
+                const preparedItem = await prepareRelationChild(rel, item, appContext, tenancy, tx);
+                await tx.insert(rel.table, { ...preparedItem, [rel.foreignKey]: parentId });
               }
             }
           }
