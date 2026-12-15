@@ -10,7 +10,6 @@ export type AutomationTriggerEvent =
   | "create"
   | "update"
   | "delete"
-  | "toggle"
   | "state_change"
   | "*";
 

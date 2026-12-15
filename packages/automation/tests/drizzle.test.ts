@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { createApp } from "@honocube/api";
-import { createAutomationEngine, createAutomationFeature } from "../src/feature.js";
+import { createAutomationEngine, createAutomationPlugin } from "../src/plugin.js";
 import { createDrizzleAutomationRuleStore, createDrizzleAutomationRunStore } from "../src/drizzle.js";
 import { declareAutomationRuleTable, declareAutomationRunTable } from "../src/schema/sqlite.js";
 import type { AutomationRule } from "@honocube/contracts";
@@ -57,12 +57,11 @@ describe("Drizzle automation persistence (issue #349)", () => {
     expect(await restored.get(rule.id)).toBeUndefined();
   });
 
-  it("await persistent stores in feature management routes", async () => {
+  it("await persistent stores in plugin management routes", async () => {
     const { db } = await createDatabase();
     const app = createApp({
       adapter: {} as any,
-      features: [createAutomationFeature({
-        initialRules: [rule],
+      plugins: [createAutomationPlugin({ public: true, initialRules: [rule],
         ruleStore: createDrizzleAutomationRuleStore({ db, table: declareAutomationRuleTable() }),
         runStore: createDrizzleAutomationRunStore({ db, table: declareAutomationRunTable() }),
       })],

@@ -8,8 +8,8 @@
 
 export { createMemoryAuditLogStore } from "./store.js";
 export type { AuditLogStore } from "./store.js";
-export { createAuditFeature } from "./feature.js";
-export type { AuditFeatureOptions } from "./feature.js";
+export { createAuditPlugin } from "./plugin.js";
+export type { AuditPluginOptions } from "./plugin.js";
 
 // Contract types re-exported for convenience (one definition: contracts).
 export type {
@@ -19,6 +19,6 @@ export type {
   AuditQueryFilter,
   AuditManager,
   AuditManagerOptions,
-  Feature,
-  FeatureContext,
+  Plugin,
+  PluginContext,
 } from "@honocube/contracts";

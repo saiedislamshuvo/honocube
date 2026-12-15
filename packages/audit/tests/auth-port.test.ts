@@ -9,7 +9,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { z } from "zod";
 import { createApp } from "@honocube/api";
-import { createAuditFeature } from "../src/feature.js";
+import { createAuditPlugin } from "../src/plugin.js";
 import { createMemoryAuditLogStore } from "../src/store.js";
 import { createTestDb, posts } from "./fixtures.js";
 
@@ -40,10 +40,9 @@ describe("auth port seam (RFC 0002 P3)", () => {
       adapter,
       auth: { resolve },
       audit: { mode: "sync" },
-      features: [createAuditFeature({ store })],
+      plugins: [createAuditPlugin({ public: true, store })],
     });
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator,
       audit: true,
@@ -66,10 +65,9 @@ describe("auth port seam (RFC 0002 P3)", () => {
       adapter,
       auth: { resolve: async () => null },
       audit: { mode: "sync" },
-      features: [createAuditFeature({ store })],
+      plugins: [createAuditPlugin({ public: true, store })],
     });
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator,
       audit: true,

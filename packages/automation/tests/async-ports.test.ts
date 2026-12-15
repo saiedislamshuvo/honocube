@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createAutomationEngine } from "../src/feature.js";
+import { createAutomationEngine } from "../src/plugin.js";
 import type { AutomationRuleStore, AutomationRunStore } from "../src/store.js";
 import type { AutomationExecutionResult, AutomationRule } from "@honocube/contracts";
 
