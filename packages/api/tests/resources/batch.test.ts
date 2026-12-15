@@ -8,8 +8,7 @@ describe("Batch Operations", () => {
     const { adapter } = await createTestDb();
     const { defineResource } = createApp({ adapter });
 
-    const postsResource = defineResource({
-      name: "posts",
+    const postsResource = defineResource({ public: true, name: "posts",
       table: posts,
       methods: ["list", "detail", "create", "update", "delete", "batch-update", "batch-delete"],
       validator: z.object({
@@ -49,8 +48,7 @@ describe("Batch Operations", () => {
     const { adapter } = await createTestDb();
     const { defineResource } = createApp({ adapter });
 
-    const postsResource = defineResource({
-      name: "posts",
+    const postsResource = defineResource({ public: true, name: "posts",
       table: posts,
       methods: ["list", "detail", "create", "update", "delete", "batch-update", "batch-delete"],
       validator: z.object({ title: z.string().optional() }),
@@ -85,8 +83,7 @@ describe("Batch Operations", () => {
 
     let hookCalledAfterDelete = false;
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       timestamps: true,
       softDelete: "deletedAt",
@@ -113,12 +110,25 @@ describe("Batch Operations", () => {
       deletedAt: new Date().toISOString(),
     });
 
-    // 1. Batch Update respects tenant scope & soft-delete & auto-timestamps
-    const updateRes = await postsResource.request("/batch-update", {
+    // 1. Batch update is atomic (epic #384 phase 3): an out-of-scope or
+    // soft-deleted id fails the whole batch and nothing is written.
+    const atomicRes = await postsResource.request("/batch-update", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ids: [t1Post.id, t2Post.id, softDeletedPost.id],
+        data: { status: "active" },
+      }),
+    });
+    expect(atomicRes.status).toBe(404);
+    const inDbT1Before: any = await adapter.findFirst(posts, { where: (cols: any, { eq }: any) => eq(cols.id, t1Post.id) });
+    expect(inDbT1Before.status).toBe("draft");
+
+    const updateRes = await postsResource.request("/batch-update", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ids: [t1Post.id],
         data: { status: "active" },
       }),
     });
@@ -135,12 +145,21 @@ describe("Batch Operations", () => {
     const inDbDeleted: any = await adapter.findFirst(posts, { where: (cols: any, { eq }: any) => eq(cols.id, softDeletedPost.id) });
     expect(inDbDeleted.status).toBe("draft");
 
-    // 2. Batch Delete with softDelete enabled marks deletedAt instead of removing rows
-    const deleteRes = await postsResource.request("/batch-delete", {
+    // 2. Batch delete is atomic too: the out-of-scope id fails the batch.
+    const atomicDeleteRes = await postsResource.request("/batch-delete", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ids: [t1Post.id, t2Post.id],
+      }),
+    });
+    expect(atomicDeleteRes.status).toBe(404);
+
+    const deleteRes = await postsResource.request("/batch-delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ids: [t1Post.id],
       }),
     });
     expect(deleteRes.status).toBe(200);
@@ -155,8 +174,7 @@ describe("Batch Operations", () => {
     expect(inDbT2AfterDel.deletedAt).toBeNull();
 
     // 3. Hook rejecting all IDs returns 0
-    const hookRejectResource = app.defineResource({
-      name: "posts_reject",
+    const hookRejectResource = app.defineResource({ public: true, name: "posts_reject",
       table: posts,
       methods: ["batch-update", "batch-delete"],
       validator: z.object({ title: z.string().optional() }),
