@@ -14,24 +14,24 @@ import { createUploadProcessor } from "../kernel/uploads.js";
 import { generateSeriesNumber as generateSeriesNumberImpl } from "../kernel/naming-series.js";
 import { listResources } from "../kernel/list.js";
 import { batchUpdateResources } from "../kernel/batch-update.js";
-import { batchToggleResources } from "../kernel/batch-toggle.js";
+import { batchCreateResources } from "../kernel/batch-create.js";
+import { batchTransitionResources } from "../kernel/batch-transition.js";
+import { transitionResource } from "../kernel/transition.js";
+import { restoreResource } from "../kernel/restore.js";
 import { batchDeleteResources } from "../kernel/batch-delete.js";
 import { detailResource, slugResource } from "../kernel/detail.js";
 import { createResource } from "../kernel/create.js";
 import { updateResource } from "../kernel/update.js";
-import { toggleResource } from "../kernel/toggle.js";
 import { deleteResource } from "../kernel/delete.js";
 import { aggregateResources } from "../kernel/aggregate.js";
 import { syncDownstreamResource } from "../kernel/sync-downstream.js";
 import { mountRealtimeEvents } from "../http/events.js";
 import { mountImportRoutes } from "../kernel/import.js";
 import { mountCustomActions } from "../kernel/actions.js";
+import { createWritePipeline } from "../kernel/write-pipeline.js";
 import { resolveResourceMethods, enabledOperations } from "../kernel/method-registry.js";
 import { createTenancyResolver } from "../tenancy/index.js";
 import { isDefaultNotFound } from "../kernel/guards.js";
-import { syncRelations } from "./relations.js";
-import { occFailedError } from "../utils/occ.js";
-import { validateWith } from "../core/validation.js";
 import type { ResourceConfig, AppConfig, ResourceApp, InferSelect, InferInsert, IdempotencyStorage } from "../types.js";
 
 /**
@@ -73,14 +73,14 @@ export function defineResourceRouter<
 
   const methods = resolveResourceMethods(config.methods);
   // Audit Configuration Resolution — the kernel computes the entry (diffs,
-  // masking, actor) and fans it out to features' auditSink (RFC 0003 Phase
-  // 3.1). Persistence lives in @honocube/audit or a custom feature.
-  // Sinks resolve at call time: createApp features arrive via globalConfig,
-  // and defineApi attaches its features to the resource config afterwards.
+  // masking, actor) and fans it out to plugins' auditSink (RFC 0003 Phase
+  // 3.1). Persistence lives in @honocube/audit or a custom plugin.
+  // Sinks resolve at call time: createApp plugins arrive via globalConfig,
+  // and defineApi attaches its plugins to the resource config afterwards.
   const {
     shouldAuditAction, auditConfigObj, auditExcludeFields,
     auditMaskFields, auditMaskString, resolveActorId, dispatchAudit,
-    getOutboxFeatures, runWriteValidation,
+    runWriteValidation,
     shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry,
   } = createAuditSeams(globalConfig, config);
 
@@ -398,7 +398,7 @@ export function defineResourceRouter<
   }
 
 
-  const { getUserRoles, evaluateFieldRule, sanitizeWritePayload, checkAccess, enforceWorkflowMutation } =
+  const { evaluateFieldRule, sanitizeWritePayload, checkAccess, enforceWorkflowMutation } =
     createPolicyEnforcer(globalConfig, config);
   const generateSeriesNumber = (
     data: any, appContext: any, tenancy: any, tx: any, localSeriesTracker?: Map<string, number>
@@ -458,32 +458,66 @@ export function defineResourceRouter<
   }
 
   const runTransaction = createTransactionRunner(getAdapter, resolveStrategy);
-  if (methods.has("batch-update")) {
-    app.patch("/batch-update", async (c) => batchUpdateResources({
-      config, globalConfig, getAdapter, getContext,
-      checkRateLimit, checkAccess, resolveTenancyContext, buildConstraintConditions,
-      checkWorkflowParentLock, enforceWorkflowMutation, sanitizeWritePayload, getTimestampFields,
-      runTransaction, shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry,
-      shouldAuditAction, resolveActorId, dispatchAudit, auditConfigObj,
-      auditExcludeFields, auditMaskFields, auditMaskString, emitEvent, invalidateCache,
+
+  // The one write pipeline every mutation surface runs through
+  // (epic #384 phase 3): authorize, FLAC, workflow, hooks, validator,
+  // re-sanitization, relations, outbox/audit/event/search/cache.
+  const writePipeline = createWritePipeline({
+    config, globalConfig, checkAccess, checkWorkflowParentLock,
+    enforceWorkflowMutation, sanitizeWritePayload, evaluateFieldRule, runWriteValidation,
+    generateSeriesNumber, getTimestampFields, resolveStrategy,
+    runTransaction, versionControl,
+    shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry,
+    shouldAuditAction, resolveActorId, dispatchAudit, auditConfigObj,
+    auditExcludeFields, auditMaskFields, auditMaskString,
+    emitEvent, invalidateCache,
+  });
+  if (methods.has("batch-create")) {
+    app.post("/batch-create", async (c) => batchCreateResources({
+      config, getAdapter, getContext, checkRateLimit, checkAccess,
+      resolveTenancyContext, processUploads, writePipeline, finalize,
     }, c));
   }
 
-  if (methods.has("batch-toggle")) {
-    app.post("/batch-toggle", async (c) => batchToggleResources({
-      config, getAdapter, getContext,
-      checkRateLimit, checkAccess, resolveTenancyContext, buildRecordPredicate,
-      checkWorkflowParentLock, enforceWorkflowMutation, sanitizeWritePayload, getTimestampFields,
-      runTransaction, invalidateCache,
+  if (methods.has("batch-update")) {
+    app.patch("/batch-update", async (c) => batchUpdateResources({
+      config, getAdapter, getContext, checkRateLimit, checkAccess,
+      resolveTenancyContext, buildConstraintConditions, buildRecordPredicate, writePipeline, finalize,
     }, c));
   }
+
+  // Workflow transitions mount only on explicit opt-in AND a configured
+  // workflow (method registry requiresConfig, epic #384 phase 5).
+  if (methods.has("batch-transition") && config.workflow) {
+    app.post("/batch-transition", async (c) => batchTransitionResources({
+      config, getAdapter, getContext, checkRateLimit, checkAccess,
+      resolveTenancyContext, buildConstraintConditions, buildRecordPredicate,
+      writePipeline, finalize,
+    }, c));
+  }
+
+  if (methods.has("transition") && config.workflow) {
+    app.post("/:id/transition", async (c) => transitionResource({
+      config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess,
+      resolveTenancyContext, buildRecordPredicate, writePipeline, versionControl,
+      finalize, resolveWith,
+    }, c));
+  }
+
+  // Restore mounts only on explicit opt-in AND a configured softDelete
+  // (method registry requiresConfig, epic #384 phase 6).
+  if (methods.has("restore") && config.softDelete) {
+    app.post("/:id/restore", async (c) => restoreResource({
+      config, getAdapter, getContext, checkRateLimit,
+      resolveTenancyContext, buildConstraintConditions, writePipeline,
+      finalize, resolveWith,
+    }, c));
+  }
+
   if (methods.has("batch-delete")) {
     app.post("/batch-delete", async (c) => batchDeleteResources({
-      config, globalConfig, getAdapter, getContext,
-      checkRateLimit, checkAccess, resolveTenancyContext, buildConstraintConditions,
-      checkWorkflowParentLock, enforceWorkflowMutation, runTransaction,
-      shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry,
-      shouldAuditAction, resolveActorId, dispatchAudit, emitEvent, invalidateCache,
+      config, getAdapter, getContext, checkRateLimit, checkAccess,
+      resolveTenancyContext, buildConstraintConditions, buildRecordPredicate, writePipeline,
     }, c));
   }
 
@@ -498,7 +532,6 @@ export function defineResourceRouter<
     }, c);
 
     app.get("/aggregate", handleAggregate);
-    app.get("/stats", handleAggregate);
   }
 
   // Realtime Resource Event Stream (SSE)
@@ -514,8 +547,8 @@ export function defineResourceRouter<
 
   if (isSyncDownstreamEnabled) {
     app.post("/sync-downstream", async (c) => syncDownstreamResource({
-      config, globalConfig, getAdapter, getContext,
-      checkRateLimit, checkAccess, resolveTenancyContext, runTransaction, emitEvent,
+      config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess,
+      resolveTenancyContext, writePipeline, versionControl,
     }, c));
   }
 
@@ -536,25 +569,16 @@ export function defineResourceRouter<
   }
   if (methods.has("create")) {
     app.post("/", async (c) => createResource({
-      config, globalConfig, getAdapter, getContext,
-      checkRateLimit, checkAccess, resolveTenancyContext, buildRecordPredicate, processUploads,
-      sanitizeWritePayload, runWriteValidation, generateSeriesNumber, getTimestampFields,
-      shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry, getOutboxFeatures,
-      shouldAuditAction, resolveActorId, dispatchAudit, auditConfigObj,
-      auditExcludeFields, auditMaskFields, auditMaskString,
-      resolveStrategy, runTransaction, emitEvent, invalidateCache, finalize, resolveWith,
+      config, getAdapter, getContext, checkRateLimit, checkAccess,
+      resolveTenancyContext, processUploads, writePipeline, finalize, resolveWith,
     }, c));
   }
 
   if (methods.has("update")) {
     const handleUpdate = async (c: Context<{ Bindings: Env }>) => updateResource({
-      config, globalConfig, getAdapter, getUserRoles, getContext,
-      checkRateLimit, checkAccess, resolveTenancyContext, buildRecordPredicate, checkWorkflowParentLock,
-      sanitizeWritePayload, runWriteValidation, processUploads, getTimestampFields,
-      resolveStrategy, runTransaction, shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry,
-      shouldAuditAction, resolveActorId, dispatchAudit, auditConfigObj,
-      auditExcludeFields, auditMaskFields, auditMaskString,
-      versionControl, emitEvent, invalidateCache, finalize, resolveWith,
+      config, getAdapter, getContext, checkRateLimit,
+      resolveTenancyContext, buildRecordPredicate, processUploads,
+      writePipeline, versionControl, finalize, resolveWith,
     }, c);
 
     app.patch("/:id", handleUpdate);
@@ -563,36 +587,21 @@ export function defineResourceRouter<
     app.put("/:id", handleUpdate);
   }
 
-  if (methods.has("toggle")) {
-    app.post("/:id/toggle/:field", async (c) => toggleResource({
-      config, getAdapter, getContext,
-      checkRateLimit, checkAccess, resolveTenancyContext, buildRecordPredicate,
-      checkWorkflowParentLock, enforceWorkflowMutation, sanitizeWritePayload, getTimestampFields,
-      runTransaction, invalidateCache, finalize,
-    }, c));
-  }
-
   if (methods.has("delete")) {
     app.delete("/:id", async (c) => deleteResource({
-      config, getAdapter, getContext,
-      checkRateLimit, checkAccess, resolveTenancyContext, buildRecordPredicate, runTransaction,
-      shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry,
-      shouldAuditAction, resolveActorId, dispatchAudit, auditConfigObj,
-      auditExcludeFields, auditMaskFields, auditMaskString,
-      versionControl, checkWorkflowParentLock, emitEvent, invalidateCache,
+      config, getAdapter, getContext, checkRateLimit,
+      resolveTenancyContext, buildRecordPredicate, writePipeline, versionControl,
     }, c));
   }
 
   // Import Engine
   mountImportRoutes(app, {
     config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess,
-    resolveTenancyContext, buildConstraintConditions, runTransaction,
-    sanitizeWritePayload, emitEvent, generateSeriesNumber, getTimestampFields,
-    invalidateCache, occFailedError, resolveStrategy, syncRelations,
-    validateWith, versionControl, methods,
+    resolveTenancyContext, buildConstraintConditions, writePipeline,
+    emitEvent, invalidateCache, versionControl, methods,
   });
   // Custom Actions
-  mountCustomActions(app, { config, globalConfig, getAdapter, checkRateLimit });
+  mountCustomActions(app, { config, globalConfig, getAdapter, checkRateLimit, checkAccess });
 
   /**
    * Answers a request that no route of this resource handled.

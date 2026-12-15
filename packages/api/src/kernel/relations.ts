@@ -92,10 +92,11 @@ export const syncRelations = async (
   incomingChildren: any[],
   isPivot: boolean,
   tenancy?: ResolvedTenancyContext,
-  appContext?: any
+  appContext?: any,
+  options?: { forceStrategy?: "replace" | "append" | "upsert" }
 ) => {
   const stmts: any[] = [];
-  const relStrategy = relConfig.strategy ?? "replace";
+  const relStrategy = options?.forceStrategy ?? relConfig.strategy ?? "replace";
   const ops = tx.getOperators();
   if (isPivot && tenancy) await assertPivotTenancy(tx, relConfig, incomingChildren, tenancy);
 
