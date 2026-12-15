@@ -21,6 +21,8 @@ export const api = defineApi(
   },
   {
     docs: {
+      // Fail-closed: docs require an authorize hook (or explicit public: true).
+      authorize: async (c, appContext) => appContext?.role === "admin",
       path: "/docs",            // Interactive Scalar UI endpoint
       specPath: "/openapi.json", // Raw OpenAPI 3.1 JSON endpoint
       title: "My Application API",
@@ -51,8 +53,10 @@ Pass an object to `docs` in `defineApi`:
 | `description`| `string` | `undefined` | High-level summary of the API. |
 | `specUrl` | `string` | `undefined` | External URL (e.g., CDN or S3) to load the spec from instead of generating locally. |
 | `include` | `string[]` | `undefined` | Whitelist specific resource keys to document, omitting internal tables. |
+| `authorize` | `(c, appContext) => boolean` | `undefined` | Guards docs/spec routes. Without it (and without `public: true`) both answer 403. |
+| `public` | `boolean` | `false` | Explicitly serve docs/spec without authorization. |
 
-You can also pass `docs: true` as a shorthand to enable documentation with default settings.
+`docs: true` enables the routes but stays fail-closed: without `authorize` or `public: true` they answer 403. Hidden and field-restricted (`fields` read/write rules) fields are stripped from the published schemas.
 
 ---
 
@@ -83,7 +87,7 @@ HonoCube inspects your resource configuration and generates:
 
 ## Global documentation middleware
 
-The composed `createApp({ middleware, getContext })` pipeline also guards `/docs` and `/openapi.json`. Configuring a resource or auth port does not itself make your entire application authenticated; configure global middleware and/or the application authorization policy appropriate to your deployment.
+The composed `createApp({ middleware, getContext })` pipeline also guards `/docs` and `/openapi.json`, and the docs `authorize` hook receives the resolved app context. Schema discovery is never open by default.
 
 ## Zero Startup Overhead & Edge Memory Safety
 

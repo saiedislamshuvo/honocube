@@ -52,4 +52,4 @@ sqlite3 ./local.db ".backup ./backups/local-$(date +%F).db"
 
 ## Restore drill
 
-Run one quarterly: restore a dump into a scratch database, point `DATABASE_URL` at it, boot the API, and hit `/audit-logs` (with the audit feature mounted) to confirm data. A backup you have never restored is a hope, not a backup.
+Run one quarterly: restore a dump into a scratch database, point `DATABASE_URL` at it, boot the API, and hit `/audit-logs` (with the audit plugin mounted) to confirm data. A backup you have never restored is a hope, not a backup.

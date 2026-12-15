@@ -28,7 +28,7 @@ Standalone example applications and experimental consumers live outside this rep
 | `packages/api` | The server framework — `@honocube/api`. **This is where kernel work happens.** |
 | `packages/api/src/core/factory.ts` | Thin public entrypoint (~64 lines currently). Most logic lives in extracted modules — read [`rfcs/implementation-status.md`](./rfcs/implementation-status.md) |
 | `packages/api/src/config/` | App defaults, metadata symbols and resource configuration composition. |
-| `packages/api/src/plugin/` | Feature mounting through shared global middleware and request context. |
+| `packages/api/src/plugin/` | Plugin mounting through shared global middleware and request context. |
 | `packages/api/src/kernel/` | Universal resource engine: list/detail/mutation/relations/projection. |
 | `packages/api/src/auth/` | Actor resolution and permission boundary (not a session implementation). |
 | `packages/api/src/policy/` | Roles, field permissions, workflows and row-level access. |
@@ -38,7 +38,7 @@ Standalone example applications and experimental consumers live outside this rep
 | `packages/api/src/types.ts` | Public type definitions, including `ResourceConfig`. |
 | `packages/api/src/utils/errors.ts` | The `ApiError` envelope — all errors route through here. |
 | `packages/contracts` | Shared types, ports and pure helpers — **no runtime package dependencies**. |
-| `packages/audit`, `webhooks`, `custom-fields` | Feature packages with SQLite/PostgreSQL/MySQL schema factories. |
+| `packages/audit`, `webhooks`, `custom-fields` | Plugin packages with SQLite/PostgreSQL/MySQL schema factories. |
 | `packages/core` | `@honocube/core` — headless admin data layer, state machines, theme contracts. Must not import `@honocube/api` runtime (RFC 0002 §2). |
 | `packages/app` | `@honocube/app` — turnkey admin/workspace UI on top of core + ui. |
 | `apps/docs` | Docusaurus documentation site. |
@@ -69,7 +69,7 @@ Before adding or reviewing any feature, read **`rfcs/0002-kernel-boundaries.md`*
 In short:
 
 - **The kernel imposes zero schema** (`@honocube/api` owns no tables).
-- **Table-owning features are port-first packages** that never force consumers to
+- **Table-owning plugins are port-first packages** that never force consumers to
   create tables (the Better Auth pattern: ports, adapters, generated schema).
 - **External integrations are ports** — auth is Better Auth (or any `AuthPort`
   impl), not framework code. No vendor SDKs or Node builtins in the kernel.

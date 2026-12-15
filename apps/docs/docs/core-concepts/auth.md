@@ -105,6 +105,20 @@ export const { defineResource } = createApp({
 });
 ```
 
+## Fail-closed by default
+
+A resource with no `roles`, `permissions`, or `authorize` policy denies every operation. "Not configured" never means "public". To serve a resource without authentication, say so explicitly:
+
+```typescript
+export const postsResource = defineResource({
+  name: "posts",
+  public: true, // unauthenticated access, on purpose
+  // ...
+});
+```
+
+A `roles`/`permissions` map that only names some actions does not open the others. Custom `actions` go through the same check (mapped by HTTP method), and plugin-package admin routes (audit logs, webhooks, …) likewise deny when their `authorize` hook is omitted unless the plugin is created with `public: true`.
+
 ## Declarative Permissions
 
 You can assign permission strings to each action in a resource.
@@ -175,6 +189,6 @@ export const app = createApp({
 });
 ```
 
-Global middleware protects the resource routes, composed OpenAPI routes and feature management routes; resource-level `middleware` applies only to that resource. This is a Hono middleware demonstration (the corresponding `hono/jwt` import supplies `jwt`), not a complete session or permission implementation.
+Global middleware protects the resource routes, composed OpenAPI routes and plugin management routes; resource-level `middleware` applies only to that resource. This is a Hono middleware demonstration (the corresponding `hono/jwt` import supplies `jwt`), not a complete session or permission implementation.
 
 Next, learn how to handle [File Uploads](./uploads.md).

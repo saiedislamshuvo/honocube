@@ -10,7 +10,7 @@ This page is the Better Auth recipe. The port itself — and how to fill it from
 
 ```ts
 import { createApp } from "@honocube/api";
-import { createAuditFeature } from "@honocube/audit";
+import { createAuditPlugin } from "@honocube/audit";
 import { betterAuth } from "better-auth";
 import { createBetterAuthAdapter } from "./better-auth-adapter"; // ~30 lines — see below
 
@@ -25,7 +25,7 @@ const app = createApp({
     getRoles: (user) => (user.role ? [String(user.role)] : []),
     getTenantId: (user) => user.tenantId ?? null,
   }),
-  features: [createAuditFeature({ store })],
+  plugins: [createAuditPlugin({ store })],
   tenancy: { field: "tenantId" },
 });
 
@@ -115,12 +115,12 @@ For dynamic organizations, a custom `tenancy.resolve` hook must validate the cal
 
 ---
 
-## Securing feature-management routes
+## Securing plugin-management routes
 
 Every optional package's management routes accept an `authorize` hook — run your Better Auth session check there:
 
 ```ts
-createAuditFeature({
+createAuditPlugin({
   store,
   authorize: async (c) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers });

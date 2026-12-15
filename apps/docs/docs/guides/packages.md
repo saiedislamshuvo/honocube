@@ -14,41 +14,43 @@ Honocube is a **kernel with an orbit** (RFC 0002). This page is the map — what
 | **Admin (UI)** | `@honocube/ui` | Unopinionated shadcn/Radix primitives. |
 | | `@honocube/ui-extras` | Charts, barcode/QR, scanner hardware widgets (eventually Recharts/qrcode — P3). |
 | | `@honocube/app` | The turnkey admin: shell, views, field kit. |
-| **Feature packages** | `@honocube/audit` | Activity log (`AuditLogStore`) |
+| **Plugin packages** | `@honocube/audit` | Activity log (`AuditLogStore`) |
 | | `@honocube/webhooks` | Outbox + delivery pipeline + endpoint registry |
 | | `@honocube/custom-fields` | Runtime custom fields + write-validation seam |
 | | `@honocube/notifications` | Rules engine + channel adapters (`ChannelSender`) |
 | | `@honocube/automation` | Workflow automation (rules/runs ports, real actions) |
 | | `@honocube/media` | Media metadata + bulk ZIP ingest (fflate) |
-| | `@honocube/import` | CSV/TSV parser, FK-resolution executor, async jobs |
+| | `@honocube/import` | CSV/TSV parser, FK-resolution executor |
 | | `@honocube/currency` | Currency catalog + FX (no shipped rates) |
 | | `@honocube/domains` | Multi-tenant domain routing + honest DNS verification |
 | | `@honocube/email` | Email template engine + `EmailPort` sending |
 | **Domain packs** | `@honocube/pack-erp` | ERP widgets: `./documents`, `./inventory`, `./org`, `./finance` |
 | **Auth** | *(a port, not a package)* | Honocube ships no auth. Fill `AppConfig.auth` yourself — [bring your own auth](../core-concepts/auth.md#bring-your-own-auth) — or follow the [Better Auth recipe](./better-auth.md) |
-| **Tooling** | `@honocube/cli` | `honocube generate <feature>` — emits feature schema DDL |
+| **Tooling** | `@honocube/cli` | `honocube generate <plugin>` — emits plugin schema DDL |
 
-Feature packages mount through one seam:
+Plugin packages mount through one seam:
 
 ```ts
 createApp({
   adapter,
   // Any auth impl fills this — see "Bring your own auth" in core-concepts/auth
   auth: { resolve: myResolveHook, getRole: (ctx) => ctx.user?.role },
-  features: [
-    createAuditFeature({ store }),
-    createWebhookFeature({ endpoints }),
+  plugins: [
+    createAuditPlugin({ store }),
+    createWebhookPlugin({ endpoints }),
     // … nothing is mounted unless listed (RFC 0002 P5)
   ],
 });
 ```
+
+Third-party plugins use the same contract — see [Writing plugins](./writing-plugins.md). Plugins declare `apiVersion: 1`, their capabilities and route prefixes; composition rejects duplicates, collisions and version mismatches at startup.
 
 ---
 
 ## Versioning policy (hybrid)
 
 - **Kernel family** — `@honocube/contracts`, `@honocube/api`, `@honocube/core`, `@honocube/ui`, `@honocube/app` (and `ui-extras`) share **one version train**. They are one typegraph; lockstep avoids a compatibility matrix.
-- **Optional packages** — the feature packages, domain packs, auth adapter and CLI version **independently** (changesets). Their compatibility contract is the peer range on `@honocube/api`/`@honocube/contracts` (`^2`).
+- **Optional packages** — the plugin packages, domain packs, auth adapter and CLI version **independently** (changesets). Their compatibility contract is the peer range on `@honocube/api`/`@honocube/contracts` (`^2`).
 - **Releases are human steps**: publish, tag and version bumps are never agent actions (`AGENTS.md`).
 
 `@honocube/contracts` is the compatibility floor: if two packages agree on contracts major, they compose.
@@ -57,7 +59,7 @@ createApp({
 
 ## The four consumer modes
 
-Every feature package's tests demonstrate all four (RFC 0002 §3.3) — pick per deployment:
+Every plugin package's tests demonstrate all four (RFC 0002 §3.3) — pick per deployment:
 
 1. **Memory store** — tests, demos, single-isolate.
 2. **Declared schema + Drizzle store** — `declareXTable()` + `honocube generate`.
