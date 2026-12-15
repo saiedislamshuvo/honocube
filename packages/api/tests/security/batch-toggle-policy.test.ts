@@ -8,7 +8,7 @@ describe("Batch and toggle mutations enforce single-row policy (issue #280)", ()
     app.defineResource({
       name: "posts",
       table: posts,
-      methods: ["list", "detail", "create", "update", "delete", "batch-update", "batch-delete"],
+      methods: ["list", "detail", "create", "update", "delete", "batch-update", "batch-delete", "toggle", "batch-toggle"],
       validator: z.object({
         title: z.string().optional(),
         content: z.string().optional(),
@@ -93,7 +93,7 @@ describe("Batch and toggle mutations enforce single-row policy (issue #280)", ()
     const resource = app.defineResource({
       name: "posts",
       table: posts,
-      methods: ["list", "detail", "create", "update", "delete", "batch-update", "batch-delete"],
+      methods: ["list", "detail", "create", "update", "delete", "batch-update", "batch-delete", "toggle", "batch-toggle"],
       validator: z.object({
         title: z.string().optional(),
         status: z.string().optional(),
@@ -137,7 +137,7 @@ describe("Batch and toggle mutations enforce single-row policy (issue #280)", ()
     const resource = app.defineResource({
       name: "posts",
       table: posts,
-      methods: ["list", "detail", "create", "update", "delete"],
+      methods: ["list", "detail", "create", "update", "delete", "toggle", "batch-toggle"],
       validator: z.object({
         title: z.string().optional(),
         content: z.string().optional(),
@@ -185,7 +185,7 @@ describe("Batch and toggle mutations enforce single-row policy (issue #280)", ()
     const resource = app.defineResource({
       name: "posts",
       table: posts,
-      methods: ["list", "detail", "create", "update", "delete"],
+      methods: ["list", "detail", "create", "update", "delete", "toggle", "batch-toggle"],
       validator: z.object({
         title: z.string().optional(),
         status: z.string().optional(),
