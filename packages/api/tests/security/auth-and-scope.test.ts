@@ -14,8 +14,7 @@ describe("Security, Scoping & Authorization", () => {
       getContext: () => ({ tenantId: currentTenant }),
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({
         title: z.string(),
@@ -91,8 +90,7 @@ describe("Security, Scoping & Authorization", () => {
       },
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string() }),
       permissions: {

@@ -20,8 +20,7 @@ describe("Relational Operations & Synchronization", () => {
     });
 
     // 2. Create posts resource with nested comments and author relation
-    const postsResource = defineResource({
-      name: "posts",
+    const postsResource = defineResource({ public: true, name: "posts",
       queryKey: "posts",
       table: posts,
       timestamps: true,
@@ -96,8 +95,7 @@ describe("Relational Operations & Synchronization", () => {
     const { adapter } = await createTestDb();
     const { defineResource } = createApp({ adapter });
 
-    const postsResource = defineResource({
-      name: "posts",
+    const postsResource = defineResource({ public: true, name: "posts",
       queryKey: "posts",
       table: posts,
       timestamps: true,
@@ -163,8 +161,7 @@ describe("Relational Operations & Synchronization", () => {
     const { adapter } = await createTestDb();
     const app = createApp({ adapter, strategy: "transaction" }); // Exercise imperative syncRelations & updates
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string().optional() }),
       relations: {
@@ -227,8 +224,7 @@ describe("Relational Operations & Synchronization", () => {
     const app = createApp({ adapter, strategy: "transaction" });
 
     let hookCalledAfterUpdate = false;
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       versionControl: { field: "version" },
       validator: z.object({

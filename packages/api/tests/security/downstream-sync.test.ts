@@ -23,8 +23,7 @@ describe("Downstream synchronization safety (issue #330)", () => {
         },
       },
     });
-    const resource = app.defineResource({
-      name: "categories",
+    const resource = app.defineResource({ public: true, name: "categories",
       table: posts,
       validator: schema,
     });
@@ -53,8 +52,7 @@ describe("Downstream synchronization safety (issue #330)", () => {
         },
       },
     });
-    const resource = app.defineResource({
-      name: "categories",
+    const resource = app.defineResource({ public: true, name: "categories",
       table: posts,
       validator: schema,
     });
@@ -124,8 +122,7 @@ describe("Downstream synchronization safety (issue #330)", () => {
         },
       },
     });
-    const resource = app.defineResource({
-      name: "categories",
+    const resource = app.defineResource({ public: true, name: "categories",
       table: posts,
       validator: schema,
       fields: {
@@ -165,8 +162,7 @@ describe("Downstream synchronization safety (issue #330)", () => {
         },
       },
     });
-    const resource = app.defineResource({
-      name: "categories",
+    const resource = app.defineResource({ public: true, name: "categories",
       table: posts,
       validator: schema,
     });
