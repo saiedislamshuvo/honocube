@@ -30,13 +30,25 @@ import type {
   WebhookEndpointConfig,
   WebhookEndpoint,
   WebhookDeliveryRecord,
-  Feature,
-  FeatureContext,
+  Plugin,
+  PluginContext,
+  PluginCapabilities,
+  PluginAuthorization,
+  PluginRouteOptions,
 } from "@honocube/contracts";
 
 export type {
-  Feature,
-  FeatureContext,
+  Plugin,
+  PluginContext,
+  PluginApp,
+  PluginCapabilities,
+  PluginAuthorization,
+  PluginRouteOptions,
+  PluginRouteCapability,
+  PluginResourceInfo,
+  PluginEventBus,
+  PluginRequestContext,
+  PluginApiVersion,
   RealtimeEvent,
   AppCache,
   RateLimitResult,
@@ -56,6 +68,12 @@ export type {
   WebhookEndpointConfig,
   WebhookEndpoint,
   WebhookDeliveryRecord,
+} from "@honocube/contracts";
+
+export {
+  definePlugin,
+  createPluginRouteGuard,
+  PLUGIN_API_VERSION,
 } from "@honocube/contracts";
 
 export type ApiErrorStatus = 400 | 401 | 403 | 404 | 409 | 412 | 422 | 429 | 500 | 501;
@@ -155,8 +173,8 @@ export interface ResourceHooks<
   afterBatchDelete?: (ids: (string | number)[], c: Context<{ Bindings: Env }>, tx: DatabaseAdapter<any, any, any>, appContext: AppContext) => Promise<void> | void;
 
   // Import Hooks
-  beforeImport?: (rows: any[], c: Context<{ Bindings: Env }>, tx: DatabaseAdapter<any, any, any>, appContext: AppContext, params: { isPreview: boolean }) => Promise<any[]> | any[];
-  afterImport?: (results: { creates: any[]; updates: any[]; unchanged: any[]; errors: any[] }, c: Context<{ Bindings: Env }>, tx: DatabaseAdapter<any, any, any>, appContext: AppContext, params: { isPreview: boolean }) => Promise<void> | void;
+  beforeImport?: (rows: any[], c: Context<{ Bindings: Env }>, tx: DatabaseAdapter<any, any, any>, appContext: AppContext, params: { dryRun: boolean; mode: ImportMode }) => Promise<any[]> | any[];
+  afterImport?: (results: { creates: any[]; updates: any[]; unchanged: any[]; errors: any[] }, c: Context<{ Bindings: Env }>, tx: DatabaseAdapter<any, any, any>, appContext: AppContext, params: { dryRun: boolean; mode: ImportMode }) => Promise<void> | void;
 }
 
 export interface AppLogger {
@@ -181,7 +199,7 @@ export interface RateLimitConfig<
 }
 
 export interface ResourceEvent<AppContext = any> {
-  type: "create" | "update" | "delete" | "batch-update" | "batch-delete" | "import";
+  type: "create" | "update" | "delete" | "batch-update" | "batch-delete" | "import" | "restore";
   resource: string;
   data?: any;
   ids?: (string | number)[];
@@ -432,6 +450,13 @@ export interface IdempotencyConfig {
 
 export interface OpenApiDocsConfig {
   enabled?: boolean;
+  /**
+   * Guards the docs UI and spec routes. Fail-closed: when docs are enabled
+   * without `authorize` and without `public: true`, both routes answer 403.
+   */
+  authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
+  /** Explicitly serve docs/spec without authorization. Default: false. */
+  public?: boolean;
   path?: string;
   specPath?: string;
   title?: string;
@@ -444,6 +469,10 @@ export interface OpenApiDocsConfig {
 export interface ApiOptions {
   version?: string;
   docs?: boolean | OpenApiDocsConfig;
+  /** Plugins mounted at composition (also forwarded from createApp). */
+  plugins?: Plugin[];
+  /** Realtime event bus (also forwarded from createApp). */
+  eventBus?: EventBus;
 }
 
 export interface PaginationMeta {
@@ -574,7 +603,9 @@ export type ResourceSchema<TSelect = any, TInsert = any> = {
   "/batch-update": {
     $patch: {
       input: {
-        json: { ids: Array<string | number>; data: Partial<TInsert> };
+        json:
+          | { ids: Array<string | number>; data: Partial<TInsert> }
+          | { items: Array<{ id: string | number; data: Partial<TInsert> }> };
         header?: {
           "Idempotency-Key"?: string;
           [key: string]: string | undefined;
@@ -604,55 +635,87 @@ export type ResourceSchema<TSelect = any, TInsert = any> = {
       status: 200;
     };
   };
-  "/stats": {
-    $get: {
-      input: { query?: { [key: string]: string | undefined } };
-      output: { success: true; data: Record<string, any>[] };
-      outputFormat: "json";
-      status: 200;
-    };
-  };
-  "/:id/toggle/:field": {
+  "/:id/transition": {
     $post: {
       input: {
-        param: { id: string; field: string };
-        json?: { value?: boolean };
+        param: { id: string };
+        json: { action: string; reason?: string; expectedState?: string; expectedVersion?: string | number };
+        header?: {
+          "Idempotency-Key"?: string;
+          [key: string]: string | undefined;
+        };
       };
-      output: { success: true; field: string; value: boolean };
+      output: {
+        success: true;
+        data: TSelect & { allowedActions?: string[] };
+      };
       outputFormat: "json";
       status: 200;
     };
   };
-  "/batch-toggle": {
+  "/batch-create": {
     $post: {
       input: {
-        json: { ids: Array<string | number>; field: string; value?: boolean };
+        json: { items: TInsert[] };
+        header?: {
+          "Idempotency-Key"?: string;
+          [key: string]: string | undefined;
+        };
       };
-      output: { success: true; data: TSelect[] };
+      output: {
+        success: true;
+        created: number;
+        data: TSelect[];
+      };
       outputFormat: "json";
-      status: 200;
+      status: 201;
     };
   };
-  "/import/preview": {
+  "/batch-transition": {
     $post: {
-      input: { json: Array<Record<string, any>> };
-      output: { success: true; results: Record<string, any> };
+      input: {
+        json: { ids: Array<string | number>; action: string; reason?: string };
+        header?: {
+          "Idempotency-Key"?: string;
+          [key: string]: string | undefined;
+        };
+      };
+      output: {
+        success: true;
+        transitioned: number;
+        data: TSelect[];
+      };
       outputFormat: "json";
       status: 200;
     };
   };
-  "/import/execute": {
+  "/import": {
     $post: {
-      input: { json: Array<Record<string, any>> };
-      output: { success: true; results: Record<string, any> };
+      input: {
+        json: { rows: Array<Record<string, any>>; dryRun?: boolean; mode?: ImportMode };
+        header?: {
+          "Idempotency-Key"?: string;
+          [key: string]: string | undefined;
+        };
+      };
+      output: { success: true; results: ImportReport };
       outputFormat: "json";
       status: 200;
     };
   };
-  "/import/template": {
-    $get: {
-      input: { query?: { format?: string; sample?: string } };
-      output: { fields: string[]; sample?: Record<string, any> };
+  "/:id/restore": {
+    $post: {
+      input: {
+        param: { id: string };
+        header?: {
+          "Idempotency-Key"?: string;
+          [key: string]: string | undefined;
+        };
+      };
+      output: {
+        success: true;
+        data: TSelect;
+      };
       outputFormat: "json";
       status: 200;
     };
@@ -714,6 +777,33 @@ export interface ResourceAggregateConfig {
 
 export type MethodRoles = Partial<Record<ResourceMethodName, string[]>>;
 
+/** How an import row is matched against existing records. */
+export type ImportMode = "upsert" | "create-only" | "update-only";
+
+export interface ImportRowError {
+  index: number;
+  field?: string;
+  code: string;
+  message: string;
+  /** Legacy alias of `message` (or validation issues) for older clients. */
+  error?: any;
+}
+
+/**
+ * Partial-success import report: counts plus the row payloads behind them
+ * (`creates`/`updates`/`unchangedRows`, used by preview UIs) and per-row
+ * errors. A row error never rolls back its siblings.
+ */
+export interface ImportReport {
+  created: number;
+  updated: number;
+  unchanged: number;
+  creates: any[];
+  updates: any[];
+  unchangedRows: any[];
+  errors: ImportRowError[];
+}
+
 export interface ResourceImportForeignKeyConfig<TTable = any> {
   table?: TTable;
   lookupField?: string;
@@ -732,14 +822,11 @@ export interface ResourceImportConfig<TTable = any> {
    */
   maxRowsPerRequest?: number;
   /**
-   * List of field names to expose in sample import templates.
-   * If omitted, writable columns from the table and relations are used.
+   * Import modes clients may request. Defaults to `["upsert"]` only —
+   * `create-only` / `update-only` are available only when the server
+   * explicitly allows them here; requesting a disallowed mode answers 400.
    */
-  fields?: string[];
-  /**
-   * Sample row values used when generating sample CSV/JSON import templates.
-   */
-  templateSample?: Record<string, any>;
+  modes?: ImportMode[];
   /**
    * Foreign key resolution mappings for resolving relation names/identifiers
    * to primary keys in related tables during import.
@@ -938,7 +1025,17 @@ export interface WorkflowTransition<AppContext = any, TRecord = any> {
    * Declarative cascades to update related child records upon transition.
    */
   cascade?: WorkflowCascadeConfig<AppContext, TRecord>[];
+
+  /**
+   * When true, executing this action requires a non-empty `reason`
+   * (recorded in audit/outbox workflow metadata).
+   */
+  requireReason?: boolean;
 }
+
+/** A named workflow action: the record key in `workflow.actions` is the action name. */
+export type WorkflowActionConfig<AppContext = any, TRecord = any> =
+  Omit<WorkflowTransition<AppContext, TRecord>, "action">;
 
 export interface WorkflowConfig<AppContext = any, TRecord = any> {
   /**
@@ -965,9 +1062,17 @@ export interface WorkflowConfig<AppContext = any, TRecord = any> {
   states?: Record<string, WorkflowStateConfig>;
 
   /**
-   * Allowed state transitions.
+   * Allowed state transitions (legacy array shape). An unnamed transition
+   * is addressable by its target state name on the transition endpoint.
    */
-  transitions: WorkflowTransition<AppContext, TRecord>[];
+  transitions?: WorkflowTransition<AppContext, TRecord>[];
+
+  /**
+   * Named workflow actions (preferred shape): the key is the action name
+   * clients send to `POST /:id/transition`, so `approve` and
+   * `force-approve` can target the same state with different roles/guards.
+   */
+  actions?: Record<string, WorkflowActionConfig<AppContext, TRecord>>;
 
   /**
    * Relations that inherit the parent document's lock status.
@@ -987,7 +1092,7 @@ export interface WorkflowConfig<AppContext = any, TRecord = any> {
    */
   hooks?: {
     beforeTransition?: (
-      transition: { from: string; to: string; action?: string },
+      transition: { from: string; to: string; action?: string; reason?: string },
       record: TRecord,
       c: Context,
       tx: any,
@@ -995,7 +1100,7 @@ export interface WorkflowConfig<AppContext = any, TRecord = any> {
     ) => Promise<boolean | void | Record<string, any>>;
 
     afterTransition?: (
-      transition: { from: string; to: string; action?: string },
+      transition: { from: string; to: string; action?: string; reason?: string },
       record: TRecord,
       c: Context,
       tx: any,
@@ -1120,7 +1225,7 @@ export interface AppOutboxConfig<
 
   /**
    * Whether outbox recording is enabled by default for all resources when an
-   * outbox sink or feature is configured. Defaults to true.
+   * outbox sink or plugin is configured. Defaults to true.
    */
   enabledByDefault?: boolean;
 }
@@ -1170,10 +1275,10 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
   };
   eventBus?: EventBus;
   /**
-   * Optional feature packages (audit, webhooks, …) — the kernel mounts their
+   * Optional plugin packages (audit, webhooks, …) — the kernel mounts their
    * routes and fans mutation events out to their sinks. (RFC 0003 Phase 3.)
    */
-  features?: Feature[];
+  plugins?: Plugin[];
 }
 
 
@@ -1253,10 +1358,25 @@ export interface ResourceConfig<
     | [StandardSchemaV1<unknown, TInsert>, StandardSchemaV1<unknown, any>]
     | { create: StandardSchemaV1<unknown, TInsert>; update: StandardSchemaV1<unknown, any> };
   
-  // Enterprise Features
+  // Resource options
   middleware?: MiddlewareHandler<{ Bindings: Env }>[];
   methods?: ResourceMethodName[];
-  softDelete?: string; 
+  /**
+   * Maximum records per batch request (batch-create/update/delete/
+   * transition). Defaults to 100; larger requests answer 400
+   * BATCH_TOO_LARGE so clients chunk deliberately.
+   */
+  maxBatchSize?: number;
+  softDelete?: string;
+  /**
+   * Fields whose values must be unique among live records. Restore checks
+   * these (plus columns declared `.unique()` in Drizzle) before
+   * resurrecting a trashed record and answers 409 UNIQUE_CONFLICT when a
+   * live record reused the value. Declare fields here when uniqueness is
+   * a partial index (`WHERE deleted_at IS NULL`) rather than a column
+   * constraint, which Drizzle metadata cannot see.
+   */
+  uniqueFields?: string[];
   slugs?: string[];
   tenancy?: boolean | ResourceTenancyConfig;
   roles?: string[] | MethodRoles;
@@ -1277,6 +1397,13 @@ export interface ResourceConfig<
   };
   
   // Security
+  /**
+   * Explicitly allow unauthenticated access to this resource.
+   * Fail-closed default: a resource with no `roles`, `permissions`, or
+   * `authorize` policy denies every operation unless `public: true` is set.
+   * Configured roles/permissions/authorize are still enforced when present.
+   */
+  public?: boolean;
   permissions?: Partial<Record<ResourceMethodName, string>>;
   authorize?: (appContext: AppContext, action: ResourceMethodName, record?: TSelect) => boolean | Promise<boolean>;
 
@@ -1359,6 +1486,17 @@ export interface ResourceConfig<
 export interface ActionConfig<Env extends Record<string, unknown> = Record<string, unknown>, AppContext = any> {
   path: string;
   method: "get" | "post" | "put" | "patch" | "delete";
+  /**
+   * Explicitly allow unauthenticated access to this action. Otherwise the
+   * action goes through the same access check as built-in methods: the
+   * resource policy for the mapped operation (get→list, post→create,
+   * put/patch→update, delete→delete), plus `roles`/`permission` below.
+   */
+  public?: boolean;
+  /** Roles allowed to run this action (in addition to resource policy). */
+  roles?: string[];
+  /** Permission string required to run this action (via auth.can). */
+  permission?: string;
   handler: (c: Context<{ Bindings: Env }>, appContext: AppContext, validatedData?: any) => Promise<any> | any;
   validator?: StandardSchemaV1<unknown, any>;
 }
