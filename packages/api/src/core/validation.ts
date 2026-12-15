@@ -126,3 +126,96 @@ export function parseBatchUpdateBody(body: unknown): { ids: (string | number)[];
 export function parseBatchDeleteBody(body: unknown): { ids: (string | number)[] } {
   return { ids: parseIds(body) };
 }
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** Batch create body: `{ items: [...] }`, each item a create payload. */
+export function parseBatchCreateBody(body: unknown): { items: any[] } {
+  if (!isPlainObject(body) || !Array.isArray(body.items) || body.items.length === 0) {
+    throw new ValidationError([{ message: "Expected an object with a non-empty 'items' array", path: ["items"] }]);
+  }
+  body.items.forEach((item: unknown, index: number) => {
+    if (!isPlainObject(item)) {
+      throw new ValidationError([{ message: "Expected an object", path: ["items", index] }]);
+    }
+  });
+  return { items: body.items };
+}
+
+/**
+ * Batch update body, two modes:
+ * - shared patch: `{ ids: [...], data: {...} }`
+ * - per-row patches: `{ items: [{ id, data }, ...] }`
+ */
+export function parseBatchUpdateItemsBody(
+  body: unknown
+): { mode: "shared"; ids: (string | number)[]; data: any } | { mode: "per-row"; items: Array<{ id: string | number; data: any }> } {
+  if (!isPlainObject(body)) {
+    throw new ValidationError([{ message: "Expected an object with 'ids'/'data' or 'items'" }]);
+  }
+  if (Array.isArray(body.items)) {
+    if (body.items.length === 0) {
+      throw new ValidationError([{ message: "Expected a non-empty 'items' array", path: ["items"] }]);
+    }
+    const items = body.items.map((item: unknown, index: number) => {
+      if (!isPlainObject(item) || (typeof item.id !== "string" && typeof item.id !== "number")) {
+        throw new ValidationError([{ message: "Expected { id, data }", path: ["items", index] }]);
+      }
+      if (!isPlainObject(item.data)) {
+        throw new ValidationError([{ message: "Expected an object 'data'", path: ["items", index, "data"] }]);
+      }
+      return { id: item.id as string | number, data: item.data };
+    });
+    return { mode: "per-row", items };
+  }
+  const parsed = parseBatchUpdateBody(body);
+  if (!isPlainObject(parsed.data)) {
+    throw new ValidationError([{ message: "Expected an object 'data'", path: ["data"] }]);
+  }
+  return { mode: "shared", ...parsed };
+}
+
+/** Batch transition body: `{ ids: [...], action, reason? }`. */
+export function parseBatchTransitionBody(body: unknown): { ids: (string | number)[]; action: string; reason?: string } {
+  const { ids } = parseBatchDeleteBody(body);
+  const action = (body as any).action;
+  if (typeof action !== "string" || !action.trim()) {
+    throw new ValidationError([{ message: "Expected a non-empty string 'action'", path: ["action"] }]);
+  }
+  const reason = (body as any).reason;
+  if (reason !== undefined && typeof reason !== "string") {
+    throw new ValidationError([{ message: "Expected a string 'reason'", path: ["reason"] }]);
+  }
+  return { ids, action, reason };
+}
+
+/** Single transition body: `{ action, reason?, expectedState?, expectedVersion? }` — no field edits. */
+export function parseTransitionBody(body: unknown): {
+  action: string; reason?: string; expectedState?: string; expectedVersion?: string | number;
+} {
+  if (!isPlainObject(body)) {
+    throw new ValidationError([{ message: "Expected an object with an 'action'" }]);
+  }
+  const allowed = new Set(["action", "reason", "expectedState", "expectedVersion"]);
+  const extra = Object.keys(body).filter((k) => !allowed.has(k));
+  if (extra.length > 0) {
+    throw new ValidationError([{
+      message: `Transition accepts only action/reason/expectedState/expectedVersion; field edits belong to PATCH. Unexpected: ${extra.join(", ")}`,
+      path: extra,
+    }]);
+  }
+  if (typeof body.action !== "string" || !body.action.trim()) {
+    throw new ValidationError([{ message: "Expected a non-empty string 'action'", path: ["action"] }]);
+  }
+  for (const key of ["reason", "expectedState"] as const) {
+    if (body[key] !== undefined && typeof body[key] !== "string") {
+      throw new ValidationError([{ message: `Expected a string '${key}'`, path: [key] }]);
+    }
+  }
+  if (body.expectedVersion !== undefined && typeof body.expectedVersion !== "string" && typeof body.expectedVersion !== "number") {
+    throw new ValidationError([{ message: "Expected a string or number 'expectedVersion'", path: ["expectedVersion"] }]);
+  }
+  return body as any;
+}

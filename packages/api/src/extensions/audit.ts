@@ -1,6 +1,6 @@
 import { Context } from "hono";
 import { ApiError } from "../utils/errors.js";
-import type { Feature } from "@honocube/contracts";
+import type { Plugin } from "@honocube/contracts";
 import { toJsonSafe } from "@honocube/contracts";
 import type {
   AuditAction,
@@ -14,15 +14,15 @@ import { registerAfterCommit } from "../data/post-commit.js";
 /**
  * Builds the audit/outbox seams for a resource. The kernel computes audit
  * diffs and outbox payloads here; persistence and delivery belong to the
- * registered feature packages and consumer sinks (RFC 0002 P1).
+ * registered plugin packages and consumer sinks (RFC 0002 P1).
  */
 export function createAuditSeams(globalConfig: any, config: any) {
-  const getAuditFeatures = (): Feature[] => {
-    // The same feature instance may arrive via createApp (globalConfig) and
+  const getAuditPlugins = (): Plugin[] => {
+    // The same plugin instance may arrive via createApp (globalConfig) and
     // via the defineApi resConfig attach — dedupe by identity.
-    const all = new Set<Feature>([
-      ...((globalConfig?.features as Feature[] | undefined) ?? []),
-      ...(((config as any).features as Feature[] | undefined) ?? []),
+    const all = new Set<Plugin>([
+      ...((globalConfig?.plugins as Plugin[] | undefined) ?? []),
+      ...(((config as any).plugins as Plugin[] | undefined) ?? []),
     ]);
     return [...all].filter((f) => typeof f.auditSink === "function");
   };
@@ -32,7 +32,7 @@ export function createAuditSeams(globalConfig: any, config: any) {
       config.audit === true ||
         (typeof config.audit === "object" && config.audit.enabled !== false) ||
         (config.audit === undefined &&
-          (getAuditFeatures().length > 0 || Boolean(globalConfig?.audit)))
+          (getAuditPlugins().length > 0 || Boolean(globalConfig?.audit)))
     );
 
   const auditConfigObj = typeof config.audit === "object" ? config.audit : undefined;
@@ -45,6 +45,7 @@ export function createAuditSeams(globalConfig: any, config: any) {
       "batch-update",
       "batch-delete",
       "transition",
+      "restore",
     ]
   );
 
@@ -100,10 +101,10 @@ export function createAuditSeams(globalConfig: any, config: any) {
   const dispatchAudit = async (entry: AuditEntry, c: Context, appContext: any) => {
     const auditPromise = (async () => {
       try {
-        // One seam: fan the entry out to registered features. Persistence is
-        // entirely the feature's concern (RFC 0002 P1 — kernel owns no schema).
-        for (const feature of getAuditFeatures()) {
-          await feature.auditSink!(entry);
+        // One seam: fan the entry out to registered plugins. Persistence is
+        // entirely the plugin's concern (RFC 0002 P1 — kernel owns no schema).
+        for (const plugin of getAuditPlugins()) {
+          await plugin.auditSink!(entry);
         }
       } catch (err) {
         if (globalConfig?.logger?.error) {
@@ -135,12 +136,12 @@ export function createAuditSeams(globalConfig: any, config: any) {
   // Outbox Configuration Resolution — the kernel only emits records through
   // the sink seam; storage and delivery live in @honocube/webhooks (RFC 0002
   // §3.4, RFC 0003 Phase 3.2).
-  const getOutboxFeatures = (): Feature[] => {
-    // Same call-time lookup as the audit seam — createApp features arrive via
-    // globalConfig, defineApi features via the resConfig attach.
-    const all = new Set<Feature>([
-      ...((globalConfig?.features as Feature[] | undefined) ?? []),
-      ...(((config as any).features as Feature[] | undefined) ?? []),
+  const getOutboxPlugins = (): Plugin[] => {
+    // Same call-time lookup as the audit seam — createApp plugins arrive via
+    // globalConfig, defineApi plugins via the resConfig attach.
+    const all = new Set<Plugin>([
+      ...((globalConfig?.plugins as Plugin[] | undefined) ?? []),
+      ...(((config as any).plugins as Plugin[] | undefined) ?? []),
     ]);
     return [...all].filter((f) => typeof f.outboxSink === "function");
   };
@@ -149,20 +150,20 @@ export function createAuditSeams(globalConfig: any, config: any) {
     config.outbox === true ||
     (typeof config.outbox === "object" && config.outbox.enabled !== false) ||
     (config.outbox === undefined &&
-      (Boolean(globalConfig?.outbox?.sink) || getOutboxFeatures().length > 0) &&
+      (Boolean(globalConfig?.outbox?.sink) || getOutboxPlugins().length > 0) &&
       globalConfig?.outbox?.enabledByDefault !== false)
   );
 
-  // Write-validation seam (RFC 0003 Phase 3.3): features validate payloads
+  // Write-validation seam (RFC 0003 Phase 3.3): plugins validate payloads
   // before the write; a `{ valid: false }` result rejects with 422.
   const runWriteValidation = async (data: any, action: string) => {
-    const all = new Set<Feature>([
-      ...((globalConfig?.features as Feature[] | undefined) ?? []),
-      ...(((config as any).features as Feature[] | undefined) ?? []),
+    const all = new Set<Plugin>([
+      ...((globalConfig?.plugins as Plugin[] | undefined) ?? []),
+      ...(((config as any).plugins as Plugin[] | undefined) ?? []),
     ]);
-    for (const feature of all) {
-      if (typeof feature.validateWrite !== "function") continue;
-      const res = await feature.validateWrite(data, { resource: config.name, action });
+    for (const plugin of all) {
+      if (typeof plugin.validateWrite !== "function") continue;
+      const res = await plugin.validateWrite(data, { resource: config.name, action });
       if (res && res.valid === false) {
         throw new ApiError(
           422,
@@ -184,6 +185,7 @@ export function createAuditSeams(globalConfig: any, config: any) {
       "batch-update",
       "batch-delete",
       "transition",
+      "restore",
     ]
   );
 
@@ -228,21 +230,21 @@ export function createAuditSeams(globalConfig: any, config: any) {
     _stmts?: any[]
   ) => {
     // The one seam (RFC 0002 §3.4): the kernel hands the record to the
-    // consumer sink and to features inside the transaction. Persistence and
-    // delivery are the feature's concern (@honocube/webhooks).
+    // consumer sink and to plugins inside the transaction. Persistence and
+    // delivery are the plugin's concern (@honocube/webhooks).
     if (globalConfig?.outbox?.sink) {
       await globalConfig.outbox.sink(outboxEntry, tx, c as any, appContext);
     }
-    for (const feature of getOutboxFeatures()) {
-      await feature.outboxSink!(outboxEntry, tx, c as any, appContext);
-      if (feature.afterCommit) {
-        registerAfterCommit(tx, () => feature.afterCommit!(outboxEntry, c, appContext));
+    for (const plugin of getOutboxPlugins()) {
+      await plugin.outboxSink!(outboxEntry, tx as any, c as any, appContext);
+      if (plugin.afterCommit) {
+        registerAfterCommit(tx, () => plugin.afterCommit!(outboxEntry, c as any, appContext));
       }
     }
   };
 
   return {
-    getAuditFeatures,
+    getAuditPlugins,
     isAuditEnabled,
     shouldAuditAction,
     auditConfigObj,
@@ -251,7 +253,7 @@ export function createAuditSeams(globalConfig: any, config: any) {
     auditMaskString,
     resolveActorId,
     dispatchAudit,
-    getOutboxFeatures,
+    getOutboxPlugins,
     isOutboxEnabled,
     runWriteValidation,
     shouldRecordOutboxEvent,
