@@ -23,8 +23,7 @@ describe("Batch Strategy Fallback & Dialect Portability", () => {
       strategy: "batch", // Ask for batch, but driver cannot do it
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string() }),
       relations: {

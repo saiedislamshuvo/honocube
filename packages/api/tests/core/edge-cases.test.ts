@@ -4,15 +4,14 @@ import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
 import { createApp } from "../../src/core/factory.js";
 import { createTestDb, posts, users, tags, postTags, comments } from "../fixtures/db.js";
 
-import { createImportFeature } from "../../../import/src/index.js";
+import { createImportPlugin } from "../../../import/src/index.js";
 describe("Framework Edge Cases & Deep Branch Coverage", () => {
   it("covers isDefaultNotFound, custom 404 responses, and default logger methods", async () => {
     const { adapter } = await createTestDb();
 
     // 1. App with default logger
-    const defaultApp = createApp({ features: [createImportFeature()], adapter });
-    const defaultRes = defaultApp.defineResource({
-      name: "users",
+    const defaultApp = createApp({ plugins: [createImportPlugin()], adapter });
+    const defaultRes = defaultApp.defineResource({ public: true, name: "users",
       table: users,
       validator: z.object({ name: z.string() }),
       actions: [
@@ -30,7 +29,7 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
     expect(crashRes.status).toBe(500);
 
     // 2. Custom finalized 404 and 200 responses in middleware to hit all branches of isDefaultNotFound
-    const custom404App = createApp({ features: [createImportFeature()],
+    const custom404App = createApp({ plugins: [createImportPlugin()],
       adapter,
       middleware: [
         async (c, next) => {
@@ -57,8 +56,7 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
       ],
     });
 
-    const testRes = custom404App.defineResource({
-      name: "users",
+    const testRes = custom404App.defineResource({ public: true, name: "users",
       table: users,
       validator: z.object({ name: z.string() }),
     });
@@ -88,9 +86,8 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
     const { adapter } = await createTestDb();
 
     // 1. search configured but fields is empty -> cols.id = -1 (line 640)
-    const app = createApp({ features: [createImportFeature()], adapter });
-    const emptySearchRes = app.defineResource({
-      name: "posts",
+    const app = createApp({ plugins: [createImportPlugin()], adapter });
+    const emptySearchRes = app.defineResource({ public: true, name: "posts",
       table: posts,
       search: {},
       validator: z.object({ title: z.string() }),
@@ -102,9 +99,8 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
     expect(searchJson.data.length).toBe(0);
 
     // 2. Custom strategy fallback in runTransaction (line 726)
-    const customStratApp = createApp({ features: [createImportFeature()], adapter, strategy: "custom" as any });
-    const stratRes = customStratApp.defineResource({
-      name: "posts",
+    const customStratApp = createApp({ plugins: [createImportPlugin()], adapter, strategy: "custom" as any });
+    const stratRes = customStratApp.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string() }),
     });
@@ -119,11 +115,10 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
 
   it("covers imperative create with afterCreate hook and imperative update 404 without OCC", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ features: [createImportFeature()], adapter, strategy: "transaction" });
+    const app = createApp({ plugins: [createImportPlugin()], adapter, strategy: "transaction" });
 
     let afterCreateCalled = false;
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string() }),
       hooks: {
@@ -169,10 +164,9 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
       metaValue: text("meta_value").notNull(),
     });
 
-    const app = createApp({ features: [createImportFeature()], adapter, strategy: "transaction" });
+    const app = createApp({ plugins: [createImportPlugin()], adapter, strategy: "transaction" });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string().optional() }),
       relations: {
@@ -257,8 +251,7 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
     expect((metas.find((m: any) => m.metaKey === "color") as any)?.metaValue).toBe("red");
 
     // 4. Test strategy: "append" on PATCH inside syncRelations (lines 354-356)
-    const appendResource = app.defineResource({
-      name: "posts_append",
+    const appendResource = app.defineResource({ public: true, name: "posts_append",
       table: posts,
       validator: z.any(),
       relations: {
@@ -295,7 +288,7 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
 
   it("covers import under strategy: 'none' for creates, updates, and OCC failure", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ features: [createImportFeature()], adapter, strategy: "none" }); // Exercises non-batch import lines 1623-1643 and 1721-1743
+    const app = createApp({ plugins: [createImportPlugin()], adapter, strategy: "none" }); // Exercises non-batch import lines 1623-1643 and 1721-1743
 
     const tag1: any = await adapter.insert(tags, { name: "NoneTag1" });
     const tag2: any = await adapter.insert(tags, { name: "NoneTag2" });
@@ -307,10 +300,9 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
       version: 1,
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
-      methods: ["import-execute"],
+      methods: ["import"],
       versionControl: { field: "version" },
       import: { lookupBy: "slug", maxRowsPerRequest: 10 },
       relations: {
@@ -361,41 +353,42 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
       },
     ];
 
-    const res = await postsResource.request("/import/execute", {
+    const res = await postsResource.request("/import", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ rows: payload }),
     });
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.results.creates.length).toBe(1);
     expect(json.results.updates.length).toBe(1);
 
-    // 2. OCC Failure in non-batch import throws 409 OCC_FAILED (line 1724)
-    const occStaleRes = await postsResource.request("/import/execute", {
+    // 2. OCC failure in import is a per-row error (partial atomicity,
+    // epic #384 phase 3), not a whole-request 409.
+    const occStaleRes = await postsResource.request("/import", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify([
+      body: JSON.stringify({ rows: [
         {
           title: "Stale OCC None",
           slug: "none-post-1",
           version: 1, // now at version 2, so version 1 fails
         },
-      ]),
+      ] }),
     });
-    expect(occStaleRes.status).toBe(409);
+    expect(occStaleRes.status).toBe(200);
     const occJson = await occStaleRes.json();
-    expect(occJson.error.code).toBe("OCC_FAILED");
+    expect(occJson.results.errors).toHaveLength(1);
+    expect(String(occJson.results.errors[0].error)).toContain("modified by another transaction");
   });
 
   it("covers finalize null relation and processUploads with primitives", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ features: [createImportFeature()], adapter });
+    const app = createApp({ plugins: [createImportPlugin()], adapter });
 
     // 1. Finalize null: record with null author queried with with: { author: true } (line 204)
     const orphanPost: any = await adapter.insert(posts, { title: "Orphan Post", authorId: null });
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       queryKey: "posts",
       table: posts,
       with: { author: true },
@@ -432,7 +425,7 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
 
   it("covers import with relations updates in batch mode and timestamps", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp<{ Bindings: Record<string, unknown> }, { tenantId: string }>({ features: [createImportFeature()],
+    const app = createApp<{ Bindings: Record<string, unknown> }, { tenantId: string }>({ plugins: [createImportPlugin()],
       adapter,
       getContext: () => ({ tenantId: "t-import" }),
     });
@@ -446,12 +439,11 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
       tenantId: "t-import",
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       timestamps: true,
       scope: (cols, { eq }, ctx) => eq(cols.tenantId, ctx.tenantId),
-      methods: ["import-execute"],
+      methods: ["import"],
       import: {
         lookupBy: "slug",
         maxRowsPerRequest: 10,
@@ -506,10 +498,10 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
       },
     ];
 
-    const res = await postsResource.request("/import/execute", {
+    const res = await postsResource.request("/import", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ rows: payload }),
     });
     expect(res.status).toBe(200);
     const resultJson = await res.json();
