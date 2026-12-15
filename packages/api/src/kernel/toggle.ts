@@ -27,7 +27,7 @@ export async function toggleResource(deps: any, c: any) {
   const existingRecord = await adapter.findFirst(config.table, { where: recordPredicate });
   if (!existingRecord) throw ApiError.notFound();
 
-  await checkAccess(appContext, "update", existingRecord);
+  await checkAccess(appContext, "toggle", existingRecord);
   await checkWorkflowParentLock(adapter, existingRecord);
   const workflowStrip = await enforceWorkflowMutation(existingRecord, appContext, [field]);
   if (workflowStrip.has(field)) {

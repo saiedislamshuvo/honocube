@@ -11,3 +11,4 @@ export * from "./utils/openapi.js";
 export * from "./realtime/event-bus.js";
 export * from "./notifications/rules.js";
 export * from "./search/engine.js";
+export * from "./kernel/method-registry.js";

@@ -16,7 +16,7 @@ export async function batchToggleResources(deps: any, c: any) {
   const adapter = getAdapter(c);
   const appContext = await getContext(c);
   await checkRateLimit(c, appContext);
-  await checkAccess(appContext, "update");
+  await checkAccess(appContext, "batch-toggle");
 
   const tenancy = await resolveTenancyContext(c, appContext, adapter);
   const body = await c.req.json();
