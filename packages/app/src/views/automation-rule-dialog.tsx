@@ -276,7 +276,6 @@ export function AutomationRuleDialog({
                 <option value="create">create (Record Created)</option>
                 <option value="update">update (Record Updated)</option>
                 <option value="delete">delete (Record Deleted)</option>
-                <option value="toggle">toggle (Status Toggled)</option>
                 <option value="state_change">state_change (State Transition)</option>
                 <option value="*">* (Any Event)</option>
               </select>
