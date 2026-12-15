@@ -19,8 +19,7 @@ it("rejects an explicit foreign tenant without turning it into the caller's tena
     tenancy: { resolve: (_c: any, context: any) => context.orgId },
     getContext: () => ({ orgId: "org-b" }),
   });
-  const resource = app.defineResource({
-    name: "organizations",
+  const resource = app.defineResource({ public: true, name: "organizations",
     table: organizations,
     // Resource-specific single-tenant column definitions are supported here.
     validator: z.object({ title: z.string(), organizationId: z.string().optional() }),
@@ -48,8 +47,7 @@ describe("Membership creation (#371)", () => {
     const resource = createApp({
       adapter,
       tenancy: { resolve: () => ["org_a", "org_b"] },
-    }).defineResource({
-      name: "posts", table: posts,
+    }).defineResource({ public: true, name: "posts", table: posts,
       validator: z.object({ title: z.string(), tenantId: z.string().optional() }),
     });
     const res = await resource.request("/", {
