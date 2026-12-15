@@ -1,14 +1,19 @@
-import type { Feature } from "@honocube/contracts";
-import type { PluginApi } from "./host.js";
+import type { Plugin, PluginContext } from "@honocube/contracts";
+import { validatePlugins } from "./validate.js";
 
 /**
- * Registers features with a plugin host. Each feature provides its own
- * persistence/authorization, so the kernel never touches its state directly.
- * Registration is synchronous and returns nothing unless the host is
- * configured to mount routes (it's explicit opt-in via `defineApi(features)`).
+ * Validates and registers plugins with a plugin host. Each plugin provides
+ * its own persistence/authorization, so the kernel never touches its state
+ * directly. Registration is synchronous and explicit opt-in via
+ * `createApp({ plugins })` / `defineApi` options.
  */
-export function registerPlugins(features: Feature[], host: PluginApi): void {
-  for (const feature of features) {
-    feature.register(host);
+export function registerPlugins(
+  plugins: Plugin[],
+  hostFor: (plugin: Plugin) => PluginContext
+): Plugin[] {
+  const validated = validatePlugins(plugins);
+  for (const plugin of validated) {
+    plugin.register(hostFor(plugin));
   }
+  return validated;
 }

@@ -36,7 +36,7 @@ export async function evaluateFieldRule(
 /**
  * Sanitizes a write payload by stripping or rejecting fields a field-level
  * write rule denies. Runs before validation on every write path, so field
- * protection cannot be bypassed via batch, toggle, nested, or import routes.
+ * protection cannot be bypassed via batch, nested, or import routes.
  */
 export async function sanitizeWritePayload(
   config: any,
@@ -66,4 +66,25 @@ export async function sanitizeWritePayload(
     }
   }
   return data;
+}
+
+/**
+ * Fields the caller may not read: `config.hidden` plus fields whose FLAC
+ * read rule denies this caller. Query surfaces (list filter/sort/search,
+ * aggregate filter/groupBy/metrics) must refuse these fields — otherwise a
+ * hidden field can be probed value-by-value through filter counts even
+ * though it never appears in a response body.
+ */
+export async function deniedReadFields(
+  config: any,
+  globalConfig: any,
+  appContext: any
+): Promise<Set<string>> {
+  const denied = new Set<string>((config.hidden as string[] | undefined) ?? []);
+  for (const [fieldName, rule] of Object.entries((config.fields ?? {}) as Record<string, any>)) {
+    if (rule?.read !== undefined && !(await evaluateFieldRule(rule.read, globalConfig, appContext))) {
+      denied.add(fieldName);
+    }
+  }
+  return denied;
 }
