@@ -4,7 +4,7 @@ import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { z } from "zod";
 import { createApp, createDrizzleAdapter } from "@honocube/api";
-import { createImportFeature } from "../src/feature.js";
+import { createImportPlugin } from "../src/plugin.js";
 
 const organizations = sqliteTable("organizations", { id: text("id").primaryKey(), name: text("name").notNull() });
 const items = sqliteTable("items", {
@@ -22,18 +22,17 @@ it.each([
   await client.execute("CREATE TABLE organizations (id TEXT PRIMARY KEY, name TEXT NOT NULL)");
   await client.execute("CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT, organization_id TEXT NOT NULL)");
   await db.insert(organizations).values({ id: "org-alpha", name: "Organizations First" });
-  const engineFeature = createImportFeature();
-  const app = createApp({ adapter: createDrizzleAdapter(db, { dialect: "sqlite" }), features: [engineFeature] });
-  const resource = app.defineResource({
-    name: "items", table: items,
-    methods: ["import-execute"],
+  const engineFeature = createImportPlugin();
+  const app = createApp({ adapter: createDrizzleAdapter(db, { dialect: "sqlite" }), plugins: [engineFeature] });
+  const resource = app.defineResource({ public: true, name: "items", table: items,
+    methods: ["import"],
     import: { lookupBy: "slug" },
     validator: z.object({ slug: z.string(), organizationId: z.string() }),
     relations: { one: [{ name: "organization", table: organizations, foreignKey: "organizationId", referenceKey: "id" }] },
   });
-  const response = await resource.request("/import/execute", {
+  const response = await resource.request("/import", {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify([{ slug: input, organizationId: "org-alpha" }]),
+    body: JSON.stringify({ rows: [{ slug: input, organizationId: "org-alpha" }] }),
   });
   expect(response.status).toBe(200);
   const result: any = await response.json();
@@ -46,17 +45,16 @@ it("still rejects a supplied unknown foreign key", async () => {
   const db = drizzle(client);
   await client.execute("CREATE TABLE organizations (id TEXT PRIMARY KEY, name TEXT NOT NULL)");
   await client.execute("CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT, organization_id TEXT NOT NULL)");
-  const app = createApp({ adapter: createDrizzleAdapter(db, { dialect: "sqlite" }), features: [createImportFeature()] });
-  const resource = app.defineResource({
-    name: "items", table: items,
-    methods: ["import-execute"],
+  const app = createApp({ adapter: createDrizzleAdapter(db, { dialect: "sqlite" }), plugins: [createImportPlugin()] });
+  const resource = app.defineResource({ public: true, name: "items", table: items,
+    methods: ["import"],
     import: { lookupBy: "slug" },
     validator: z.object({ slug: z.string(), organizationId: z.string() }),
     relations: { one: [{ name: "organization", table: organizations, foreignKey: "organizationId", referenceKey: "id" }] },
   });
-  const response = await resource.request("/import/execute", {
+  const response = await resource.request("/import", {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify([{ slug: "missing", organizationId: "not-found" }]),
+    body: JSON.stringify({ rows: [{ slug: "missing", organizationId: "not-found" }] }),
   });
   const results = (await response.json() as any).results;
   expect(results.creates).toHaveLength(0);

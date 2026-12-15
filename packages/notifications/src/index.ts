@@ -7,18 +7,18 @@
  */
 
 export {
-  createNotificationsFeature,
+  createNotificationsPlugin,
   createNotificationEngine,
   createNotificationStore,
-} from "./feature.js";
+} from "./plugin.js";
 export type {
-  NotificationsFeatureOptions,
+  NotificationsPluginOptions,
   NotificationStore,
   ChannelHandler,
   NotificationEngine,
   NotificationRuleStore,
-} from "./feature.js";
-export { createMemoryNotificationRuleStore } from "./feature.js";
+} from "./plugin.js";
+export { createMemoryNotificationRuleStore } from "./plugin.js";
 
 export type {
   NotificationSeverity,
@@ -30,8 +30,8 @@ export type {
   NotificationRule,
   InAppNotification,
   DispatchedNotification,
-  Feature,
-  FeatureContext,
+  Plugin,
+  PluginContext,
 } from "@honocube/contracts";
 
 export {
