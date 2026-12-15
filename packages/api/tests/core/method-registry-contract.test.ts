@@ -11,6 +11,7 @@ import {
   type ResourceMethodName,
 } from "../../src/kernel/method-registry.js";
 import { createTestDb, posts } from "../fixtures/db.js";
+import { createImportPlugin } from "../../../import/src/index.js";
 
 /**
  * Contract test (issue #382): mounted routes == OpenAPI paths == typed
@@ -51,7 +52,7 @@ describe("method registry contract (issue #382)", () => {
   it("minimal resource mounts exactly the default 5 + documented PUT alias", async () => {
     const { adapter } = await createTestDb();
     const app = createApp({ adapter });
-    const resource = app.defineResource({ name: "posts", table: posts, validator });
+    const resource = app.defineResource({ public: true, name: "posts", table: posts, validator });
 
     const expected = registryOps(undefined, {});
     expect(mountedOps(resource)).toEqual(expected);
@@ -64,15 +65,19 @@ describe("method registry contract (issue #382)", () => {
 
   it("fully-loaded resource: mounted == OpenAPI == registry", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter });
+    const app = createApp({ adapter, plugins: [createImportPlugin()] });
     const methods: ResourceMethodName[] = [
       "list", "detail", "create", "update", "delete",
-      "batch-update", "batch-delete", "toggle", "batch-toggle",
-      "aggregate", "import-preview", "import-execute", "import-template",
+      "transition", "batch-create", "batch-update", "batch-delete", "batch-transition",
+      "aggregate", "import", "restore",
     ];
-    const config = { import: { lookupBy: "title" }, aggregate: { enabled: true } };
-    const resource = app.defineResource({
-      name: "posts", table: posts, validator, methods, ...config,
+    const config = {
+      import: { lookupBy: "title" },
+      aggregate: { enabled: true },
+      workflow: { actions: { publish: { from: "draft", to: "published" } } },
+      softDelete: "deletedAt",
+    };
+    const resource = app.defineResource({ public: true, name: "posts", table: posts, validator, methods, ...config,
     } as any);
 
     const expected = registryOps(methods, config);
@@ -80,11 +85,10 @@ describe("method registry contract (issue #382)", () => {
     expect(openApiOps(resource)).toEqual(expected);
   });
 
-  it("config presence alone mounts nothing (aggregate/import-template/toggle)", async () => {
+  it("config presence alone mounts nothing (aggregate/import)", async () => {
     const { adapter } = await createTestDb();
     const app = createApp({ adapter });
-    const resource = app.defineResource({
-      name: "posts", table: posts, validator,
+    const resource = app.defineResource({ public: true, name: "posts", table: posts, validator,
       aggregate: { enabled: true },
       import: { lookupBy: "title" },
     } as any);
@@ -94,13 +98,28 @@ describe("method registry contract (issue #382)", () => {
     expect(ops).not.toContain("GET /import/template");
     expect(ops).not.toContain("POST /:id/toggle/:field");
     expect(ops).not.toContain("POST /batch-toggle");
+    // Transition routes need opt-in AND a workflow; batch-create opt-in only.
+    expect(ops).not.toContain("POST /:id/transition");
+    expect(ops).not.toContain("POST /batch-create");
+    expect(ops).not.toContain("POST /batch-transition");
+  });
+
+  it("transition methods without workflow mount nothing", async () => {
+    const { adapter } = await createTestDb();
+    const app = createApp({ adapter });
+    const resource = app.defineResource({ public: true, name: "posts", table: posts, validator,
+      methods: ["list", "detail", "transition", "batch-transition"],
+    } as any);
+    expect(mountedOps(resource)).not.toContain("POST /:id/transition");
+    expect(mountedOps(resource)).not.toContain("POST /batch-transition");
+    expect(openApiOps(resource)).not.toContain("POST /:id/transition");
+    expect(openApiOps(resource)).not.toContain("POST /batch-transition");
   });
 
   it("aggregate { enabled: false } mounts nothing even when opted in", async () => {
     const { adapter } = await createTestDb();
     const app = createApp({ adapter });
-    const resource = app.defineResource({
-      name: "posts", table: posts, validator,
+    const resource = app.defineResource({ public: true, name: "posts", table: posts, validator,
       methods: ["list", "aggregate"], aggregate: { enabled: false },
     } as any);
     expect(mountedOps(resource)).not.toContain("GET /aggregate");
@@ -109,6 +128,10 @@ describe("method registry contract (issue #382)", () => {
 
   it("unknown method names fail fast", () => {
     expect(() => resolveResourceMethods(["list", "toggel"])).toThrow(/Unknown resource method/);
+    // Removed in epic #384 phase 4: no longer selectable methods.
+    for (const removed of ["toggle", "batch-toggle", "stats", "import-template", "import-preview", "import-execute"]) {
+      expect(() => resolveResourceMethods([removed]), removed).toThrow(/Unknown resource method/);
+    }
     // Conditional routes are not selectable via methods.
     expect(() => resolveResourceMethods(["events"])).toThrow(/Unknown resource method/);
   });
@@ -136,5 +159,39 @@ describe("method registry contract (issue #382)", () => {
     for (const op of RESOURCE_METHOD_REGISTRY) {
       expect(openApiPathFor(op)).not.toContain(":");
     }
+  });
+
+  it("removed routes answer 404 (epic #384 phase 4)", async () => {
+    const { adapter } = await createTestDb();
+    const app = createApp({ adapter, plugins: [createImportPlugin()] });
+    const resource = app.defineResource({ public: true, name: "posts", table: posts, validator,
+      methods: [
+        "list", "detail", "create", "update", "delete",
+        "batch-update", "batch-delete", "aggregate",
+        "import",
+      ],
+      aggregate: { enabled: true },
+      import: { lookupBy: "title" },
+    } as any);
+    const api = app.defineApi({ posts: resource });
+    const json = { headers: { "content-type": "application/json" } };
+
+    expect((await resource.request("/1/toggle/price", { method: "POST" })).status).toBe(404);
+    expect((await resource.request("/batch-toggle", {
+      method: "POST", ...json, body: JSON.stringify({ ids: [1], field: "price" }),
+    })).status).toBe(404);
+    expect((await resource.request("/stats?metrics=count")).status).toBe(404);
+    expect((await resource.request("/import/template")).status).toBe(404);
+    // Removed in epic #384 phase 6: single POST /import route only.
+    expect((await resource.request("/import/preview", {
+      method: "POST", ...json, body: JSON.stringify({ rows: [] }),
+    })).status).toBe(404);
+    expect((await resource.request("/import/execute", {
+      method: "POST", ...json, body: JSON.stringify({ rows: [] }),
+    })).status).toBe(404);
+    expect((await api.request("/import-jobs")).status).toBe(404);
+    expect((await api.request("/import-jobs", {
+      method: "POST", ...json, body: JSON.stringify({ collection: "posts", rows: [] }),
+    })).status).toBe(404);
   });
 });

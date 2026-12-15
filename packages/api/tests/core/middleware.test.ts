@@ -17,8 +17,7 @@ describe("Middleware Pipeline", () => {
       ],
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string() }),
       middleware: [
