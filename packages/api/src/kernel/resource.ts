@@ -26,6 +26,7 @@ import { syncDownstreamResource } from "../kernel/sync-downstream.js";
 import { mountRealtimeEvents } from "../http/events.js";
 import { mountImportRoutes } from "../kernel/import.js";
 import { mountCustomActions } from "../kernel/actions.js";
+import { resolveResourceMethods, enabledOperations } from "../kernel/method-registry.js";
 import { createTenancyResolver } from "../tenancy/index.js";
 import { isDefaultNotFound } from "../kernel/guards.js";
 import { syncRelations } from "./relations.js";
@@ -70,7 +71,7 @@ export function defineResourceRouter<
 
   (config as any).versionControl = versionControl;
 
-  const methods = new Set(config.methods ?? ["list", "detail", "create", "update", "delete"]);
+  const methods = resolveResourceMethods(config.methods);
   // Audit Configuration Resolution — the kernel computes the entry (diffs,
   // masking, actor) and fans it out to features' auditSink (RFC 0003 Phase
   // 3.1). Persistence lives in @honocube/audit or a custom feature.
@@ -468,7 +469,7 @@ export function defineResourceRouter<
     }, c));
   }
 
-  if (methods.has("batch-update") || methods.has("update")) {
+  if (methods.has("batch-toggle")) {
     app.post("/batch-toggle", async (c) => batchToggleResources({
       config, getAdapter, getContext,
       checkRateLimit, checkAccess, resolveTenancyContext, buildRecordPredicate,
@@ -487,7 +488,9 @@ export function defineResourceRouter<
   }
 
 
-  const isAggregateEnabled = methods.has("aggregate") || Boolean(config.aggregate);
+  // Aggregate mounts only on explicit opt-in via methods (issue #382);
+  // config.aggregate carries settings, it no longer mounts by presence.
+  const isAggregateEnabled = enabledOperations(methods, config).some((op) => op.name === "aggregate");
   if (isAggregateEnabled) {
     const handleAggregate = (c: any) => aggregateResources({
       config, globalConfig, getAdapter, getContext,
@@ -555,7 +558,12 @@ export function defineResourceRouter<
     }, c);
 
     app.patch("/:id", handleUpdate);
+    // Documented exception (method registry): PUT is a partial-update
+    // alias of PATCH until its removal PR.
     app.put("/:id", handleUpdate);
+  }
+
+  if (methods.has("toggle")) {
     app.post("/:id/toggle/:field", async (c) => toggleResource({
       config, getAdapter, getContext,
       checkRateLimit, checkAccess, resolveTenancyContext, buildRecordPredicate,

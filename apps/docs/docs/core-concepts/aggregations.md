@@ -12,6 +12,7 @@ Enable aggregations in your resource definition:
 export const ordersResource = defineResource({
   name: "orders",
   table: ordersTable,
+  methods: ["list", "detail", "create", "update", "delete", "aggregate"],
   aggregate: {
     enabled: true,
     metrics: ["count", "sum", "avg", "min", "max"], // Allowed metric functions
@@ -26,7 +27,7 @@ export const ordersResource = defineResource({
 
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `enabled` | `boolean` | `false` | Enables the `GET /aggregate` endpoint. |
+| `enabled` | `boolean` | — | Settings only: mounting requires `"aggregate"` in `methods`; `enabled: false` disables the endpoint even when opted in. |
 | `metrics` | `Array<"count" \| "sum" \| "avg" \| "min" \| "max">` | All | Whitelist of aggregation functions clients may compute. |
 | `groupBy` | `string[]` | All columns | Whitelist of columns clients may group by. |
 | `dateIntervals` | `Array<"day" \| "week" \| "month" \| "year">` | All | Whitelist of date histogram bucketing intervals. |

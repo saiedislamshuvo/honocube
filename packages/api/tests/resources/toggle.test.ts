@@ -11,7 +11,7 @@ describe("Instant Boolean Toggle Engine (Issue #148)", () => {
     const postsResource = defineResource({
       name: "posts",
       table: posts,
-      methods: ["list", "detail", "create", "update", "delete"],
+      methods: ["list", "detail", "create", "update", "delete", "toggle"],
       validator: z.object({
         title: z.string().optional(),
         status: z.string().optional(),
@@ -62,6 +62,8 @@ describe("Instant Boolean Toggle Engine (Issue #148)", () => {
     const postsResource = defineResource({
       name: "posts",
       table: posts,
+      methods: ["list", "detail", "create", "update", "delete", "toggle"],
+      validator: z.object({ title: z.string().optional() }),
     });
 
     const p1: any = await adapter.insert(posts, { title: "Post 1" });
@@ -80,7 +82,7 @@ describe("Instant Boolean Toggle Engine (Issue #148)", () => {
     const postsResource = defineResource({
       name: "posts",
       table: posts,
-      methods: ["list", "detail", "create", "update", "delete", "batch-update"],
+      methods: ["list", "detail", "create", "update", "delete", "batch-update", "batch-toggle"],
     });
 
     const p1: any = await adapter.insert(posts, { title: "P1", price: 0 });

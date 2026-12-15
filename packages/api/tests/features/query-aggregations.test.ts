@@ -172,7 +172,8 @@ describe("Declarative Query Aggregations & Analytics Engine", () => {
       table: ordersTable,
       validator: orderSchema,
       softDelete: "deletedAt",
-      aggregate: true, // Activated via aggregate: true
+      methods: ["list", "aggregate"],
+      aggregate: true, // Settings only; mounting is opt-in via methods (issue #382)
     });
 
     // Highest revenue status first, limit to top 2
@@ -432,6 +433,7 @@ describe("Declarative Query Aggregations & Analytics Engine", () => {
       name: "orders",
       table: ordersTable,
       validator: orderSchema,
+      methods: ["list", "aggregate"],
       aggregate: {
         allowedMetrics: ["count", "sum"],
         allowedFields: ["amount"],

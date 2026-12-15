@@ -91,7 +91,7 @@ export function mountImportRoutes(app: any, deps: any) {
   if (methods.has("import-execute")) {
     app.post("/import/execute", (c: any) => handleImport(c, false));
   }
-  if (methods.has("import-preview") || methods.has("import-execute") || methods.has("import-template")) {
+  if (methods.has("import-template")) {
     app.get("/import/template", async (c: any) => {
       const feature = findImportFeature();
       if (!feature?.importTemplate) {

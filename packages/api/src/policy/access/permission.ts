@@ -1,3 +1,4 @@
+import type { ResourceMethodName } from "../../kernel/method-registry.js";
 import { ApiError } from "../../utils/errors.js";
 import { getUserRoles } from "../roles.js";
 import { createPermissionChecker } from "../../auth/permission.js";
@@ -11,18 +12,7 @@ export async function checkAccess(
   globalConfig: any,
   config: any,
   appContext: any,
-  action:
-    | "list"
-    | "detail"
-    | "create"
-    | "update"
-    | "delete"
-    | "batch-update"
-    | "batch-delete"
-    | "import-preview"
-    | "import-execute"
-    | "import-template"
-    | "aggregate",
+  action: ResourceMethodName,
   record?: any
 ): Promise<void> {
   // 0. Check declarative roles (RBAC)

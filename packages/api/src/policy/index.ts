@@ -1,3 +1,4 @@
+import type { ResourceMethodName } from "../kernel/method-registry.js";
 import { getUserRoles } from "./roles.js";
 import { evaluateFieldRule, sanitizeWritePayload as sanitizeWritePayloadImpl } from "./access/field.js";
 import { checkAccess as checkAccessImpl } from "./access/permission.js";
@@ -31,18 +32,7 @@ export function createPolicyEnforcer(globalConfig: any, config: any) {
 
   const checkAccess = async (
     appContext: any,
-    action:
-      | "list"
-      | "detail"
-      | "create"
-      | "update"
-      | "delete"
-      | "batch-update"
-      | "batch-delete"
-      | "import-preview"
-      | "import-execute"
-      | "import-template"
-      | "aggregate",
+    action: ResourceMethodName,
     record?: any
   ) => checkAccessImpl(globalConfig, config, appContext, action, record);
 
