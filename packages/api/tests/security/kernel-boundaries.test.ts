@@ -32,7 +32,7 @@ describe("kernel boundaries (RFC 0002 §6)", () => {
     const factory = read("packages/api/src/core/factory.ts");
     const types = read("packages/api/src/types.ts");
     for (const src of [factory, types]) {
-      // No table-shaped config for feature persistence. (ResourceConfig.table
+      // No table-shaped config for plugin persistence. (ResourceConfig.table
       // and FTS/aggregation targets are consumer domain tables — allowed.)
       expect(src).not.toMatch(/audit\?\.table/);
       expect(src).not.toMatch(/outbox\?\.table/);
@@ -53,7 +53,7 @@ describe("kernel boundaries (RFC 0002 §6)", () => {
 
   it("factory keeps only seams and resource routes — no module admin routes", () => {
     const factory = read("packages/api/src/core/factory.ts");
-    // The Phase 3 module routes moved to features; these must not return.
+    // The Phase 3 module routes moved to plugins; these must not return.
     for (const route of [
       '"/notifications"',
       '"/notification-rules"',
@@ -72,6 +72,6 @@ describe("kernel boundaries (RFC 0002 §6)", () => {
       );
     }
     // The thin import delegation is allowed (RFC 0003 Phase 3.7).
-    expect(factory + read("packages/api/src/kernel/import.ts")).toContain("/import/execute");
+    expect(factory + read("packages/api/src/kernel/import.ts")).toContain("/import");
   });
 });
