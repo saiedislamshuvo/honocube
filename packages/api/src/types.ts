@@ -1,6 +1,9 @@
 import type { Context, MiddlewareHandler, Hono } from "hono";
 import type { MergeSchemaPath, Schema } from "hono/types";
 import type { DatabaseAdapter, DatabaseStrategy } from "./adapters/base.js";
+import type { ResourceMethodName } from "./kernel/method-registry.js";
+
+export type { ResourceMethodName, ResourceOperationName } from "./kernel/method-registry.js";
 import type { DomainManager, DomainMapping, DomainType } from "@honocube/contracts";
 
 // Shared contracts live in @honocube/contracts (RFC 0003 Phase 2.1). The
@@ -522,6 +525,18 @@ export type ResourceSchema<TSelect = any, TInsert = any> = {
       outputFormat: "json";
       status: 200;
     };
+    $put: {
+      input: {
+        param: { id: string };
+        json: Partial<TInsert>;
+      };
+      output: {
+        success: true;
+        data: TSelect;
+      };
+      outputFormat: "json";
+      status: 200;
+    };
     $delete: {
       input: {
         param: { id: string };
@@ -559,7 +574,7 @@ export type ResourceSchema<TSelect = any, TInsert = any> = {
   "/batch-update": {
     $patch: {
       input: {
-        json: Array<Partial<TInsert> & { id: string | number }>;
+        json: { ids: Array<string | number>; data: Partial<TInsert> };
         header?: {
           "Idempotency-Key"?: string;
           [key: string]: string | undefined;
@@ -585,6 +600,59 @@ export type ResourceSchema<TSelect = any, TInsert = any> = {
       output: {
         success: true;
       };
+      outputFormat: "json";
+      status: 200;
+    };
+  };
+  "/stats": {
+    $get: {
+      input: { query?: { [key: string]: string | undefined } };
+      output: { success: true; data: Record<string, any>[] };
+      outputFormat: "json";
+      status: 200;
+    };
+  };
+  "/:id/toggle/:field": {
+    $post: {
+      input: {
+        param: { id: string; field: string };
+        json?: { value?: boolean };
+      };
+      output: { success: true; field: string; value: boolean };
+      outputFormat: "json";
+      status: 200;
+    };
+  };
+  "/batch-toggle": {
+    $post: {
+      input: {
+        json: { ids: Array<string | number>; field: string; value?: boolean };
+      };
+      output: { success: true; data: TSelect[] };
+      outputFormat: "json";
+      status: 200;
+    };
+  };
+  "/import/preview": {
+    $post: {
+      input: { json: Array<Record<string, any>> };
+      output: { success: true; results: Record<string, any> };
+      outputFormat: "json";
+      status: 200;
+    };
+  };
+  "/import/execute": {
+    $post: {
+      input: { json: Array<Record<string, any>> };
+      output: { success: true; results: Record<string, any> };
+      outputFormat: "json";
+      status: 200;
+    };
+  };
+  "/import/template": {
+    $get: {
+      input: { query?: { format?: string; sample?: string } };
+      output: { fields: string[]; sample?: Record<string, any> };
       outputFormat: "json";
       status: 200;
     };
@@ -644,19 +712,7 @@ export interface ResourceAggregateConfig {
   maxLimit?: number;
 }
 
-export type MethodRoles = {
-  list?: string[];
-  detail?: string[];
-  create?: string[];
-  update?: string[];
-  delete?: string[];
-  "batch-update"?: string[];
-  "batch-delete"?: string[];
-  "import-preview"?: string[];
-  "import-execute"?: string[];
-  "import-template"?: string[];
-  aggregate?: string[];
-};
+export type MethodRoles = Partial<Record<ResourceMethodName, string[]>>;
 
 export interface ResourceImportForeignKeyConfig<TTable = any> {
   table?: TTable;
@@ -1199,7 +1255,7 @@ export interface ResourceConfig<
   
   // Enterprise Features
   middleware?: MiddlewareHandler<{ Bindings: Env }>[];
-  methods?: ("list" | "detail" | "create" | "update" | "delete" | "batch-update" | "batch-delete" | "import-preview" | "import-execute" | "import-template" | "aggregate")[];
+  methods?: ResourceMethodName[];
   softDelete?: string; 
   slugs?: string[];
   tenancy?: boolean | ResourceTenancyConfig;
@@ -1221,20 +1277,8 @@ export interface ResourceConfig<
   };
   
   // Security
-  permissions?: {
-    list?: string;
-    detail?: string;
-    create?: string;
-    update?: string;
-    delete?: string;
-    "batch-update"?: string;
-    "batch-delete"?: string;
-    "import-preview"?: string;
-    "import-execute"?: string;
-    "import-template"?: string;
-    aggregate?: string;
-  };
-  authorize?: (appContext: AppContext, action: "list" | "detail" | "create" | "update" | "delete" | "batch-update" | "batch-delete" | "import-preview" | "import-execute" | "import-template" | "aggregate", record?: TSelect) => boolean | Promise<boolean>;
+  permissions?: Partial<Record<ResourceMethodName, string>>;
+  authorize?: (appContext: AppContext, action: ResourceMethodName, record?: TSelect) => boolean | Promise<boolean>;
 
   // UI/API Hints
   hidden?: (keyof TSelect)[];
