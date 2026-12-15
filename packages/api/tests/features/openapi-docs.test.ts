@@ -21,6 +21,7 @@ describe("OpenAPI 3.1 & Interactive Scalar Documentation Engine", () => {
       filter: { allow: ["status", "price"] },
       idempotency: { enabled: true },
       rateLimit: { limit: 10, window: "1m" },
+      methods: ["list", "detail", "create", "update", "delete", "batch-update", "batch-delete", "aggregate"],
       aggregate: { enabled: true },
     });
 

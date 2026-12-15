@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import { RESOURCE_CONFIG } from "../core/factory.js";
+import { resolveResourceMethods, enabledOperations, openApiPathFor } from "../kernel/method-registry.js";
 
 export interface OpenApiSpecOptions {
   title?: string;
@@ -186,18 +187,9 @@ export function generateOpenApiSpec(
     schemas[`${modelName}Create`] = createSchema;
     schemas[`${modelName}Update`] = updateSchema;
 
-    const allowedMethods = new Set(
-      config?.methods || [
-        "list",
-        "detail",
-        "create",
-        "update",
-        "delete",
-        "batch-update",
-        "batch-delete",
-        "aggregate",
-      ]
-    );
+    // Registry is the source of truth (issue #382): default is exactly the
+    // default method set; nothing is advertised that is not mounted.
+    const allowedMethods = resolveResourceMethods(config?.methods);
 
     const hasIdempotency = Boolean(config?.idempotency);
     const hasRateLimit = Boolean(config?.rateLimit);
@@ -445,7 +437,7 @@ export function generateOpenApiSpec(
     }
 
     // 6. GET /resource/aggregate (analytics query)
-    if (config?.aggregate && config.aggregate.enabled !== false && allowedMethods.has("aggregate")) {
+    if (enabledOperations(allowedMethods, config).some((op) => op.name === "aggregate")) {
       const aggPath = `${basePath}/aggregate`;
       paths[aggPath] = paths[aggPath] || {};
       paths[aggPath].get = {
@@ -490,14 +482,12 @@ export function generateOpenApiSpec(
           content: {
             "application/json": {
               schema: {
-                type: "array",
-                items: {
-                  type: "object",
-                  properties: {
-                    id: { type: "string" },
-                  },
-                  required: ["id"],
+                type: "object",
+                properties: {
+                  ids: { type: "array", items: { type: "string" } },
+                  data: { $ref: `#/components/schemas/${modelName}Update` },
                 },
+                required: ["ids", "data"],
               },
             },
           },
@@ -558,6 +548,34 @@ export function generateOpenApiSpec(
                 },
               },
             },
+          },
+        },
+      };
+    }
+    // Remaining registry operations (aliases + opt-ins without a detailed
+    // builder above) are generated from the registry so the spec can never
+    // omit a mounted route or advertise an unmounted one (issue #382).
+    const detailed = new Set(["list", "create", "detail", "update", "delete", "aggregate", "batch-update", "batch-delete"]);
+    for (const op of enabledOperations(allowedMethods, config)) {
+      if (detailed.has(op.name)) continue;
+      const opPath = op.path === "/" ? basePath : `${basePath}${openApiPathFor(op)}`;
+      paths[opPath] = paths[opPath] || {};
+      const verb = op.httpMethod.toLowerCase();
+      if (paths[opPath][verb]) continue;
+      const pathParams = [...op.path.matchAll(/:([A-Za-z]+)/g)].map((m) => ({
+        name: m[1], in: "path", required: true, schema: { type: "string" },
+      }));
+      paths[opPath][verb] = {
+        summary: `${op.summary} — ${resourceName}`,
+        tags: [tag],
+        ...(pathParams.length ? { parameters: pathParams } : {}),
+        ...(["POST", "PATCH", "PUT"].includes(op.httpMethod)
+          ? { requestBody: { required: false, content: { "application/json": { schema: { type: "object" } } } } }
+          : {}),
+        responses: {
+          200: {
+            description: op.summary,
+            content: { "application/json": { schema: { type: "object", properties: { success: { type: "boolean", example: true } } } } },
           },
         },
       };
