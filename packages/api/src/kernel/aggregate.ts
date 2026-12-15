@@ -1,5 +1,5 @@
 import { ApiError } from "../utils/errors.js";
-import { evaluateFieldRule } from "../policy/access/field.js";
+import { evaluateFieldRule, deniedReadFields } from "../policy/access/field.js";
 import { parseLimit } from "./pagination.js";
 import { buildDateBucketSql } from "./date-buckets.js";
 import {
@@ -70,7 +70,11 @@ export async function aggregateResources(deps: any, c: any) {
    * an intentionally exposed aggregate field still cannot override a hidden or
    * role-protected resource field.
    */
+  const deniedFields = await deniedReadFields(config, globalConfig, appContext);
   const assertFieldCanBeRead = async (column: string): Promise<void> => {
+    if (deniedFields.has(column)) {
+      throw new ApiError(403, "FIELD_FORBIDDEN", `Field '${column}' is not readable on resource '${config.name}'.`);
+    }
     const fieldRule = config.fields?.[column];
     if (!fieldRule) return;
     const allowed = await evaluateFieldRule(fieldRule.read, globalConfig, appContext);
@@ -79,6 +83,7 @@ export async function aggregateResources(deps: any, c: any) {
     }
   };
 
+  const searchFields = ((config.search?.fields || []) as string[]).filter((f) => !deniedFields.has(f));
   const buildAggSearchSubqueries = () => {
     const subqueries: any[] = [];
     if (!q || !config.search) return subqueries;
@@ -91,7 +96,7 @@ export async function aggregateResources(deps: any, c: any) {
             config.search.virtualTable.tableName,
             sanitizedQ,
             config.search.virtualTable.weights,
-            (config.search.fields || []) as string[],
+            searchFields,
             sqlTag
           )
         );
@@ -99,7 +104,7 @@ export async function aggregateResources(deps: any, c: any) {
     } else if (searchStrategy === "tsvector") {
       const tsCondition = buildTsvectorCondition(
         config.search.tsvector,
-        (config.search.fields || []) as string[],
+        searchFields,
         q,
         cols,
         sqlTag
@@ -112,8 +117,8 @@ export async function aggregateResources(deps: any, c: any) {
         .where(ops.and(...searchConds));
       subqueries.push(localSubquery);
     } else {
-      if (config.search.fields && config.search.fields.length > 0) {
-        const searchConds = [ops.or(...config.search.fields.map((f: string) => ops.like(adapter.getColumn(config.table as any, f), `%${q}%`)))];
+      if (searchFields.length > 0) {
+        const searchConds = [ops.or(...searchFields.map((f: string) => ops.like(adapter.getColumn(config.table as any, f), `%${q}%`)))];
         if (tenancy.tenantCondition) searchConds.push(tenancy.tenantCondition);
         const localSubquery = adapter.getDb()
           .select({ id: adapter.getColumn(config.table as any, "id") })
@@ -198,6 +203,7 @@ export async function aggregateResources(deps: any, c: any) {
       else if (suffix === "like") op = ops.like;
     }
 
+    if (deniedFields.has(field)) continue;
     if (allowedFilters.length > 0 && !allowedFilters.includes(field)) continue;
     if (cols[field]) {
       const finalValue = op === ops.like ? `%${value}%` : value;
@@ -210,6 +216,9 @@ export async function aggregateResources(deps: any, c: any) {
   const fromParam = queryParams.from || queryParams.startDate;
   const toParam = queryParams.to || queryParams.endDate;
 
+  if ((timeframe || fromParam || toParam) && dateCol && deniedFields.has(dateCol)) {
+    throw new ApiError(403, "FIELD_FORBIDDEN", `Field '${dateCol}' is not readable on resource '${config.name}'.`);
+  }
   if ((timeframe || fromParam || toParam) && !dateCol) {
     throw new ApiError(
       400,

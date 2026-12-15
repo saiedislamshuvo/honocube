@@ -1,23 +1,26 @@
-import { ApiError } from "../utils/errors.js";
-import { getClientIp, getUserAgent } from "../http/request-info.js";
-import { computeFieldDiff, sanitizeAuditSnapshot } from "../extensions/audit-helpers.js";
-import { parseBatchUpdateBody, resolveValidators, validateWith } from "../core/validation.js";
+import { parseBatchUpdateItemsBody } from "../core/validation.js";
+import { loadBatchRows, assertBatchSize } from "./batch-shared.js";
 
 /**
- * Updates multiple records. Per-row authorization and workflow checks are
- * combined with the bulk scope/tenancy predicates, so a batch update cannot
- * bypass single-row mutation rules. FLAC write policy and the resource update
- * validator apply to the shared payload; the outbox, audit and event seams
- * run exactly as before.
+ * Batch update through the shared write pipeline: one unit per record,
+ * prepared (authorized, FLAC, workflow, validator, re-sanitized) before
+ * any write, then executed atomically. Any missing, out-of-scope,
+ * unauthorized or locked id fails the whole batch with nothing written —
+ * no silent skips and no audit/outbox entries for unwritten rows. The
+ * beforeBatchUpdate hook may substitute ids/data; substituted units are
+ * loaded and prepared from scratch, so substitution cannot smuggle
+ * unchecked rows past policy.
+ *
+ * Two body modes (epic #384 phase 5): shared patch `{ ids, data }` and
+ * per-row patches `{ items: [{ id, data }] }`. Bounded by `maxBatchSize`
+ * (default 100). Direct workflow-status writes are rejected by the
+ * pipeline — use `POST /batch-transition`.
  */
 export async function batchUpdateResources(deps: any, c: any) {
   const {
-    config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess,
-    resolveTenancyContext, buildConstraintConditions, checkWorkflowParentLock,
-    enforceWorkflowMutation, sanitizeWritePayload, getTimestampFields,
-    runTransaction, shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry,
-    shouldAuditAction, resolveActorId, dispatchAudit, auditConfigObj,
-    auditExcludeFields, auditMaskFields, auditMaskString, emitEvent, invalidateCache,
+    config, getAdapter, getContext, checkRateLimit, checkAccess,
+    resolveTenancyContext, buildConstraintConditions, buildRecordPredicate,
+    writePipeline, finalize,
   } = deps;
 
   const adapter = getAdapter(c);
@@ -26,143 +29,64 @@ export async function batchUpdateResources(deps: any, c: any) {
   await checkAccess(appContext, "batch-update");
 
   const tenancy = await resolveTenancyContext(c, appContext, adapter);
-  const hasParentLockConfigured = !!(
-    config.workflow?.parentLock ||
-    (globalConfig as any)?._workflowLocks?.some((l: any) => l.childTable === config.table)
+  const parsed = parseBatchUpdateItemsBody(await c.req.json());
+
+  const toUnits = async (entries: Array<{ id: string | number; data: any }>) => {
+    assertBatchSize(config, entries.length);
+    const rows = await loadBatchRows(
+      { config, adapter, appContext, tenancy, buildConstraintConditions },
+      entries.map((e) => e.id)
+    );
+    const rowById = new Map(rows.map((r: any) => [String(r.id), r]));
+    return entries.map(({ id, data }) => ({
+      kind: "update",
+      source: "batch",
+      authorizeAction: "update",
+      id,
+      existing: rowById.get(String(id)),
+      data: { ...data },
+      relationsData: data,
+      predicate: buildRecordPredicate(id, appContext, adapter, tenancy.writeTenantCondition || tenancy.tenantCondition),
+    }));
+  };
+
+  const initialEntries = parsed.mode === "per-row"
+    ? parsed.items
+    : parsed.ids.map((id) => ({ id, data: parsed.data }));
+  const units = await toUnits(initialEntries);
+  let finalIds = initialEntries.map((e) => e.id);
+  let finalData = parsed.mode === "shared" ? parsed.data : undefined;
+
+  const { written } = await writePipeline.executeWrites(
+    { c, appContext, adapter, tenancy },
+    units,
+    {
+      beforeAll: config.hooks?.beforeBatchUpdate
+        ? async (tx: any, stmts: any[]) => {
+            const hooked = await config.hooks.beforeBatchUpdate(
+              initialEntries.map((e) => e.id),
+              parsed.mode === "shared" ? parsed.data : undefined,
+              c, tx, appContext, stmts
+            );
+            if (!hooked) return undefined;
+            const entries = Array.isArray(hooked.items)
+              ? hooked.items
+              : (hooked.ids as Array<string | number>).map((id) => ({ id, data: hooked.data }));
+            finalIds = entries.map((e: any) => e.id);
+            finalData = hooked.data;
+            return toUnits(entries);
+          }
+        : undefined,
+      afterAll: config.hooks?.afterBatchUpdate
+        ? async (tx: any, writtenUnits: any[]) =>
+            config.hooks.afterBatchUpdate(writtenUnits.map((w) => w.unit.id), c, tx, appContext)
+        : undefined,
+      event: (_written: any[]) => ({ type: "batch-update", data: finalData, ids: finalIds }),
+    }
   );
 
-  const body = await c.req.json();
-  const parsed = parseBatchUpdateBody(body);
-  let targetIds = parsed.ids;
-  let updateData = parsed.data;
-
-  // Sanitize write payload (FLAC)
-  updateData = await sanitizeWritePayload(updateData, appContext);
-
-  // Enforce per-row authorization and workflow policy on the rows this
-  // batch will actually touch (the same scope/tenancy constraints the bulk
-  // write applies), so batch mutations cannot bypass single-row rules.
-  if (targetIds.length > 0) {
-    const cols = adapter.getColumns(config.table as any) as any;
-    const ops = adapter.getOperators();
-    const rowConditions = [
-      ops.inArray(cols.id, targetIds),
-      ...buildConstraintConditions(appContext, adapter, tenancy.writeTenantCondition || tenancy.tenantCondition),
-    ];
-    const existingRecords: any[] = await adapter.findMany(config.table, {
-      where: rowConditions.length > 1 ? ops.and(...rowConditions) : rowConditions[0],
-    }) as any[];
-    const strippedFields = new Set<string>();
-    for (const rec of existingRecords) {
-      await checkAccess(appContext, "update", rec);
-      if (hasParentLockConfigured) await checkWorkflowParentLock(adapter, rec);
-      for (const field of await enforceWorkflowMutation(rec, appContext, Object.keys(updateData))) {
-        strippedFields.add(field);
-      }
-    }
-    for (const field of strippedFields) delete updateData[field];
-  }
-
-  // Prevent tenant-hopping
-  if (!tenancy.isBypassed && tenancy.isTenancyActive && tenancy.tenantField in updateData) {
-    const attemptedTenant = updateData[tenancy.tenantField];
-    if (attemptedTenant !== undefined) {
-      if (Array.isArray(tenancy.tenantVal)) {
-        if (!tenancy.tenantVal.includes(attemptedTenant)) {
-          throw new ApiError(403, "TENANT_IMMUTABLE", "Cannot change tenant identifier.");
-        }
-      } else if (attemptedTenant !== tenancy.tenantVal) {
-        throw new ApiError(403, "TENANT_IMMUTABLE", "Cannot change tenant identifier.");
-      }
-    }
-    delete updateData[tenancy.tenantField];
-  }
-
-  // Validate data payload
-  const { update: validator } = resolveValidators(config.validator);
-  const validatedData = await validateWith(validator, updateData);
-
-  // Strip tenant field from validatedData if not bypassed
-  if (!tenancy.isBypassed && tenancy.isTenancyActive && tenancy.tenantField in validatedData) {
-    delete validatedData[tenancy.tenantField];
-  }
-
-  // Auto Timestamps
-  const ts = getTimestampFields();
-  if (ts && ts.updated) {
-    validatedData[ts.updated] = new Date().toISOString();
-  }
-
-  const record = await runTransaction(c, async (tx: any) => {
-    const stmts: any[] = [];
-    if (config.hooks?.beforeBatchUpdate) {
-      const hooked = await config.hooks.beforeBatchUpdate(targetIds, validatedData, c, tx, appContext, stmts);
-      if (hooked) {
-        targetIds = hooked.ids;
-        updateData = hooked.data;
-      }
-    }
-
-    if (targetIds.length === 0) return 0;
-    if (Object.keys(validatedData).length === 0) return targetIds.length;
-
-    let scopedWhere;
-    const cols = tx.getColumns(config.table as any) as any;
-    const ops = tx.getOperators();
-    if (config.scope) {
-      scopedWhere = config.scope(cols, ops, appContext);
-    }
-
-    const idCol = cols.id;
-    const conditions: any[] = [ops.inArray(idCol, targetIds)];
-    if (tenancy.writeTenantCondition || tenancy.tenantCondition) {
-      conditions.push(tenancy.writeTenantCondition || tenancy.tenantCondition);
-    }
-    if (scopedWhere) conditions.push(scopedWhere);
-    if (config.softDelete) conditions.push(ops.isNull(cols[config.softDelete]));
-
-    const result: any = await tx.getDb().update(config.table).set(validatedData).where(ops.and(...conditions));
-    const updatedCount = result.changes ?? result.rowCount ?? targetIds.length;
-
-    if (shouldRecordOutboxEvent("batch-update")) {
-      const batchUpdateOutboxEntry = createOutboxEntry(
-        "batch-update",
-        targetIds.join(","),
-        { ids: targetIds, data: validatedData, tenantId: tenancy.isTenancyActive ? tenancy.tenantVal : null },
-        tenancy.isTenancyActive ? tenancy.tenantVal : null
-      );
-      await persistOutboxEntry(batchUpdateOutboxEntry, tx, c, appContext);
-    }
-
-    if (config.hooks?.afterBatchUpdate) {
-      await config.hooks.afterBatchUpdate(targetIds, c, tx, appContext);
-    }
-
-    return updatedCount;
-  });
-
-  await emitEvent(appContext, "batch-update", validatedData, targetIds, tenancy, c);
-  await invalidateCache();
-
-  if (shouldAuditAction("batch-update")) {
-    const actorId = await resolveActorId(c, appContext);
-    for (const targetId of targetIds) {
-      await dispatchAudit({
-        resource: config.name,
-        recordId: targetId,
-        action: "batch-update",
-        actorId,
-        tenantId: tenancy.isTenancyActive ? String(tenancy.tenantVal) : null,
-        diff: computeFieldDiff(null, validatedData, auditExcludeFields, auditMaskFields, auditMaskString),
-        newData: auditConfigObj?.includeSnapshots
-          ? sanitizeAuditSnapshot(validatedData, auditExcludeFields, auditMaskFields, auditMaskString)
-          : null,
-        ip: getClientIp(c),
-        userAgent: getUserAgent(c),
-        timestamp: new Date().toISOString(),
-      }, c, appContext);
-    }
-  }
-
-  return c.json({ success: true, updated: record });
+  const data = finalize
+    ? await Promise.all(written.map(({ record }: any) => finalize(record, appContext, config, c, "detail", tenancy)))
+    : written.map(({ record }: any) => record);
+  return c.json({ success: true, updated: written.length, data });
 }

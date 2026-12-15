@@ -1,33 +1,38 @@
 import { ApiError } from "../utils/errors.js";
-import { syncVirtualTableRecord } from "../search/engine.js";
-import { resolveValidators } from "../core/validation.js";
 
 /**
- * Mounts the import preview/execute/template routes. Execution is delegated to
- * a registered import feature (the kernel's `importExecutor` seam), which
- * receives the full kernel-owned context (adapters, transactions, tenancy,
- * validation, search sync) rather than faking import work here.
+ * Mounts the single import route (epic #384 phase 6):
+ * `POST /import { rows, dryRun?, mode? }`, opt-in via `methods: ["import"]`
+ * plus an `import` config. Preview is `dryRun: true` on the same route —
+ * there are no separate preview/execute endpoints. Execution is delegated
+ * to a registered import plugin (the kernel's `importExecutor` seam),
+ * which receives the kernel-owned context — including the shared write
+ * pipeline every import row runs through — rather than faking import work
+ * here.
+ *
+ * Listing `"import"` without installing an import plugin is a startup
+ * failure, validated when the API is composed (`defineApi`, see
+ * http/api-builder.ts): a silently-404ing or 501ing import route in
+ * production is a configuration bug, not a runtime condition.
  */
 export function mountImportRoutes(app: any, deps: any) {
   const {
     config, globalConfig, getAdapter, checkRateLimit, checkAccess,
-    resolveTenancyContext, buildConstraintConditions, runTransaction,
-    sanitizeWritePayload, emitEvent, generateSeriesNumber, getTimestampFields,
-    invalidateCache, occFailedError, resolveStrategy, syncRelations,
-    validateWith, versionControl, methods,
+    resolveTenancyContext, buildConstraintConditions, writePipeline,
+    emitEvent, invalidateCache, versionControl, methods,
   } = deps;
 
-  if (!config.import || !(methods.has("import-preview") || methods.has("import-execute") || methods.has("import-template"))) {
+  if (!config.import || !methods.has("import")) {
     return;
   }
 
   // Import execution lives in @honocube/import (RFC 0003 Phase 3.7): the
-  // kernel keeps only these thin routes and hands the feature everything
+  // kernel keeps only this thin route and hands the plugin everything
   // kernel-owned (adapters, transactions, tenancy, search sync).
-  const findImportFeature = (): any => {
+  const findImportPlugin = (): any => {
     const all = new Set([
-      ...((globalConfig?.features as any[] | undefined) ?? []),
-      ...(((config as any).features as any[] | undefined) ?? []),
+      ...((globalConfig?.plugins as any[] | undefined) ?? []),
+      ...(((config as any).plugins as any[] | undefined) ?? []),
     ]);
     for (const f of all) {
       if (typeof f.importExecutor === "function") return f;
@@ -35,9 +40,8 @@ export function mountImportRoutes(app: any, deps: any) {
     return undefined;
   };
 
-  const importCtx = (c: any, isPreview: boolean) => ({
+  const importCtx = (c: any) => ({
     c,
-    isPreview,
     config,
     getAdapter,
     getContext: async (cc: any) =>
@@ -46,84 +50,44 @@ export function mountImportRoutes(app: any, deps: any) {
     checkAccess,
     resolveTenancy: (cc: any, appContext: any, adapter: any) =>
       resolveTenancyContext(cc, appContext, adapter),
-    runTransaction: (cc: any, fn: any) => runTransaction(cc, fn),
-    sanitizeWritePayload,
-    resolveValidators,
     buildConstraintConditions,
+    writePipeline,
     emitEvent,
-    generateSeriesNumber,
-    getTimestampFields,
     invalidateCache,
-    occFailedError,
-    resolveStrategy,
-    syncRelations,
-    validateWith,
     versionControl,
-    syncSearch: async (action: any, record: any, tx: any) => {
-      if (config.search?.virtualTable?.sync === "hooks") {
-        await syncVirtualTableRecord(
-          action,
-          record,
-          config.search.virtualTable,
-          (config.search.fields || []) as string[],
-          tx
-        );
-      }
-    },
     ApiError,
   });
 
-  const handleImport = async (c: any, isPreview: boolean) => {
-    const feature = findImportFeature();
-    if (!feature?.importExecutor) {
+  app.post("/import", async (c: any) => {
+    const plugin = findImportPlugin();
+    if (!plugin?.importExecutor) {
+      // Standalone resource (never composed via defineApi, where this is a
+      // startup error): keep the explicit 501 instead of a silent 404.
       throw new ApiError(
         501,
         "NO_IMPORT_EXECUTOR",
-        "Import requires an import feature (e.g. createImportFeature from @honocube/import)."
+        "Import requires an import plugin (e.g. createImportPlugin from @honocube/import)."
       );
     }
-    return feature.importExecutor(importCtx(c, isPreview) as any);
-  };
+    return plugin.importExecutor(importCtx(c) as any);
+  });
+}
 
-  if (methods.has("import-preview")) {
-    app.post("/import/preview", (c: any) => handleImport(c, true));
-  }
-  if (methods.has("import-execute")) {
-    app.post("/import/execute", (c: any) => handleImport(c, false));
-  }
-  if (methods.has("import-template")) {
-    app.get("/import/template", async (c: any) => {
-      const feature = findImportFeature();
-      if (!feature?.importTemplate) {
-        throw new ApiError(
-          501,
-          "NO_IMPORT_EXECUTOR",
-          "Import templates require an import feature (e.g. createImportFeature from @honocube/import)."
-        );
-      }
-      const result = await feature.importTemplate({
-        c,
-        config,
-        format: c.req.query("format") || "csv",
-        withSample: c.req.query("sample") !== "false",
-        getAdapter,
-        getContext: async (cc: any) =>
-          (globalConfig?.getContext ? await globalConfig.getContext(cc) : {}) as any,
-        checkRateLimit: (cc: any, appContext: any) => checkRateLimit(cc, appContext),
-        checkAccess,
-        getTimestampFields,
-        versionControl,
-        methods,
-        ApiError,
-      } as any);
-
-      if (result?.kind === "json") {
-        return c.json({ fields: result.fields, sample: result.sample });
-      }
-      return c.text(result.csv, 200, {
-        "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="${result.filename}"`,
-      });
-    });
+/**
+ * Startup validation (epic #384 phase 6): a resource that opts into
+ * `"import"` (with an `import` config) must have an import plugin
+ * installed, otherwise composing the API throws instead of serving a
+ * broken route. Called from `defineApi` once plugins are attached.
+ */
+export function assertImportPluginInstalled(config: any, plugins: any[]): void {
+  const methods: string[] = Array.isArray(config?.methods) ? config.methods : [];
+  if (!methods.includes("import") || !config?.import) return;
+  const installed = [...plugins, ...((config.plugins as any[] | undefined) ?? [])]
+    .some((f) => typeof f?.importExecutor === "function");
+  if (!installed) {
+    throw new Error(
+      `Resource '${config.name}' enables the "import" method but no import plugin is installed. ` +
+        `Add createImportPlugin() from @honocube/import to createApp/defineApi plugins, or remove "import" from methods.`
+    );
   }
 }
