@@ -239,7 +239,6 @@ export function NotificationRuleDialog({
                 <option value="create">create (Record Created)</option>
                 <option value="update">update (Record Updated)</option>
                 <option value="delete">delete (Record Deleted)</option>
-                <option value="toggle">toggle (Status Toggled)</option>
               </select>
             </div>
           </div>
