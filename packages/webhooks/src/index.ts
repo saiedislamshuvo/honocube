@@ -6,8 +6,8 @@
  * RFC 0003 Phase 3.2.)
  */
 
-export { createWebhookFeature, generateWebhookSecret } from "./feature.js";
-export type { WebhookFeatureOptions } from "./feature.js";
+export { createWebhookPlugin, generateWebhookSecret } from "./plugin.js";
+export type { WebhookPluginOptions } from "./plugin.js";
 export {
   createMemoryOutboxStore,
   createMemoryDeliveryStore,
@@ -37,6 +37,6 @@ export type {
   OutboxStatus,
   VerifyWebhookSignatureOptions,
   VerifyWebhookSignatureResult,
-  Feature,
-  FeatureContext,
+  Plugin,
+  PluginContext,
 } from "@honocube/contracts";
