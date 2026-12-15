@@ -10,6 +10,7 @@ export type OutboxEvent =
   | "batch-update"
   | "batch-delete"
   | "transition"
+  | "restore"
   | string;
 
 export type OutboxStatus = "pending" | "processing" | "delivered" | "failed";

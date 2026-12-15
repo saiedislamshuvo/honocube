@@ -5,8 +5,8 @@
  * contracts EmailPort (adapters only). (RFC 0002 §3.1, Phase 3.10.)
  */
 
-export { createEmailFeature } from "./feature.js";
-export type { EmailFeatureOptions } from "./feature.js";
+export { createEmailPlugin } from "./plugin.js";
+export type { EmailPluginOptions } from "./plugin.js";
 export { createMemoryEmailTemplateStore } from "./store.js";
 export type { EmailTemplateStore } from "./store.js";
 export {
@@ -30,6 +30,6 @@ export type {
   RenderedEmail,
   EmailRenderOptions,
   EmailPort,
-  Feature,
-  FeatureContext,
+  Plugin,
+  PluginContext,
 } from "@honocube/contracts";

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createDrizzleTenantDomainStore } from "../src/drizzle.js";
 import { declareTenantDomainTable } from "../src/schema/sqlite.js";
 import { createPersistentDomainManager } from "../src/manager.js";
-import { createDomainsFeature } from "../src/feature.js";
+import { createDomainsPlugin } from "../src/plugin.js";
 import { createApp } from "@honocube/api";
 
 describe("Persistent tenant domain registry (issue #360)", () => {
@@ -32,7 +32,7 @@ describe("Persistent tenant domain registry (issue #360)", () => {
     expect(restored.getDomain(first.id)?.isPrimary).toBe(false);
     const app = createApp({
       adapter: {} as any,
-      features: [createDomainsFeature({ store, rootDomain: "example.test", verifyDns: async () => ({ verified: true }) })],
+      plugins: [createDomainsPlugin({ public: true, store, rootDomain: "example.test", verifyDns: async () => ({ verified: true }) })],
     });
     const response = await app.defineApi({}).request("/domains/resolve?host=two.example.test");
     expect(response.status).toBe(200);
