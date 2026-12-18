@@ -6,25 +6,24 @@
  * metadata and the bulk ZIP ingest.
  */
 
-import type { Plugin, PluginContext } from "@honocube/contracts";
-import { guardPluginApp } from "@honocube/contracts";
+import type { Plugin, PluginContext, PluginAuthorizeContext, PluginTenancyOptions } from "@honocube/contracts";
+import {
+  guardPluginApp,
+  requireTenant,
+  tenantScopeMatches,
+  isPluginTenantConflictError,
+} from "@honocube/contracts";
 import type { MediaAssetStore, MediaAsset } from "./store.js";
-import { createMemoryMediaAssetStore } from "./store.js";
+import { createMemoryMediaAssetStore, assertSafeMediaUrl, MediaUrlError } from "./store.js";
 
 export interface MediaPluginOptions {
   store?: MediaAssetStore;
-  authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
+  authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
+  /** Tenant isolation (C4); default multi, `{mode:"single"}` opts out. */
+  tenancy?: PluginTenancyOptions;
   /** Explicitly serve admin routes without authorization. Default: false (fail-closed). */
   public?: boolean;
 }
-
-/** Tenant scope comes from resolved request context only — never query/body. */
-const resolvedTenantId = (c: any): string | undefined => {
-  const appContext = c.get?.("appContext") || {};
-  const value =
-    c.get?.("tenantId") ?? appContext.tenantId ?? appContext.tenant?.id ?? appContext.user?.tenantId;
-  return value != null ? String(value) : undefined;
-};
 
 export function createMediaPlugin(options: MediaPluginOptions = {}): Plugin {
   const store = options.store ?? createMemoryMediaAssetStore();
@@ -43,37 +42,81 @@ export function createMediaPlugin(options: MediaPluginOptions = {}): Plugin {
       (api as any).mediaAssetStore = store;
 
 
+      // Every route: requireTenant first (403 unresolved), then scoped
+      // store ops; another tenant's asset is 404, id reuse 409, and
+      // script-bearing URLs are rejected (C4).
+
       api.get("/media", async (c: any) => {
-        const items = await store.list({
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const items = (await store.list(tenant.scope, {
           collection: c.req.query("collection"),
           recordId: c.req.query("recordId"),
-          tenantId: resolvedTenantId(c),
-        });
+        })).filter((item) => tenantScopeMatches(tenant.scope, item.tenantId));
         return c.json({ data: items, total: items.length });
       });
 
       api.get("/media/:id", async (c: any) => {
-        const item = await store.get(c.req.param("id"));
-        if (!item) return c.json({ error: "Media asset not found" }, 404);
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const item = await store.get(c.req.param("id"), tenant.scope);
+        if (!item || !tenantScopeMatches(tenant.scope, item.tenantId)) {
+          return c.json({ error: "Media asset not found" }, 404);
+        }
         return c.json({ data: item });
       });
 
       api.post("/media", async (c: any) => {
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
         if (!body.filename || !body.url) {
           return c.json({ error: "filename and url are required" }, 400);
         }
-        const created = await store.create({
-          ...body,
-          mimeType: body.mimeType || "application/octet-stream",
-          size: body.size ?? 0,
-          tenantId: resolvedTenantId(c),
-        } as MediaAsset);
-        return c.json({ data: created }, 201);
+        try {
+          assertSafeMediaUrl(body.url);
+        } catch (error: any) {
+          if (error instanceof MediaUrlError) {
+            return c.json({ error: error.message, code: error.code }, 400);
+          }
+          throw error;
+        }
+        const { tenantId: _bodyTenant, ...rest } = body;
+        if (rest.id && (await store.get(rest.id, tenant.scope))) {
+          return c.json({ error: "Media asset id already exists", code: "TENANT_ID_CONFLICT" }, 409);
+        }
+        try {
+          const created = await store.create(
+            {
+              ...rest,
+              mimeType: rest.mimeType || "application/octet-stream",
+              size: rest.size ?? 0,
+              tenantId: tenant.tenantId,
+            } as MediaAsset,
+            tenant.scope
+          );
+          return c.json({ data: created }, 201);
+        } catch (error: any) {
+          if (isPluginTenantConflictError(error)) {
+            return c.json({ error: error.message, code: error.code }, 409);
+          }
+          if (error instanceof MediaUrlError) {
+            return c.json({ error: error.message, code: error.code }, 400);
+          }
+          throw error;
+        }
       });
 
       api.delete("/media/:id", async (c: any) => {
-        return c.json({ success: await store.delete(c.req.param("id")) });
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const existing = await store.get(c.req.param("id"), tenant.scope);
+        if (!existing || !tenantScopeMatches(tenant.scope, existing.tenantId)) {
+          return c.json({ error: "Media asset not found" }, 404);
+        }
+        const removed = await store.delete(c.req.param("id"), tenant.scope);
+        if (!removed) return c.json({ error: "Media asset not found" }, 404);
+        return c.json({ success: removed });
       });
     },
   };

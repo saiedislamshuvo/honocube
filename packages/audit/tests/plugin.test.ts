@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { SYSTEM_TENANT_SCOPE } from "@honocube/contracts";
 import { z } from "zod";
 import { createApp } from "@honocube/api";
 import { createAuditPlugin } from "../src/plugin.js";
@@ -16,7 +17,7 @@ describe("createAuditPlugin — kernel seam + admin routes (Issue #236)", () => 
       adapter,
       getContext: () => ({ userId: 42 }),
       audit: { mode: "sync" },
-      plugins: [createAuditPlugin({ public: true, store })],
+      plugins: [createAuditPlugin({ public: true, store, tenancy: { mode: "single" } })],
     });
 
     const postsResource = app.defineResource({ public: true, name: "posts",
@@ -43,7 +44,7 @@ describe("createAuditPlugin — kernel seam + admin routes (Issue #236)", () => 
     });
     expect(patchRes.status).toBe(200);
 
-    const entries = await store.getEntries();
+    const entries = await store.getEntries(SYSTEM_TENANT_SCOPE);
     expect(entries.length).toBe(2);
     const createEntry = entries.find((e) => e.action === "create")!;
     expect(createEntry.actorId).toBe(42);
@@ -56,7 +57,7 @@ describe("createAuditPlugin — kernel seam + admin routes (Issue #236)", () => 
     const { adapter, db, client } = await createTestDb();
     await client.execute(`CREATE TABLE audit_logs (
       id TEXT PRIMARY KEY, resource TEXT NOT NULL, record_id TEXT NOT NULL,
-      action TEXT NOT NULL, actor_id TEXT, impersonator_id TEXT, tenant_id TEXT,
+      action TEXT NOT NULL, actor_id TEXT, impersonator_id TEXT, source TEXT, tenant_id TEXT,
       diff TEXT, old_data TEXT, new_data TEXT, metadata TEXT, ip TEXT,
       user_agent TEXT, timestamp TEXT NOT NULL
     )`);
@@ -66,7 +67,7 @@ describe("createAuditPlugin — kernel seam + admin routes (Issue #236)", () => 
     const app = createApp({
       adapter,
       audit: { mode: "sync" },
-      plugins: [createAuditPlugin({ public: true, store })],
+      plugins: [createAuditPlugin({ public: true, store, tenancy: { mode: "single" } })],
     });
     const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
@@ -79,7 +80,7 @@ describe("createAuditPlugin — kernel seam + admin routes (Issue #236)", () => 
       body: JSON.stringify({ title: "Persisted" }),
     });
 
-    const rows = await store.getEntries();
+    const rows = await store.getEntries(SYSTEM_TENANT_SCOPE);
     expect(rows).toHaveLength(1);
     expect(rows[0].action).toBe("create");
   });
@@ -90,7 +91,7 @@ describe("createAuditPlugin — kernel seam + admin routes (Issue #236)", () => 
     const app = createApp({
       adapter,
       audit: { mode: "sync" },
-      plugins: [createAuditPlugin({ public: true, store })],
+      plugins: [createAuditPlugin({ public: true, store, tenancy: { mode: "single" } })],
     });
     const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
@@ -125,7 +126,7 @@ describe("createAuditPlugin — kernel seam + admin routes (Issue #236)", () => 
 
     const cleared = await api.request("/audit-logs/clear", { method: "POST" });
     expect(cleared.status).toBe(200);
-    expect(store.getEntries()).toHaveLength(0);
+    expect(store.getEntries(SYSTEM_TENANT_SCOPE)).toHaveLength(0);
   });
 
   it("guards every route with the plugin authorize hook (incl. injection and clearing)", async () => {
@@ -133,7 +134,7 @@ describe("createAuditPlugin — kernel seam + admin routes (Issue #236)", () => 
     const store = createMemoryAuditLogStore();
     const app = createApp({
       adapter,
-      plugins: [createAuditPlugin({ public: true, store, authorize: async () => false })],
+      plugins: [createAuditPlugin({ public: true, store, tenancy: { mode: "single" }, authorize: async () => false })],
     });
     const api = app.defineApi({});
 
@@ -148,12 +149,12 @@ describe("createAuditPlugin — kernel seam + admin routes (Issue #236)", () => 
 
     const allowApp = createApp({
       adapter,
-      plugins: [createAuditPlugin({ public: true, store, authorize: async () => true })],
+      plugins: [createAuditPlugin({ public: true, store, tenancy: { mode: "single" }, authorize: async () => true })],
     });
     const allowApi = allowApp.defineApi({});
     expect((await allowApi.request("/audit-logs")).status).toBe(200);
 
-    const openApp = createApp({ adapter, plugins: [createAuditPlugin({ public: true, store })] });
+    const openApp = createApp({ adapter, plugins: [createAuditPlugin({ public: true, store, tenancy: { mode: "single" } })] });
     const openApi = openApp.defineApi({});
     expect((await openApi.request("/audit-logs")).status).toBe(200);
   });

@@ -7,7 +7,7 @@
  * `refreshRates()` — honocube ships none (RFC 0003 Phase 1.8).
  */
 
-import type { Plugin, PluginContext } from "@honocube/contracts";
+import type { Plugin, PluginContext, PluginAuthorizeContext } from "@honocube/contracts";
 import { guardPluginApp } from "@honocube/contracts";
 import type { CurrencyManager } from "@honocube/contracts";
 import { createCurrencyManager } from "./base-manager.js";
@@ -16,21 +16,35 @@ import type { PersistentCurrencyManager, PersistentCurrencyManagerConfig } from 
 
 export interface CurrencyPluginOptions extends PersistentCurrencyManagerConfig {
   manager?: CurrencyManager | PersistentCurrencyManager;
-  authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
+  /**
+   * Guards every /currencies route. Currency data is global (below), so
+   * this must be a platform-admin check for `write` actions — use the
+   * third argument's action (`read` for list/rates/convert, `write`
+   * for add/base/rate/delete) to let tenant users read but not mutate.
+   */
+  authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
   /** Explicitly serve admin routes without authorization. Default: false (fail-closed). */
   public?: boolean;
+  /**
+   * Required explicit acknowledgement that currencies/rates/base are
+   * GLOBAL platform data shared by every tenant (C4) — there is no
+   * per-tenant currency scope and no platform-admin concept in the
+   * kernel, so the operator must opt in here and gate writes with a
+   * platform-admin `authorize`. Omitting it throws at startup instead
+   * of silently mounting global mutation behind a tenant-level gate.
+   */
+  scope: "global";
 }
 
-/** Tenant scope comes from resolved request context only — never query/body. */
-const resolvedTenantId = (c: any): string | undefined => {
-  const appContext = c.get?.("appContext") || {};
-  const value =
-    c.get?.("tenantId") ?? appContext.tenantId ?? appContext.tenant?.id ?? appContext.user?.tenantId;
-  return value != null ? String(value) : undefined;
-};
-
-export function createCurrencyPlugin(options: CurrencyPluginOptions = {}): Plugin {
-  const { manager: provided, authorize, public: publicAccess, ...config } = options;
+export function createCurrencyPlugin(options: CurrencyPluginOptions): Plugin {
+  if (options?.scope !== "global") {
+    throw new Error(
+      'createCurrencyPlugin requires scope: "global" — currencies, rates and the base ' +
+        "currency are platform-global data shared by all tenants (C4). Gate write " +
+        "actions with a platform-admin authorize hook."
+    );
+  }
+  const { manager: provided, authorize, public: publicAccess, scope: _scope, ...config } = options;
   let manager: CurrencyManager | PersistentCurrencyManager = provided ?? createCurrencyManager(config);
   let persistentManager: Promise<PersistentCurrencyManager> | undefined = provided
     ? Promise.resolve(provided as PersistentCurrencyManager)

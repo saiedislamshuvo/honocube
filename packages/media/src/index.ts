@@ -8,7 +8,7 @@
 
 export { createMediaPlugin } from "./plugin.js";
 export type { MediaPluginOptions } from "./plugin.js";
-export { createMemoryMediaAssetStore } from "./store.js";
+export { createMemoryMediaAssetStore, assertSafeMediaUrl, MediaUrlError } from "./store.js";
 export type { MediaAsset, MediaAssetStore } from "./store.js";
 export {
   getMimeTypeFromFilename,

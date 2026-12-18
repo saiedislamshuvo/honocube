@@ -4,10 +4,27 @@
  * Mounts the `/audit-logs*` admin routes and receives mutation audit entries
  * from the kernel's seam (`Plugin.auditSink`). Registration is explicit —
  * nothing is wired unless the plugin is passed to `createApp({ plugins })`.
+ *
+ * Tenant isolation (C4): every route resolves the caller's tenant first
+ * (403 when unresolved, never all-tenants), reads/trail/clear are scoped
+ * to that tenant, and the manual-entry route forces actor + tenant from
+ * request context with `source: "manual"` — a caller cannot forge
+ * another actor's or tenant's entry, its id, or its timestamp.
  */
 
-import type { AuditEntry, Plugin, PluginContext } from "@honocube/contracts";
-import { guardPluginApp } from "@honocube/contracts";
+import type {
+  AuditEntry,
+  Plugin,
+  PluginContext,
+  PluginAuthorizeContext,
+  PluginTenancyOptions,
+} from "@honocube/contracts";
+import {
+  guardPluginApp,
+  requireTenant,
+  scopeForEventTenant,
+  tenantScopeMatches,
+} from "@honocube/contracts";
 import type { AuditLogStore } from "./store.js";
 
 export interface AuditPluginOptions {
@@ -15,19 +32,32 @@ export interface AuditPluginOptions {
   store: AuditLogStore;
   /**
    * Guards every /audit-logs route. When configured, the hook runs on reads
-   * and writes and the route answers 403 on false.
+   * and writes and the route answers 403 on false. The third argument
+   * carries the action (`read` | `write` | `clear` | `send`) so clearing
+   * can require more than reading.
    */
-  authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
+  authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
   /** Explicitly serve admin routes without authorization. Default: false (fail-closed). */
   public?: boolean;
+  /**
+   * Tenant isolation (C4). Default multi: routes 403 when no tenant
+   * resolves and entries are tenant-scoped. Explicit single-tenant
+   * opt-out: `{ mode: "single" }` (one bucket, legacy unstamped rows).
+   */
+  tenancy?: PluginTenancyOptions;
 }
 
-/** Tenant scope comes from resolved request context only — never query/body. */
-const resolvedTenantId = (c: any): string | undefined => {
+/** Actor identity from resolved context only — never from the body. */
+const resolvedActorId = (c: any): string | number | null => {
   const appContext = c.get?.("appContext") || {};
   const value =
-    c.get?.("tenantId") ?? appContext.tenantId ?? appContext.tenant?.id ?? appContext.user?.tenantId;
-  return value != null ? String(value) : undefined;
+    appContext.actorId ??
+    appContext.userId ??
+    appContext.user?.id ??
+    appContext.actor?.id ??
+    appContext.id ??
+    appContext.sub;
+  return typeof value === "string" || typeof value === "number" ? value : null;
 };
 
 export function createAuditPlugin(options: AuditPluginOptions): Plugin {
@@ -43,56 +73,85 @@ export function createAuditPlugin(options: AuditPluginOptions): Plugin {
     authorization,
 
     async auditSink(entry: AuditEntry) {
-      await store.record(entry);
+      const scope = scopeForEventTenant(entry.tenantId, options.tenancy);
+      await store.record({
+        ...entry,
+        source: entry.source ?? "kernel",
+        // In single mode an unstamped kernel entry belongs to the bucket.
+        ...(scope && entry.tenantId == null ? { tenantId: scope.tenantId } : {}),
+      });
     },
 
     register(ctx: PluginContext) {
       const api = guardPluginApp(ctx.app, authorization, "audit");
 
-
       // GET /audit-logs
       api.get("/audit-logs", async (c: any) => {
-        const entries = await store.getEntries({
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const entries = (await store.getEntries(tenant.scope, {
           resource: c.req.query("resource"),
           recordId: c.req.query("recordId"),
           action: c.req.query("action"),
           actorId: c.req.query("actorId"),
-          tenantId: resolvedTenantId(c),
           limit: c.req.query("limit") ? Number(c.req.query("limit")) : 50,
-        });
+        })).filter((e) => tenantScopeMatches(tenant.scope, e.tenantId));
         return c.json({ data: entries, total: entries.length });
       });
 
       // GET /audit-logs/resource/:resource/:recordId
       api.get("/audit-logs/resource/:resource/:recordId", async (c: any) => {
-        const trail = await store.getRecordTrail(c.req.param("resource"), c.req.param("recordId"));
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const trail = (await store.getRecordTrail(
+          c.req.param("resource"),
+          c.req.param("recordId"),
+          tenant.scope
+        )).filter((e) => tenantScopeMatches(tenant.scope, e.tenantId));
         return c.json({ data: trail, total: trail.length });
       });
 
       // GET /audit-logs/:id
       api.get("/audit-logs/:id", async (c: any) => {
-        const entry = await store.getEntry(c.req.param("id"));
-        if (!entry) return c.json({ error: "Audit entry not found" }, 404);
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const entry = await store.getEntry(c.req.param("id"), tenant.scope);
+        if (!entry || !tenantScopeMatches(tenant.scope, entry.tenantId)) {
+          return c.json({ error: "Audit entry not found" }, 404);
+        }
         return c.json({ data: entry });
       });
 
-      // POST /audit-logs (manual entry)
+      // POST /audit-logs (manual entry) — actor/tenant/id/timestamp are
+      // server-forced and the entry is marked source:"manual" (C4), so
+      // it can never masquerade as a kernel entry or another tenant's.
       api.post("/audit-logs", async (c: any) => {
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
         const body = await c.req.json().catch(() => ({}));
         if (!body.resource || !body.recordId || !body.action) {
           return c.json({ error: "resource, recordId and action are required" }, 400);
         }
         const entry = await store.record({
-          ...body,
-          tenantId: resolvedTenantId(c),
-          timestamp: body.timestamp || new Date().toISOString(),
+          resource: String(body.resource),
+          recordId: body.recordId,
+          action: body.action,
+          metadata:
+            body.metadata && typeof body.metadata === "object" ? body.metadata : undefined,
+          actorId: resolvedActorId(c),
+          impersonatorId: null,
+          tenantId: tenant.tenantId,
+          source: "manual",
+          timestamp: new Date().toISOString(),
         });
         return c.json({ data: entry }, 201);
       });
 
-      // POST /audit-logs/clear
+      // POST /audit-logs/clear — caller's tenant only.
       api.post("/audit-logs/clear", async (c: any) => {
-        await store.clear();
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        await store.clear(tenant.scope);
         return c.json({ success: true });
       });
     },

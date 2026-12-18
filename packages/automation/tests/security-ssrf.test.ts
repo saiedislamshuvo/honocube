@@ -100,7 +100,7 @@ describe("C3 automation webhook_post SSRF", () => {
     const db = drizzle(client);
     const app = createApp({
       adapter: createDrizzleAdapter(db, { dialect: "sqlite" }),
-      plugins: [createAutomationPlugin({ public: true })],
+      plugins: [createAutomationPlugin({ public: true, tenancy: { mode: "single" } })],
     });
     const api = app.defineApi({});
     const res = await api.request("/automations", {

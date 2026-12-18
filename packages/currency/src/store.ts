@@ -1,3 +1,10 @@
+/**
+ * Currency persistence ports. Currencies/rates are GLOBAL platform data
+ * (C4): these stores intentionally have no tenant scope. The plugin
+ * requires an explicit `scope: "global"` opt-in and a platform-admin
+ * authorize for writes; never mount it behind a tenant-level gate.
+ */
+
 import type { CurrencyDefinition, ExchangeRate } from "@honocube/contracts";
 
 export interface CurrencyStore {

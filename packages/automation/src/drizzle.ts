@@ -1,5 +1,18 @@
-import { eq, desc } from "drizzle-orm";
-import type { AutomationRule, AutomationExecutionResult } from "@honocube/contracts";
+import { eq, desc, and, or, isNull } from "drizzle-orm";
+import type { AutomationRule, AutomationExecutionResult, PluginTenantScope } from "@honocube/contracts";
+import {
+  tenantScopeMatches,
+  tenantScopeCondition,
+  assertTenantCreateAllowed,
+  assertTenantImmutable,
+} from "@honocube/contracts";
+
+const tenantCond = (scope: PluginTenantScope, column: any) =>
+  column ? tenantScopeCondition(scope, column, { eq, or, isNull }) : undefined;
+const andAll = (conds: any[]) => {
+  const present = conds.filter(Boolean);
+  return present.length === 0 ? undefined : present.length === 1 ? present[0] : and(...present);
+};
 import type { AutomationRuleStore, AutomationRunStore } from "./store.js";
 
 function parseJson<T>(value: unknown): T {
@@ -37,35 +50,56 @@ export function createDrizzleAutomationRuleStore(options: { db: any; table: any 
     tenantId: row.tenantId ?? undefined,
   });
 
+  const getRaw = async (id: string) => {
+    const [row] = await db.select().from(table).where(eq(table.id, id)).limit(1);
+    return row ? fromRow(row) : undefined;
+  };
   return {
-    async add(rule) {
+    async add(rule, scope) {
       if (!rule.id) rule.id = `auto_${crypto.randomUUID()}`;
-      await db.insert(table).values(toRow(rule));
+      const existing = await getRaw(rule.id);
+      assertTenantCreateAllowed(existing?.tenantId, Boolean(existing), rule.tenantId, scope);
+      if (existing) await db.update(table).set(toRow(rule)).where(eq(table.id, rule.id));
+      else await db.insert(table).values(toRow(rule));
       return rule;
     },
-    async get(id) {
-      const [row] = await db.select().from(table).where(eq(table.id, id)).limit(1);
-      return row ? fromRow(row) : undefined;
+    async get(id, scope) {
+      const [row] = await db
+        .select()
+        .from(table)
+        .where(andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]))
+        .limit(1);
+      const rule = row ? fromRow(row) : undefined;
+      return rule && tenantScopeMatches(scope, rule.tenantId) ? rule : undefined;
     },
-    async list(resource) {
-      const rows = await db.select().from(table);
-      let items = rows.map(fromRow);
+    async list(scope, resource) {
+      const cond = tenantCond(scope, table.tenantId);
+      let query = db.select().from(table);
+      if (cond) query = query.where(cond);
+      const rows = await query;
+      let items = rows.map(fromRow).filter((r: AutomationRule) =>
+        tenantScopeMatches(scope, r.tenantId)
+      );
       if (resource && resource !== "*") {
         items = items.filter((r: AutomationRule) => r.resource === "*" || r.resource === resource);
       }
       return items;
     },
-    async update(id, updates) {
-      const [row] = await db.select().from(table).where(eq(table.id, id)).limit(1);
-      if (!row) return undefined;
-      const updated = { ...fromRow(row), ...updates, id };
-      await db.update(table).set(toRow(updated)).where(eq(table.id, id));
+    async update(id, updates, scope) {
+      const existing = await getRaw(id);
+      if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return undefined;
+      assertTenantImmutable(existing.tenantId, updates.tenantId);
+      const updated = { ...existing, ...updates, id, tenantId: existing.tenantId };
+      await db
+        .update(table)
+        .set(toRow(updated))
+        .where(andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]));
       return updated;
     },
-    async delete(id) {
-      const [row] = await db.select({ id: table.id }).from(table).where(eq(table.id, id)).limit(1);
-      if (!row) return false;
-      await db.delete(table).where(eq(table.id, id));
+    async delete(id, scope) {
+      const existing = await getRaw(id);
+      if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return false;
+      await db.delete(table).where(andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]));
       return true;
     },
   };
@@ -103,13 +137,20 @@ export function createDrizzleAutomationRunStore(options: { db: any; table: any }
     async record(result) {
       await db.insert(table).values(toRow(result));
     },
-    async list(limit) {
-      let query = db.select().from(table).orderBy(desc(table.timestamp)).$dynamic();
+    async list(scope, limit) {
+      let query = db.select().from(table).$dynamic();
+      const cond = tenantCond(scope, table.tenantId);
+      if (cond) query = query.where(cond);
+      query = query.orderBy(desc(table.timestamp));
       if (limit && limit > 0) query = query.limit(limit);
-      return (await query).map(fromRow);
+      return (await query).map(fromRow).filter((r: AutomationExecutionResult) =>
+        tenantScopeMatches(scope, r.tenantId)
+      );
     },
-    async clear() {
-      await db.delete(table);
+    async clear(scope) {
+      const cond = tenantCond(scope, table.tenantId);
+      if (cond) await db.delete(table).where(cond);
+      else if (scope.mode === "system") await db.delete(table);
     },
   };
 }

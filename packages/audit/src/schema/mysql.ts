@@ -13,6 +13,7 @@ export function declareAuditTable(name = "audit_logs") {
     action: varchar("action", { length: 32 }).notNull(),
     actorId: varchar("actor_id", { length: 64 }),
     impersonatorId: varchar("impersonator_id", { length: 64 }),
+    source: varchar("source", { length: 32 }),
     tenantId: varchar("tenant_id", { length: 64 }),
     diff: json("diff"),
     oldData: json("old_data"),

@@ -131,7 +131,7 @@ describe("C3 webhook SSRF", () => {
     const fetchFn = vi.fn(async () => new Response("ok", { status: 200 }));
     const app = createApp({
       adapter,
-      plugins: [createWebhookPlugin({ public: true, fetchFn: fetchFn as any })],
+      plugins: [createWebhookPlugin({ public: true, tenancy: { mode: "single" }, fetchFn: fetchFn as any })],
     });
     const api = app.defineApi({});
 
@@ -166,7 +166,7 @@ describe("C3 webhook SSRF", () => {
       })
     ).toThrowError(expect.objectContaining({ code: "OUTBOUND_URL_BLOCKED" }));
 
-    const manager = createWebhookManager();
+    const manager = createWebhookManager({ tenancy: { mode: "single" } });
     expect(() =>
       manager.registerEndpoint({ id: "a", url: "http://hooks.example.com/", secret: "s", enabled: true })
     ).toThrowError(expect.objectContaining({ reason: "SCHEME_NOT_ALLOWED" }));

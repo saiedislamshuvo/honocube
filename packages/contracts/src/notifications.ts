@@ -4,6 +4,7 @@
  */
 
 import { getNestedValue, interpolateTemplate } from "./template.js";
+import { tenantIdsEqual } from "./plugin-tenant.js";
 
 export type NotificationSeverity = "info" | "warning" | "error" | "success";
 
@@ -218,8 +219,10 @@ export function evaluateRule(
     return false;
   }
 
-  // 3. Check tenant match
-  if (rule.tenantId && event.tenantId && rule.tenantId !== event.tenantId) {
+  // 3. Tenant match is equality (H7): an unstamped (global) rule never
+  // fires for a tenant event, and a tenant rule never fires for a
+  // tenant-less event. Both unstamped is standalone single-tenant use.
+  if (!tenantIdsEqual(rule.tenantId, event.tenantId)) {
     return false;
   }
 

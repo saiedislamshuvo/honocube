@@ -1,3 +1,4 @@
+import { SYSTEM_TENANT_SCOPE, tenantScope } from "@honocube/contracts";
 import { describe, expect, it } from "vitest";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
@@ -21,12 +22,12 @@ describe("Drizzle media store (issue #353)", () => {
     });
     expect(created.status).toBe(201);
     expect((await (await api.request("/media/media-1")).json() as any).data.recordId).toBe("3");
-    expect(await store.list({ collection: "products", tenantId: "tenant-a" })).toHaveLength(1);
-    expect((await store.update("media-1", { checksum: "abc", size: 8 }))?.size).toBe(8);
+    expect(await store.list(tenantScope("tenant-a"), { collection: "products" })).toHaveLength(1);
+    expect((await store.update("media-1", { checksum: "abc", size: 8 }, tenantScope("tenant-a")))?.size).toBe(8);
     const restored = createDrizzleMediaAssetStore({ db, table });
-    expect((await restored.get("media-1"))?.checksum).toBe("abc");
-    expect(await restored.delete("media-1")).toBe(true);
-    expect(await restored.get("media-1")).toBeUndefined();
+    expect((await restored.get("media-1", tenantScope("tenant-a")))?.checksum).toBe("abc");
+    expect(await restored.delete("media-1", tenantScope("tenant-a"))).toBe(true);
+    expect(await restored.get("media-1", tenantScope("tenant-a"))).toBeUndefined();
   });
 
   it("honors legacy numeric record filters after serialization", async () => {
@@ -35,6 +36,6 @@ describe("Drizzle media store (issue #353)", () => {
     await client.execute(`CREATE TABLE media_assets (id TEXT PRIMARY KEY, filename TEXT NOT NULL, mime_type TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, url TEXT NOT NULL, path TEXT, checksum TEXT, record_id TEXT, collection TEXT, tenant_id TEXT, created_at TEXT, updated_at TEXT)`);
     const store = createDrizzleMediaAssetStore({ db, table: declareMediaAssetTable() });
     await store.create({ id: "a", filename: "a", mimeType: "text", size: 1, url: "/a", recordId: 50 });
-    expect(await store.list({ recordId: 50 })).toHaveLength(1);
+    expect(await store.list(SYSTEM_TENANT_SCOPE, { recordId: 50 })).toHaveLength(1);
   });
 });

@@ -58,6 +58,8 @@ export type FxRatePort = (
   baseCurrency: string
 ) => Promise<ExchangeRate[]> | ExchangeRate[];
 
+import type { PluginAuthorizeContext } from "./plugin.js";
+
 export interface CurrencyManagerConfig {
   baseCurrency?: string;
   currencies?: CurrencyDefinition[];
@@ -69,7 +71,11 @@ export interface CurrencyManagerConfig {
   rateProvider?: FxRatePort;
   onRateUpdated?: (rate: ExchangeRate) => void | Promise<void>;
   onBaseCurrencyChanged?: (newBase: string, oldBase: string) => void | Promise<void>;
-  authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
+  /**
+   * Route authorize hook (plugin use). Currency data is global (C4):
+   * gate `write` actions with a platform-admin check.
+   */
+  authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
 }
 
 export interface CurrencyManager {

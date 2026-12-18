@@ -7,6 +7,7 @@
 import type { OutboxRecord } from "./outbox.js";
 import { toJsonSafe } from "./outbox.js";
 import type { OutboundUrlOptions } from "./outbound-url.js";
+import type { PluginTenantScope, PluginTenancyOptions } from "./plugin-tenant.js";
 
 export type { OutboundUrlOptions } from "./outbound-url.js";
 
@@ -229,6 +230,13 @@ export interface WebhookEndpointConfig {
    * Whether this endpoint is temporarily disabled.
    */
   disabled?: boolean;
+
+  /**
+   * Tenant this endpoint belongs to (C4). Dispatch matches it against
+   * the event tenant by equality — an unstamped endpoint is not a
+   * global endpoint and receives no tenant's events.
+   */
+  tenantId?: string;
 }
 
 /**
@@ -257,11 +265,16 @@ export interface WebhookEndpoint extends WebhookEndpointConfig {
 
   createdAt?: string;
   updatedAt?: string;
-  tenantId?: string;
 }
 
 export interface WebhookDeliveryRecord {
   id: string;
+  /**
+   * Tenant the delivery belongs to (endpoint/record tenant, C4).
+   * Populated on every dispatch; delivery reads/clears are scoped by it.
+   * Legacy records without it are visible only in single/system scope.
+   */
+  tenantId?: string | null;
   outboxId?: string;
   endpointUrl: string;
   event: string;
@@ -281,6 +294,12 @@ export interface WebhookDeliveryFilter {
   event?: string;
   status?: "all" | "success" | "failure";
   limit?: number;
+  /**
+   * Required tenant scope (C4): deliveries are never listed across
+   * tenants. A bare tenant id string is accepted and normalized to a
+   * strict scope; `tenantId` is the legacy spelling of the same thing.
+   */
+  tenant?: PluginTenantScope;
   tenantId?: string;
 }
 
@@ -298,24 +317,35 @@ export interface WebhookManagerOptions {
    * Deliberately not part of the tenant-registerable endpoint shape.
    */
   outbound?: OutboundUrlOptions;
+  /**
+   * Tenant isolation mode (C4). Default multi: endpoints must carry a
+   * `tenantId` and only receive that tenant's events — there are no
+   * global endpoints. `{ mode: "single" }` is the explicit
+   * single-tenant opt-out (one bucket, legacy unstamped endpoints).
+   */
+  tenancy?: PluginTenancyOptions;
 }
 
 export interface WebhookManager {
-  getEndpoints: (tenantId?: string) => WebhookEndpoint[];
-  getEndpoint: (id: string) => WebhookEndpoint | undefined;
+  // Scope arguments are optional on this trusted in-process facade:
+  // omitted means the explicit system scope (operator code). Plugin
+  // routes always pass the caller's tenant scope.
+  getEndpoints: (scope?: PluginTenantScope | string) => WebhookEndpoint[];
+  getEndpoint: (id: string, scope?: PluginTenantScope) => WebhookEndpoint | undefined;
   registerEndpoint: (endpoint: WebhookEndpoint) => WebhookEndpoint;
-  updateEndpoint: (id: string, updates: Partial<WebhookEndpoint>) => WebhookEndpoint | undefined;
-  deleteEndpoint: (id: string) => boolean;
-  getDeliveries: (filter?: WebhookDeliveryFilter) => WebhookDeliveryRecord[];
-  getDelivery: (id: string) => WebhookDeliveryRecord | undefined;
+  updateEndpoint: (id: string, updates: Partial<WebhookEndpoint>, scope?: PluginTenantScope) => WebhookEndpoint | undefined;
+  deleteEndpoint: (id: string, scope?: PluginTenantScope) => boolean;
+  getDeliveries: (filter: WebhookDeliveryFilter) => WebhookDeliveryRecord[];
+  getDelivery: (id: string, scope?: PluginTenantScope) => WebhookDeliveryRecord | undefined;
   recordDelivery: (delivery: WebhookDeliveryRecord) => void;
-  clearDeliveries: () => void;
+  clearDeliveries: (scope?: PluginTenantScope) => void;
   testEndpoint: (
     endpoint: Partial<WebhookEndpoint> & { url: string; secret: string },
     eventName?: string,
-    payload?: any
+    payload?: any,
+    scope?: PluginTenantScope
   ) => Promise<WebhookDeliveryRecord>;
-  retryDelivery: (deliveryId: string) => Promise<WebhookDeliveryRecord | null>;
+  retryDelivery: (deliveryId: string, scope?: PluginTenantScope) => Promise<WebhookDeliveryRecord | null>;
   dispatch: (event: {
     event: string;
     resource?: string;

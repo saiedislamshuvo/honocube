@@ -8,7 +8,8 @@
  * (Drizzle, remote stores) return promises the caller awaits.
  */
 
-import type { AuditEntry, AuditQueryFilter } from "@honocube/contracts";
+import type { AuditEntry, AuditQueryFilter, PluginTenantScope } from "@honocube/contracts";
+import { tenantScopeMatches } from "@honocube/contracts";
 
 export interface AuditLogStore {
   record(
@@ -17,13 +18,18 @@ export interface AuditLogStore {
       timestamp?: string;
     }
   ): AuditEntry | Promise<AuditEntry>;
-  getEntries(filter?: AuditQueryFilter): AuditEntry[] | Promise<AuditEntry[]>;
-  getEntry(id: string | number): (AuditEntry | undefined) | Promise<AuditEntry | undefined>;
+  // Every read/clear takes an explicit tenant scope (C4): another
+  // tenant's entry reads as absent, clear only clears the caller's
+  // tenant, and there is no implicit all-tenants listing. Trusted
+  // operator code passes SYSTEM_TENANT_SCOPE explicitly.
+  getEntries(scope: PluginTenantScope, filter?: AuditQueryFilter): AuditEntry[] | Promise<AuditEntry[]>;
+  getEntry(id: string | number, scope: PluginTenantScope): (AuditEntry | undefined) | Promise<AuditEntry | undefined>;
   getRecordTrail(
     resource: string,
-    recordId: string | number
+    recordId: string | number,
+    scope: PluginTenantScope
   ): AuditEntry[] | Promise<AuditEntry[]>;
-  clear(): void | Promise<void>;
+  clear(scope: PluginTenantScope): void | Promise<void>;
 }
 
 /**
@@ -62,29 +68,36 @@ export function createMemoryAuditLogStore(options: {
     return entry;
   };
 
-  const getEntries = (filter?: AuditQueryFilter): AuditEntry[] => {
-    let result = entries;
+  const getEntries = (scope: PluginTenantScope, filter?: AuditQueryFilter): AuditEntry[] => {
+    let result = entries.filter((e) => tenantScopeMatches(scope, e.tenantId));
     if (filter?.resource) result = result.filter((e) => e.resource === filter.resource);
     if (filter?.recordId !== undefined) result = result.filter((e) => String(e.recordId) === String(filter.recordId));
     if (filter?.action) result = result.filter((e) => e.action === filter.action);
     if (filter?.actorId !== undefined) result = result.filter((e) => String(e.actorId) === String(filter.actorId));
-    if (filter?.tenantId !== undefined) result = result.filter((e) => String(e.tenantId) === String(filter.tenantId));
     if (filter?.startDate) result = result.filter((e) => e.timestamp >= String(filter.startDate));
     if (filter?.endDate) result = result.filter((e) => e.timestamp <= String(filter.endDate));
     if (filter?.limit && filter.limit > 0) result = result.slice(0, filter.limit);
     return result;
   };
 
-  const getEntry = (id: string | number): AuditEntry | undefined => {
-    return entries.find((e) => String(e.id) === String(id));
+  const getEntry = (id: string | number, scope: PluginTenantScope): AuditEntry | undefined => {
+    const entry = entries.find((e) => String(e.id) === String(id));
+    return entry && tenantScopeMatches(scope, entry.tenantId) ? entry : undefined;
   };
 
-  const getRecordTrail = (resource: string, recordId: string | number): AuditEntry[] => {
-    return entries.filter((e) => e.resource === resource && String(e.recordId) === String(recordId));
+  const getRecordTrail = (resource: string, recordId: string | number, scope: PluginTenantScope): AuditEntry[] => {
+    return entries.filter(
+      (e) =>
+        e.resource === resource &&
+        String(e.recordId) === String(recordId) &&
+        tenantScopeMatches(scope, e.tenantId)
+    );
   };
 
-  const clear = () => {
-    entries.length = 0;
+  const clear = (scope: PluginTenantScope) => {
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (tenantScopeMatches(scope, entries[i]!.tenantId)) entries.splice(i, 1);
+    }
   };
 
   return { record, getEntries, getEntry, getRecordTrail, clear };

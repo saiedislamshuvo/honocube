@@ -4,18 +4,28 @@
  * in `./schema/*` define the canonical row shape.)
  */
 
-import type { CustomFieldDefinition } from "@honocube/contracts";
+import type { CustomFieldDefinition, PluginTenantScope } from "@honocube/contracts";
+import {
+  tenantScopeMatches,
+  assertTenantCreateAllowed,
+  assertTenantImmutable,
+} from "@honocube/contracts";
 
 export interface CustomFieldDefStore {
-  list(collection?: string, tenantId?: string): CustomFieldDefinition[] | Promise<CustomFieldDefinition[]>;
-  get(id: string): (CustomFieldDefinition | undefined) | Promise<CustomFieldDefinition | undefined>;
-  create(definition: CustomFieldDefinition): CustomFieldDefinition | Promise<CustomFieldDefinition>;
+  // Every operation takes an explicit tenant scope (C4): another
+  // tenant's definition reads as absent, cannot be updated/deleted,
+  // and is never applied to this tenant's writes. Cross-tenant id
+  // reuse throws 409. Operator code passes SYSTEM_TENANT_SCOPE.
+  list(scope: PluginTenantScope, collection?: string): CustomFieldDefinition[] | Promise<CustomFieldDefinition[]>;
+  get(id: string, scope: PluginTenantScope): (CustomFieldDefinition | undefined) | Promise<CustomFieldDefinition | undefined>;
+  create(definition: CustomFieldDefinition, scope?: PluginTenantScope): CustomFieldDefinition | Promise<CustomFieldDefinition>;
   update(
     id: string,
-    updates: Partial<CustomFieldDefinition>
+    updates: Partial<CustomFieldDefinition>,
+    scope: PluginTenantScope
   ): (CustomFieldDefinition | undefined) | Promise<CustomFieldDefinition | undefined>;
-  delete(id: string): boolean | Promise<boolean>;
-  clear(): void | Promise<void>;
+  delete(id: string, scope: PluginTenantScope): boolean | Promise<boolean>;
+  clear(scope: PluginTenantScope): void | Promise<void>;
 }
 
 export function createMemoryCustomFieldDefStore(
@@ -28,35 +38,45 @@ export function createMemoryCustomFieldDefStore(
   }
 
   return {
-    list(collection, tenantId) {
-      let items = Array.from(store.values());
+    list(scope, collection) {
+      let items = Array.from(store.values()).filter((d) =>
+        tenantScopeMatches(scope, d.tenantId)
+      );
       if (collection) items = items.filter((d) => d.collection === collection);
-      if (tenantId) items = items.filter((d) => !d.tenantId || d.tenantId === tenantId);
       items.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
       return items;
     },
-    get(id) {
-      return store.get(id);
+    get(id, scope) {
+      const item = store.get(id);
+      return item && tenantScopeMatches(scope, item.tenantId) ? item : undefined;
     },
-    create(definition) {
-      if (!definition.id) {
-        definition.id = `cf_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      }
-      store.set(definition.id, definition);
-      return definition;
+    create(definition, scope) {
+      const item = {
+        ...definition,
+        id: definition.id || `cf_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      };
+      const existing = store.get(item.id);
+      assertTenantCreateAllowed(existing?.tenantId, Boolean(existing), item.tenantId, scope);
+      store.set(item.id, item);
+      return item;
     },
-    update(id, updates) {
+    update(id, updates, scope) {
       const existing = store.get(id);
-      if (!existing) return undefined;
-      const updated = { ...existing, ...updates, id };
+      if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return undefined;
+      assertTenantImmutable(existing.tenantId, updates.tenantId);
+      const updated = { ...existing, ...updates, id, tenantId: existing.tenantId };
       store.set(id, updated);
       return updated;
     },
-    delete(id) {
+    delete(id, scope) {
+      const existing = store.get(id);
+      if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return false;
       return store.delete(id);
     },
-    clear() {
-      store.clear();
+    clear(scope) {
+      for (const [id, def] of store) {
+        if (tenantScopeMatches(scope, def.tenantId)) store.delete(id);
+      }
     },
   };
 }

@@ -5,6 +5,11 @@ import {
   guardedFetch,
   validateOutboundUrl,
   OutboundUrlError,
+  tenantIdsEqual,
+  tenantScopeMatches,
+  scopeForEventTenant,
+  SYSTEM_TENANT_SCOPE,
+  PluginTenantConflictError,
 } from "@honocube/contracts";
 import type {
   AutomationRule,
@@ -56,9 +61,14 @@ export function createAutomationEngine(
   for (const rule of options.initialRules ?? []) {
     validateAutomationRuleOutbound(rule, options.outbound);
   }
-  const ruleStore = options.ruleStore ?? createMemoryAutomationRuleStore(options.initialRules ?? []);
+  const initialRules = (options.initialRules ?? []).map((rule) =>
+    !rule.tenantId && options.tenancy?.mode === "single"
+      ? { ...rule, tenantId: scopeForEventTenant(undefined, options.tenancy)!.tenantId }
+      : rule
+  );
+  const ruleStore = options.ruleStore ?? createMemoryAutomationRuleStore(initialRules);
   const ruleInitialization = options.ruleStore
-    ? Promise.all((options.initialRules ?? []).map((rule) => ruleStore.add(rule)))
+    ? Promise.all(initialRules.map((rule) => ruleStore.add(rule)))
     : Promise.resolve([]);
   const runStore = options.runStore ?? createMemoryAutomationRunStore(options.maxLogsLimit || 500);
   // Observe initialization rejections immediately so a supplied failing port
@@ -162,7 +172,7 @@ export function createAutomationEngine(
   });
 
   // 4. Default Handler: create_record
-  actionHandlers.set("create_record", async (action, { record }) => {
+  actionHandlers.set("create_record", async (action, { record, event, rule }) => {
     const targetCollection = action.target;
     if (!targetCollection) {
       return { created: false, reason: "No target collection specified" };
@@ -187,7 +197,10 @@ export function createAutomationEngine(
     }
 
     try {
-      const created = await options.recordCreator(targetCollection, initialData);
+      const created = await options.recordCreator(targetCollection, initialData, {
+        tenantId: rule.tenantId ?? event.tenantId,
+        rule,
+      });
       return {
         created: Boolean(created),
         collection: targetCollection,
@@ -220,58 +233,92 @@ export function createAutomationEngine(
   // processing; in-memory rules are seeded in the factory above.
 
   const engine: AutomationEngine = {
-    addRule(rule) {
+    addRule(rule, scope) {
       try {
         validateAutomationRuleOutbound(rule, options.outbound);
+        if (scope && scope.mode !== "system") {
+          if (rule.tenantId && !tenantScopeMatches(scope, rule.tenantId)) {
+            throw new PluginTenantConflictError(
+              "Rule tenant does not match the caller's tenant scope."
+            );
+          }
+          rule = { ...rule, tenantId: scope.tenantId };
+        } else if (!rule.tenantId && options.tenancy?.mode === "single") {
+          rule = { ...rule, tenantId: scopeForEventTenant(undefined, options.tenancy)!.tenantId };
+        }
+        if (!rule.id) {
+          rule = {
+            ...rule,
+            id: `auto_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+          };
+        }
       } catch (error) {
         return Promise.reject(error);
       }
-      return ruleInitialization.then(() => ruleStore.add(rule));
+      return ruleInitialization.then(() => ruleStore.add(rule, scope));
     },
 
-    async getRules(resource) {
+    async getRules(resource, scope = SYSTEM_TENANT_SCOPE) {
       await ruleInitialization;
-      const all = await ruleStore.list();
+      const all = (await ruleStore.list(scope)).filter((r) =>
+        tenantScopeMatches(scope, r.tenantId)
+      );
       if (resource && resource !== "*") {
         return all.filter((r) => r.resource === "*" || r.resource === resource);
       }
       return all;
     },
 
-    getRule(id) {
-      return ruleInitialization.then(() => ruleStore.get(id));
-    },
-
-    async updateRule(id, updates) {
-      if (updates.actions) validateAutomationRuleOutbound({ actions: updates.actions }, options.outbound);
-      // The store owns read/merge/write semantics; an extra engine read would
-      // race concurrent changes and double the I/O on every update.
+    async getRule(id, scope = SYSTEM_TENANT_SCOPE) {
       await ruleInitialization;
-      return Promise.resolve(ruleStore.update(id, updates));
+      const rule = await ruleStore.get(id, scope);
+      return rule && tenantScopeMatches(scope, rule.tenantId) ? rule : undefined;
     },
 
-    removeRule(id) {
-      return ruleStore.delete(id);
+    async updateRule(id, updates, scope = SYSTEM_TENANT_SCOPE) {
+      if (updates.actions) validateAutomationRuleOutbound({ actions: updates.actions }, options.outbound);
+      await ruleInitialization;
+      // Tenant is never re-stamped by an update (rule theft, C4): the
+      // store checks scope + immutability; strip here as well so a
+      // non-conforming custom store cannot move the rule.
+      const { tenantId: _ignoredTenant, ...rest } = updates;
+      const updated = await ruleStore.update(id, rest, scope);
+      return updated && tenantScopeMatches(scope, updated.tenantId) ? updated : undefined;
+    },
+
+    async removeRule(id, scope = SYSTEM_TENANT_SCOPE) {
+      const existing = await engine.getRule(id, scope);
+      if (!existing) return false;
+      return ruleStore.delete(id, scope);
     },
 
     registerActionHandler(type, handler) {
       actionHandlers.set(type, handler);
     },
 
-    getExecutionLogs(limit = 100) {
-      return runStore.list(limit);
+    async getExecutionLogs(limit = 100, scope = SYSTEM_TENANT_SCOPE) {
+      const logs = await runStore.list(scope, limit);
+      return logs.filter((log) => tenantScopeMatches(scope, log.tenantId));
     },
 
-    clearExecutionLogs() {
-      return runStore.clear();
+    clearExecutionLogs(scope = SYSTEM_TENANT_SCOPE) {
+      return runStore.clear(scope);
     },
 
     async processEvent(event) {
       await ruleInitialization;
       const record = event.data || {};
       const results: AutomationExecutionResult[] = [];
+      // Single mode maps a tenant-less event to the bucket; multi mode
+      // keeps it tenant-less so it matches no tenant rule (C4/H7).
+      const effectiveTenantId =
+        event.tenantId ??
+        (options.tenancy?.mode === "single"
+          ? scopeForEventTenant(undefined, options.tenancy)!.tenantId
+          : undefined);
+      const effectiveEvent = { ...event, tenantId: effectiveTenantId };
 
-      for (const rule of await ruleStore.list()) {
+      for (const rule of await ruleStore.list(SYSTEM_TENANT_SCOPE)) {
         if (!rule.enabled) continue;
 
         // 1. Resource match
@@ -292,8 +339,9 @@ export function createAutomationEngine(
           }
         }
 
-        // 3. Tenant match
-        if (rule.tenantId && event.tenantId && rule.tenantId !== event.tenantId) {
+        // 3. Tenant match is equality (H7): a global rule never fires
+        // for a tenant event; a tenant rule never fires tenant-less.
+        if (!tenantIdsEqual(rule.tenantId, effectiveTenantId)) {
           continue;
         }
 
@@ -326,7 +374,7 @@ export function createAutomationEngine(
           const handler = actionHandlers.get(action.type);
           if (handler) {
             try {
-              const res = await handler(action, { event, record, rule });
+              const res = await handler(action, { event: effectiveEvent, record, rule });
               actionDetails.push({ action, status: "success", result: res });
             } catch (err: any) {
               hasFailure = true;
@@ -357,7 +405,7 @@ export function createAutomationEngine(
           timestamp: Date.now(),
           actionsExecuted: actionDetails.filter((a) => a.status === "success").length,
           actionDetails,
-          tenantId: event.tenantId,
+          tenantId: effectiveTenantId,
         };
 
         await runStore.record(executionLog);
@@ -407,8 +455,11 @@ export function createAutomationEngine(
   if (eventBus) {
     eventBus.subscribe("*", (event: RealtimeEvent) => {
       if (event.resource === "notifications" || event.resource === "automations") return;
-      dispatchQueue = dispatchQueue.then(() => engine.processEvent(event));
-      dispatchQueue.catch((err) => console.error("[HonoCube AutomationEngine] Event processing failed:", err));
+      // A poison rule must not stall the queue forever (H7): the chain
+      // recovers from a rejected dispatch before the next event.
+      dispatchQueue = dispatchQueue
+        .catch((err) => console.error("[HonoCube AutomationEngine] Event processing failed:", err))
+        .then(() => engine.processEvent(event));
     });
   }
 

@@ -1,5 +1,20 @@
-import { eq } from "drizzle-orm";
+import { eq, and, or, isNull } from "drizzle-orm";
+import type { PluginTenantScope } from "@honocube/contracts";
+import {
+  tenantScopeMatches,
+  tenantScopeCondition,
+  assertTenantCreateAllowed,
+  assertTenantImmutable,
+} from "@honocube/contracts";
 import type { MediaAsset, MediaAssetStore } from "./store.js";
+import { assertSafeMediaUrl } from "./store.js";
+
+const tenantCond = (scope: PluginTenantScope, column: any) =>
+  column ? tenantScopeCondition(scope, column, { eq, or, isNull }) : undefined;
+const andAll = (conds: any[]) => {
+  const present = conds.filter(Boolean);
+  return present.length === 0 ? undefined : present.length === 1 ? present[0] : and(...present);
+};
 
 export function createDrizzleMediaAssetStore(options: { db: any; table: any }): MediaAssetStore {
   const { db, table } = options;
@@ -31,40 +46,66 @@ export function createDrizzleMediaAssetStore(options: { db: any; table: any }): 
     createdAt: row.createdAt ?? undefined,
     updatedAt: row.updatedAt ?? undefined,
   });
+  const getRaw = async (id: string) => {
+    const [row] = await db.select().from(table).where(eq(table.id, id)).limit(1);
+    return row ? fromRow(row) : undefined;
+  };
   const store: MediaAssetStore = {
-    async list(filter) {
-      let items = (await db.select().from(table)).map(fromRow);
+    async list(scope, filter) {
+      let query = db.select().from(table).$dynamic();
+      const cond = tenantCond(scope, table.tenantId);
+      if (cond) query = query.where(cond);
+      let items = (await query).map(fromRow).filter((a: MediaAsset) =>
+        tenantScopeMatches(scope, a.tenantId)
+      );
       if (filter?.collection) items = items.filter((a: MediaAsset) => a.collection === filter.collection);
       if (filter?.recordId !== undefined) items = items.filter((a: MediaAsset) => String(a.recordId) === String(filter.recordId));
-      if (filter?.tenantId !== undefined) items = items.filter((a: MediaAsset) => String(a.tenantId) === String(filter.tenantId));
       return items;
     },
-    async get(id) {
-      const [row] = await db.select().from(table).where(eq(table.id, id)).limit(1);
-      return row ? fromRow(row) : undefined;
+    async get(id, scope) {
+      const [row] = await db
+        .select()
+        .from(table)
+        .where(andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]))
+        .limit(1);
+      const item = row ? fromRow(row) : undefined;
+      return item && tenantScopeMatches(scope, item.tenantId) ? item : undefined;
     },
-    async create(asset) {
+    async create(asset, scope) {
+      assertSafeMediaUrl(asset.url);
       const item = {
         ...asset,
         id: asset.id || `med_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         createdAt: asset.createdAt || new Date().toISOString(),
       };
-      await db.insert(table).values(toRow(item));
+      const existing = await getRaw(item.id);
+      assertTenantCreateAllowed(existing?.tenantId, Boolean(existing), item.tenantId, scope);
+      if (existing) await db.update(table).set(toRow(item)).where(eq(table.id, item.id));
+      else await db.insert(table).values(toRow(item));
       return item;
     },
-    async update(id, updates) {
-      const existing = await store.get(id);
-      if (!existing) return undefined;
-      const updated = { ...existing, ...updates, id, updatedAt: new Date().toISOString() };
-      await db.update(table).set(toRow(updated)).where(eq(table.id, id));
+    async update(id, updates, scope) {
+      const existing = await getRaw(id);
+      if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return undefined;
+      assertTenantImmutable(existing.tenantId, updates.tenantId);
+      if (updates.url !== undefined) assertSafeMediaUrl(updates.url);
+      const updated = { ...existing, ...updates, id, tenantId: existing.tenantId, updatedAt: new Date().toISOString() };
+      await db
+        .update(table)
+        .set(toRow(updated))
+        .where(andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]));
       return updated;
     },
-    async delete(id) {
-      if (!(await store.get(id))) return false;
-      await db.delete(table).where(eq(table.id, id));
+    async delete(id, scope) {
+      if (!(await store.get(id, scope))) return false;
+      await db.delete(table).where(andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]));
       return true;
     },
-    async clear() { await db.delete(table); },
+    async clear(scope) {
+      const cond = tenantCond(scope, table.tenantId);
+      if (cond) await db.delete(table).where(cond);
+      else if (scope.mode === "system") await db.delete(table);
+    },
   };
   return store;
 }

@@ -22,6 +22,7 @@ export function toWebhookEndpointConfig(
     headers: endpoint.headers,
     filter: endpoint.filter,
     disabled: endpoint.disabled ?? !endpoint.enabled,
+    tenantId: endpoint.tenantId,
   };
 }
 
@@ -45,6 +46,7 @@ export function seedWebhookEndpoints(
       filter: ep.filter,
       disabled: ep.disabled,
       enabled: !ep.disabled,
+      tenantId: anyEp.tenantId,
     };
   });
 }
@@ -57,6 +59,7 @@ import {
   toJsonSafe,
   guardedFetch,
   OutboundUrlError,
+  tenantIdsEqual,
 } from "@honocube/contracts";
 
 
@@ -146,6 +149,9 @@ export async function dispatchSingleWebhook(
 
   const base = {
     id: deliveryId,
+    // Delivery tenant is populated on every dispatch (C4): the record's
+    // tenant, falling back to the endpoint's tenant for test pings.
+    tenantId: record.tenantId != null ? String(record.tenantId) : endpoint.tenantId ?? null,
     outboxId: record.id,
     endpointUrl: endpoint.url,
     event: String(record.event),
@@ -296,7 +302,11 @@ export async function processOutboxQueue(
     };
 
     const matching = endpoints.filter(
-      (ep) => !ep.disabled && isWebhookEventMatch(ep.events, record.resource, record.event)
+      (ep) =>
+        !ep.disabled &&
+        // Tenant equality (C4/H7): no global endpoints.
+        tenantIdsEqual(ep.tenantId, record.tenantId) &&
+        isWebhookEventMatch(ep.events, record.resource, record.event)
     );
 
     if (matching.length === 0) {

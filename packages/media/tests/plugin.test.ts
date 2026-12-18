@@ -1,3 +1,4 @@
+import { SYSTEM_TENANT_SCOPE } from "@honocube/contracts";
 import { describe, it, expect } from "vitest";
 import { createApp } from "@honocube/api";
 import { createMediaPlugin } from "../src/plugin.js";
@@ -46,16 +47,16 @@ describe("media — fflate zip ingest, stores, routes (Issue #246)", () => {
   it("mode 1+4: memory and custom MediaAssetStore ports", async () => {
     const store = createMemoryMediaAssetStore();
     store.create({ id: "m1", filename: "a.jpg", mimeType: "image/jpeg", size: 5, url: "/u/a.jpg" });
-    expect(store.list()).toHaveLength(1);
-    expect(store.get("m1")).toBeDefined();
-    expect(store.delete("m1")).toBe(true);
+    expect(store.list(SYSTEM_TENANT_SCOPE)).toHaveLength(1);
+    expect(store.get("m1", SYSTEM_TENANT_SCOPE)).toBeDefined();
+    expect(store.delete("m1", SYSTEM_TENANT_SCOPE)).toBe(true);
 
     const custom: MediaAssetStore = createMemoryMediaAssetStore();
-    expect(await custom.list()).toHaveLength(0);
+    expect(await custom.list(SYSTEM_TENANT_SCOPE)).toHaveLength(0);
   });
 
   it("serves /media admin routes and guards them", async () => {
-    const app = createApp({ adapter: {} as any, plugins: [createMediaPlugin({ public: true, authorize: async () => true })] });
+    const app = createApp({ adapter: {} as any, plugins: [createMediaPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => true })] });
     const api = app.defineApi({});
     const create = await api.request("/media", {
       method: "POST",
@@ -66,7 +67,7 @@ describe("media — fflate zip ingest, stores, routes (Issue #246)", () => {
     expect(((await (await api.request("/media")).json()) as any).data).toHaveLength(1);
     expect((await api.request("/media/med_1")).status).toBe(404); // generated id differs
 
-    const denyApp = createApp({ adapter: {} as any, plugins: [createMediaPlugin({ public: true, authorize: async () => false })] });
+    const denyApp = createApp({ adapter: {} as any, plugins: [createMediaPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => false })] });
     expect((await denyApp.defineApi({}).request("/media")).status).toBe(403);
   });
 

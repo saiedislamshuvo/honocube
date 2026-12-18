@@ -149,6 +149,7 @@ export function createWriteEffects(deps: any) {
         recordId,
         action,
         actorId,
+        source: "kernel",
         tenantId: tenantValueFor(ctx, unit) != null ? String(tenantValueFor(ctx, unit)) : null,
         diff: unit.kind === "delete"
           ? []

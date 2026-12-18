@@ -3,6 +3,13 @@
  * delivery log, and the endpoint registry. Memory adapters for tests/demos;
  * the Drizzle adapters live in `./drizzle.js`. No schema is imposed — the
  * optional table factories in `./schema/*` define the canonical row shapes.
+ *
+ * Tenant isolation (C4): every read/write/clear takes an explicit
+ * `PluginTenantScope`. A by-id object owned by another tenant reads as
+ * absent; registering an id that exists under another tenant throws
+ * `PluginTenantConflictError` (409) instead of overwriting it; clearing
+ * only clears the caller's tenant. Trusted operator/dispatch code passes
+ * `SYSTEM_TENANT_SCOPE` explicitly — there is no implicit all-tenants mode.
  */
 
 import type {
@@ -10,6 +17,13 @@ import type {
   WebhookDeliveryRecord,
   WebhookEndpoint,
   WebhookDeliveryFilter,
+  PluginTenantScope,
+} from "@honocube/contracts";
+import {
+  tenantScopeMatches,
+  normalizeTenantScope,
+  assertTenantCreateAllowed,
+  assertTenantImmutable,
 } from "@honocube/contracts";
 
 export interface OutboxStore {
@@ -19,28 +33,35 @@ export interface OutboxStore {
    * backing adapter is Drizzle. Other ports do not require this optional seam.
    */
   inTransaction?(tx: any): OutboxStore;
-  /** Pending entries whose nextRetryAt is due (or never set). */
+  /** Pending entries whose nextRetryAt is due (or never set). System/dispatch path. */
   listDue?(limit?: number): OutboxRecord[] | Promise<OutboxRecord[]>;
   updateStatus?(
     id: string,
     patch: { status: string; attempts?: number; lastError?: string | null; nextRetryAt?: string | null }
   ): void | Promise<void>;
-  clear?(): void | Promise<void>;
+  clear?(scope: PluginTenantScope): void | Promise<void>;
 }
 
 export interface DeliveryStore {
   record(delivery: WebhookDeliveryRecord): void | Promise<void>;
-  get(id: string): (WebhookDeliveryRecord | undefined) | Promise<WebhookDeliveryRecord | undefined>;
-  list(filter?: WebhookDeliveryFilter): WebhookDeliveryRecord[] | Promise<WebhookDeliveryRecord[]>;
-  clear(): void | Promise<void>;
+  get(id: string, scope: PluginTenantScope): (WebhookDeliveryRecord | undefined) | Promise<WebhookDeliveryRecord | undefined>;
+  /** `filter.tenant` (or legacy `filter.tenantId`) is required — never all tenants. */
+  list(filter: WebhookDeliveryFilter): WebhookDeliveryRecord[] | Promise<WebhookDeliveryRecord[]>;
+  clear(scope: PluginTenantScope): void | Promise<void>;
 }
 
 export interface WebhookEndpointStore {
-  list(tenantId?: string): WebhookEndpoint[] | Promise<WebhookEndpoint[]>;
-  get(id: string): (WebhookEndpoint | undefined) | Promise<WebhookEndpoint | undefined>;
-  register(endpoint: WebhookEndpoint): WebhookEndpoint | Promise<WebhookEndpoint>;
-  update(id: string, updates: Partial<WebhookEndpoint>): (WebhookEndpoint | undefined) | Promise<WebhookEndpoint | undefined>;
-  delete(id: string): boolean | Promise<boolean>;
+  list(scope: PluginTenantScope): WebhookEndpoint[] | Promise<WebhookEndpoint[]>;
+  get(id: string, scope: PluginTenantScope): (WebhookEndpoint | undefined) | Promise<WebhookEndpoint | undefined>;
+  /**
+   * Registers an endpoint. Re-registering the same id under the same
+   * tenant updates it (idempotent operator seeding); under another
+   * tenant it throws `PluginTenantConflictError`. When `scope` is given
+   * (plugin routes) the endpoint's tenant must belong to it.
+   */
+  register(endpoint: WebhookEndpoint, scope?: PluginTenantScope): WebhookEndpoint | Promise<WebhookEndpoint>;
+  update(id: string, updates: Partial<WebhookEndpoint>, scope: PluginTenantScope): (WebhookEndpoint | undefined) | Promise<WebhookEndpoint | undefined>;
+  delete(id: string, scope: PluginTenantScope): boolean | Promise<boolean>;
 }
 
 export function createMemoryOutboxStore(): OutboxStore & { entries: OutboxRecord[] } {
@@ -61,8 +82,10 @@ export function createMemoryOutboxStore(): OutboxStore & { entries: OutboxRecord
       const entry = entries.find((e) => e.id === id);
       if (entry) Object.assign(entry, patch);
     },
-    clear() {
-      entries.length = 0;
+    clear(scope) {
+      for (let i = entries.length - 1; i >= 0; i--) {
+        if (tenantScopeMatches(scope, entries[i]!.tenantId)) entries.splice(i, 1);
+      }
     },
   };
 }
@@ -75,14 +98,16 @@ export function createMemoryDeliveryStore(maxLogSize = 500): DeliveryStore & { d
       deliveries.unshift(delivery);
       if (deliveries.length > maxLogSize) deliveries.length = maxLogSize;
     },
-    get(id) {
-      return deliveries.find((d) => d.id === id);
+    get(id, scope) {
+      const delivery = deliveries.find((d) => d.id === id);
+      return delivery && tenantScopeMatches(scope, delivery.tenantId) ? delivery : undefined;
     },
     list(filter) {
-      let result = deliveries;
-      if (filter?.tenantId) {
-        result = result.filter((d: any) => !d.tenantId || d.tenantId === filter.tenantId);
-      }
+      const scope = normalizeTenantScope(filter?.tenant ?? filter?.tenantId);
+      // No scope = no deliveries. Listing is never all-tenants (C4).
+      let result = scope
+        ? deliveries.filter((d) => tenantScopeMatches(scope, d.tenantId))
+        : [];
       if (filter?.endpointUrl) result = result.filter((d) => d.endpointUrl === filter.endpointUrl);
       if (filter?.event) result = result.filter((d) => d.event === filter.event);
       if (filter?.status === "success") {
@@ -93,8 +118,10 @@ export function createMemoryDeliveryStore(maxLogSize = 500): DeliveryStore & { d
       if (filter?.limit && filter.limit > 0) result = result.slice(0, filter.limit);
       return result;
     },
-    clear() {
-      deliveries.length = 0;
+    clear(scope) {
+      for (let i = deliveries.length - 1; i >= 0; i--) {
+        if (tenantScopeMatches(scope, deliveries[i]!.tenantId)) deliveries.splice(i, 1);
+      }
     },
   };
 }
@@ -104,15 +131,16 @@ export function createMemoryWebhookEndpointStore(initial: WebhookEndpoint[] = []
   for (const ep of initial) endpoints.set(ep.id, { ...ep });
   return {
     endpoints,
-    list(tenantId) {
-      const all = Array.from(endpoints.values());
-      if (!tenantId) return all;
-      return all.filter((ep) => !ep.tenantId || ep.tenantId === tenantId);
+    list(scope) {
+      return Array.from(endpoints.values()).filter((ep) =>
+        tenantScopeMatches(scope, ep.tenantId)
+      );
     },
-    get(id) {
-      return endpoints.get(id);
+    get(id, scope) {
+      const endpoint = endpoints.get(id);
+      return endpoint && tenantScopeMatches(scope, endpoint.tenantId) ? endpoint : undefined;
     },
-    register(endpoint) {
+    register(endpoint, scope) {
       const item: WebhookEndpoint = {
         ...endpoint,
         id: endpoint.id || `wh_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -121,17 +149,30 @@ export function createMemoryWebhookEndpointStore(initial: WebhookEndpoint[] = []
         createdAt: endpoint.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
+      const existing = endpoints.get(item.id);
+      // Cross-tenant id reuse is a 409, never an overwrite (C4).
+      assertTenantCreateAllowed(existing?.tenantId, Boolean(existing), item.tenantId, scope);
+      if (existing) item.createdAt = existing.createdAt ?? item.createdAt;
       endpoints.set(item.id, item);
       return item;
     },
-    update(id, updates) {
+    update(id, updates, scope) {
       const existing = endpoints.get(id);
-      if (!existing) return undefined;
-      const updated: WebhookEndpoint = { ...existing, ...updates, id: existing.id, updatedAt: new Date().toISOString() };
+      if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return undefined;
+      assertTenantImmutable(existing.tenantId, updates.tenantId);
+      const updated: WebhookEndpoint = {
+        ...existing,
+        ...updates,
+        id: existing.id,
+        tenantId: existing.tenantId,
+        updatedAt: new Date().toISOString(),
+      };
       endpoints.set(id, updated);
       return updated;
     },
-    delete(id) {
+    delete(id, scope) {
+      const existing = endpoints.get(id);
+      if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return false;
       return endpoints.delete(id);
     },
   };

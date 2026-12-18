@@ -1,3 +1,4 @@
+import { SYSTEM_TENANT_SCOPE } from "@honocube/contracts";
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
@@ -39,32 +40,32 @@ const warrantyDef = {
 describe("createCustomFieldsPlugin — stores, routes, validation (Issue #240)", () => {
   it("mode 1+4: memory store CRUD and custom-port compatibility", async () => {
     const store = createMemoryCustomFieldDefStore([warrantyDef]);
-    expect(store.list("posts")).toHaveLength(1);
+    expect(store.list(SYSTEM_TENANT_SCOPE, "posts")).toHaveLength(1);
     const created = store.create({ ...warrantyDef, id: "cf2", name: "serial", label: "Serial", required: false });
     expect((created as any).id).toBe("cf2");
-    expect(store.get("cf1")).toBeDefined();
-    expect(store.update("cf1", { label: "Warranty" })).toBeDefined();
-    expect(store.delete("cf2")).toBe(true);
-    store.clear();
-    expect(store.list()).toHaveLength(0);
+    expect(store.get("cf1", SYSTEM_TENANT_SCOPE)).toBeDefined();
+    expect(store.update("cf1", { label: "Warranty" }, SYSTEM_TENANT_SCOPE)).toBeDefined();
+    expect(store.delete("cf2", SYSTEM_TENANT_SCOPE)).toBe(true);
+    store.clear(SYSTEM_TENANT_SCOPE);
+    expect(store.list(SYSTEM_TENANT_SCOPE)).toHaveLength(0);
 
     // mode 4: any object with the port shape works
     const custom: CustomFieldDefStore = createMemoryCustomFieldDefStore();
-    expect(await custom.list()).toHaveLength(0);
+    expect(await custom.list(SYSTEM_TENANT_SCOPE)).toHaveLength(0);
   });
 
   it("mode 2+3: drizzle store over declared schema and a bring-your-own table", async () => {
     const { db, client } = await setup();
     const store = createDrizzleCustomFieldDefStore({ db, table: declareCustomFieldTable() });
     await store.create(warrantyDef);
-    expect(await store.list("posts")).toHaveLength(1);
-    expect(await store.get("cf1")).toBeDefined();
-    await store.delete("cf1");
-    expect(await store.list()).toHaveLength(0);
+    expect(await store.list(SYSTEM_TENANT_SCOPE, "posts")).toHaveLength(1);
+    expect(await store.get("cf1", SYSTEM_TENANT_SCOPE)).toBeDefined();
+    await store.delete("cf1", SYSTEM_TENANT_SCOPE);
+    expect(await store.list(SYSTEM_TENANT_SCOPE)).toHaveLength(0);
 
     const byo = createDrizzleCustomFieldDefStore({ db, table: declareCustomFieldTable("custom_fields") });
     await byo.create({ ...warrantyDef, id: "cf9" });
-    expect(await byo.get("cf9")).toBeDefined();
+    expect(await byo.get("cf9", SYSTEM_TENANT_SCOPE)).toBeDefined();
     await client.close();
   });
 
@@ -72,7 +73,7 @@ describe("createCustomFieldsPlugin — stores, routes, validation (Issue #240)",
     const { adapter } = await setup();
     const app = createApp({
       adapter,
-      plugins: [createCustomFieldsPlugin({ public: true, definitions: [warrantyDef] })],
+      plugins: [createCustomFieldsPlugin({ public: true, tenancy: { mode: "single" }, definitions: [warrantyDef] })],
     });
     const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
@@ -109,7 +110,7 @@ describe("createCustomFieldsPlugin — stores, routes, validation (Issue #240)",
     const { adapter } = await setup();
     const app = createApp({
       adapter,
-      plugins: [createCustomFieldsPlugin({ public: true, authorize: async () => true })],
+      plugins: [createCustomFieldsPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => true })],
     });
     const api = app.defineApi({});
 
@@ -131,7 +132,7 @@ describe("createCustomFieldsPlugin — stores, routes, validation (Issue #240)",
 
     const denyApp = createApp({
       adapter,
-      plugins: [createCustomFieldsPlugin({ public: true, authorize: async () => false })],
+      plugins: [createCustomFieldsPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => false })],
     });
     const denyApi = denyApp.defineApi({});
     expect((await denyApi.request("/custom-fields")).status).toBe(403);

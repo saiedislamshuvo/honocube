@@ -41,7 +41,7 @@ describe("Outbox delivery only starts after the native transaction commits (issu
     const app = createApp({
       adapter,
       outbox: { enabledByDefault: true },
-      plugins: [createWebhookPlugin({ public: true, outboxStore: outputStore,
+      plugins: [createWebhookPlugin({ public: true, tenancy: { mode: "single" }, outboxStore: outputStore,
         endpointStore,
         deliveryStore,
         endpoints: [{ id: "ep1", enabled: true, url: "https://hooks.test/a", secret: "x", events: ["posts.create"] }],
@@ -65,7 +65,7 @@ describe("Outbox delivery only starts after the native transaction commits (issu
     const app = createApp({
       adapter,
       outbox: { enabledByDefault: true },
-      plugins: [createWebhookPlugin({ public: true, endpoints: [{ id: "ep1", enabled: true, url: "https://hooks.test/plain", secret: "x", events: ["*"] }],
+      plugins: [createWebhookPlugin({ public: true, tenancy: { mode: "single" }, endpoints: [{ id: "ep1", enabled: true, url: "https://hooks.test/plain", secret: "x", events: ["*"] }],
         fetchFn: responses as any,
       })],
     });
@@ -91,7 +91,7 @@ describe("createWebhookPlugin — kernel outbox seam + admin routes (Issue #238)
       adapter,
       outbox: { enabledByDefault: true },
       plugins: [
-        createWebhookPlugin({ public: true, endpointStore,
+        createWebhookPlugin({ public: true, tenancy: { mode: "single" }, endpointStore,
           outboxStore,
           deliveryStore,
           fetchFn: fetchFn as any,
@@ -129,7 +129,7 @@ describe("createWebhookPlugin — kernel outbox seam + admin routes (Issue #238)
 
     // …and the plugin delivered to the matching endpoint.
     expect(fetchFn).toHaveBeenCalledTimes(1);
-    const deliveries = await deliveryStore.list();
+    const deliveries = await deliveryStore.list({ tenantId: "__single__" });
     expect(deliveries).toHaveLength(1);
     expect(deliveries[0].endpointUrl).toBe("https://hooks.test/a");
     expect(deliveries[0].statusCode).toBe(200);
@@ -145,7 +145,7 @@ describe("createWebhookPlugin — kernel outbox seam + admin routes (Issue #238)
       adapter,
       outbox: { enabledByDefault: true },
       plugins: [
-        createWebhookPlugin({ public: true, outboxStore,
+        createWebhookPlugin({ public: true, tenancy: { mode: "single" }, outboxStore,
           deliveryStore,
           fetchFn: fetchFn as any,
           mode: "async",
@@ -167,7 +167,7 @@ describe("createWebhookPlugin — kernel outbox seam + admin routes (Issue #238)
 
     expect(await outboxStore.listDue!()).toHaveLength(1);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const deliveries = await deliveryStore.list();
+    const deliveries = await deliveryStore.list({ tenantId: "__single__" });
     expect(deliveries).toHaveLength(1);
   });
 
@@ -180,7 +180,7 @@ describe("createWebhookPlugin — kernel outbox seam + admin routes (Issue #238)
     const app = createApp({
       adapter,
       plugins: [
-        createWebhookPlugin({ public: true, endpointStore, deliveryStore, fetchFn: fetchFn as any, mode: "sync" }),
+        createWebhookPlugin({ public: true, tenancy: { mode: "single" }, endpointStore, deliveryStore, fetchFn: fetchFn as any, mode: "sync" }),
       ],
     });
     const api = app.defineApi({});
@@ -216,7 +216,7 @@ describe("createWebhookPlugin — kernel outbox seam + admin routes (Issue #238)
     const { adapter } = await createTestDb();
     const app = createApp({
       adapter,
-      plugins: [createWebhookPlugin({ public: true, authorize: async () => false })],
+      plugins: [createWebhookPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => false })],
     });
     const api = app.defineApi({});
 

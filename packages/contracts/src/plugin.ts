@@ -145,13 +145,61 @@ export interface PluginCapabilities {
 }
 
 /**
+ * What a plugin route is about to do, passed to `authorize` so a
+ * deployment can separate read access from writes, bulk clears and
+ * outbound sends (C4) instead of one gate for the whole plugin:
+ *
+ * - `read` — list/get and pure previews (render/validate/convert/test
+ *   rule evaluation that touches no stored object and sends nothing).
+ * - `write` — create/update/delete of one object.
+ * - `clear` — bulk clear of a log/collection.
+ * - `send` — outbound delivery (email send, webhook test ping).
+ */
+export type PluginAuthorizeAction = "read" | "write" | "clear" | "send";
+
+/** Context handed to `authorize` as its third argument. */
+export interface PluginAuthorizeContext {
+  action: PluginAuthorizeAction;
+  pluginName: string;
+  method: string;
+  path: string;
+}
+
+/**
+ * Classifies a plugin route into an authorize action. The shared guard
+ * applies this to every route, so first-party and third-party plugins
+ * get the same read/write/clear/send separation. Pure-preview POSTs
+ * (render/validate/convert, automation/notification rule test) are
+ * `read`; the webhook test ping actually sends, so it is `send`.
+ */
+export function pluginAuthorizeActionFor(
+  method: string,
+  path: string,
+  pluginName?: string
+): PluginAuthorizeAction {
+  const verb = method.toUpperCase();
+  if (verb === "GET" || verb === "HEAD" || verb === "OPTIONS") return "read";
+  const segments = path.split("/").filter(Boolean);
+  const last = segments[segments.length - 1] ?? "";
+  if (last === "clear") return "clear";
+  if (last === "send") return "send";
+  if (last === "test" && pluginName === "webhooks") return "send";
+  if (["render", "validate", "convert", "test"].includes(last)) return "read";
+  return "write";
+}
+
+/**
  * Authorization for a plugin's routes. Fail-closed: without `authorize`
  * and without explicit `public: true`, every plugin route answers 403.
+ * The third `authorize` argument carries the route's
+ * {@link PluginAuthorizeAction}; existing two-argument hooks keep
+ * working unchanged (they simply authorize every action alike).
  */
 export interface PluginAuthorization<AppContext = unknown> {
   authorize?: (
     c: PluginRequestContext<AppContext>,
-    appContext: AppContext
+    appContext: AppContext,
+    context: PluginAuthorizeContext
   ) => boolean | Promise<boolean>;
   /** Explicitly serve plugin routes without authorization. Default false. */
   public?: boolean;
@@ -186,7 +234,14 @@ export function createPluginRouteGuard<AppContext = unknown>(
         : c.json({ error: message }, 403);
     }
     const appContext = (c.get("appContext") ?? {}) as AppContext;
-    const ok = await authorization.authorize(c, appContext);
+    const method = c.req.method ?? "GET";
+    const path = c.req.path ?? "";
+    const ok = await authorization.authorize(c, appContext, {
+      action: pluginAuthorizeActionFor(method, path, pluginName),
+      pluginName,
+      method,
+      path,
+    });
     return ok ? null : c.json({ error: message }, 403);
   };
 }
@@ -284,7 +339,19 @@ export interface Plugin<AppContext = unknown> {
    */
   validateWrite?(
     data: Record<string, unknown>,
-    ctx: { resource: string; action: string }
+    ctx: {
+      resource: string;
+      action: string;
+      /**
+       * Tenant the write belongs to, resolved by the kernel from
+       * tenancy/existing row (C4). `null`/absent means no tenant could
+       * be resolved — tenant-scoped validators must not fall back to
+       * another tenant's (or global) definitions.
+       */
+      tenantId?: string | null;
+      /** The request's appContext, for validators that need the actor. */
+      appContext?: AppContext;
+    }
   ):
     | { valid: boolean; errors?: Record<string, string> }
     | Promise<{ valid: boolean; errors?: Record<string, string> }>;

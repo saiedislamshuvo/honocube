@@ -134,8 +134,8 @@ describe("fail-closed access defaults", () => {
     const app = createApp({
       adapter,
       plugins: [
-        createWebhookPlugin({ authorize: async () => true }),
-        createCurrencyPlugin(),
+        createWebhookPlugin({ authorize: async () => true, tenancy: { mode: "single" } }),
+        createCurrencyPlugin({ scope: "global" }),
       ],
     });
     const api = app.defineApi({

@@ -1,3 +1,4 @@
+import { SYSTEM_TENANT_SCOPE } from "@honocube/contracts";
 import { describe, it, expect, vi } from "vitest";
 import { createApp } from "@honocube/api";
 import {
@@ -30,17 +31,17 @@ describe("createEmailPlugin — engine, store, routes (Issue #254)", () => {
 
   it("mode 1+4: memory and custom EmailTemplateStore ports", async () => {
     const store = createMemoryEmailTemplateStore([template as any]);
-    expect(await store.list()).toHaveLength(1);
-    expect(await store.get("welcome")).toBeDefined();
+    expect(await store.list(SYSTEM_TENANT_SCOPE)).toHaveLength(1);
+    expect(await store.get("welcome", SYSTEM_TENANT_SCOPE)).toBeDefined();
     await store.upsert({ ...template, subject: "Hi" } as any);
-    expect((await store.get("welcome"))!.subject).toBe("Hi");
-    expect(await store.delete("welcome")).toBe(true);
+    expect((await store.get("welcome", SYSTEM_TENANT_SCOPE))!.subject).toBe("Hi");
+    expect(await store.delete("welcome", SYSTEM_TENANT_SCOPE)).toBe(true);
   });
 
   it("serves /email-templates routes and refuses to send without an EmailPort (501)", async () => {
     const app = createApp({
       adapter: {} as any,
-      plugins: [createEmailPlugin({ public: true, store: createMemoryEmailTemplateStore([template as any]) })],
+      plugins: [createEmailPlugin({ public: true, tenancy: { mode: "single" }, store: createMemoryEmailTemplateStore([template as any]) })],
     });
     const api = app.defineApi({});
 
@@ -67,7 +68,7 @@ describe("createEmailPlugin — engine, store, routes (Issue #254)", () => {
     const app2 = createApp({
       adapter: {} as any,
       plugins: [
-        createEmailPlugin({ public: true, store: createMemoryEmailTemplateStore([template as any]),
+        createEmailPlugin({ public: true, tenancy: { mode: "single" }, store: createMemoryEmailTemplateStore([template as any]),
           sender: { send: sender as any },
         }),
       ],
@@ -82,7 +83,7 @@ describe("createEmailPlugin — engine, store, routes (Issue #254)", () => {
 
     const denyApp = createApp({
       adapter: {} as any,
-      plugins: [createEmailPlugin({ public: true, authorize: async () => false })],
+      plugins: [createEmailPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => false })],
     });
     expect((await denyApp.defineApi({}).request("/email-templates")).status).toBe(403);
   });

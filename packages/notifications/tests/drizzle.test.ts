@@ -1,3 +1,4 @@
+import { SYSTEM_TENANT_SCOPE } from "@honocube/contracts";
 import { describe, expect, it } from "vitest";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
@@ -28,12 +29,12 @@ describe("Durable notifications (issue #351)", () => {
     const engine = createNotificationEngine({ store, ruleStore: rules, initialRules: [rule] });
     const results = await engine.processEvent({ resource: "tickets", type: "create", data: { id: 7, priority: "urgent" } } as any);
     expect(results).toHaveLength(1);
-    expect(await store.list()).toHaveLength(1);
+    expect(await store.list(SYSTEM_TENANT_SCOPE)).toHaveLength(1);
     expect(await engine.getRules()).toHaveLength(1);
     const restored = createNotificationEngine({ store, ruleStore: rules });
     expect(await restored.getRules()).toHaveLength(1);
-    expect(await restored.store.markAllAsRead()).toBe(1);
-    expect(await restored.store.list({ read: true })).toHaveLength(1);
+    expect(await restored.store.markAllAsRead(SYSTEM_TENANT_SCOPE)).toBe(1);
+    expect(await restored.store.list(SYSTEM_TENANT_SCOPE, { read: true })).toHaveLength(1);
     expect((await restored.updateRule(rule.id, { enabled: false }))?.enabled).toBe(false);
     expect(await restored.removeRule(rule.id)).toBe(true);
   });

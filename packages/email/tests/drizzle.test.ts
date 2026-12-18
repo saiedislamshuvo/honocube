@@ -1,3 +1,4 @@
+import { SYSTEM_TENANT_SCOPE } from "@honocube/contracts";
 import { describe, expect, it } from "vitest";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
@@ -33,14 +34,14 @@ describe("Drizzle email templates (issue #355)", () => {
       tokens: [{ token: "name", label: "Display name", category: "user" }],
     };
     await store.upsert(template);
-    expect((await store.get("welcome"))).toMatchObject({ name: template.name, active: true, translations: template.translations, senderName: template.senderName });
-    expect(typeof (await store.get("welcome"))?.updatedAt).toBe("number");
+    expect((await store.get("welcome", SYSTEM_TENANT_SCOPE))).toMatchObject({ name: template.name, active: true, translations: template.translations, senderName: template.senderName });
+    expect(typeof (await store.get("welcome", SYSTEM_TENANT_SCOPE))?.updatedAt).toBe("number");
     const restored = createDrizzleEmailTemplateStore({ db, table: declareEmailTemplateTable() });
-    const [retrieved] = await restored.list({ locale: "en", category: "transactional" });
+    const [retrieved] = await restored.list(SYSTEM_TENANT_SCOPE, { locale: "en", category: "transactional" });
     expect(renderEmailTemplate(retrieved!, { name: "আদা" }, { locale: "bn" }).subject).toContain("আদা");
     await restored.upsert({ ...template, bodyText: "Changed" });
-    expect((await restored.get("welcome"))?.bodyText).toBe("Changed");
-    expect(await restored.delete("welcome")).toBe(true);
+    expect((await restored.get("welcome", SYSTEM_TENANT_SCOPE))?.bodyText).toBe("Changed");
+    expect(await restored.delete("welcome", SYSTEM_TENANT_SCOPE)).toBe(true);
     expect(DEFAULT_EMAIL_TEMPLATES.length).toBeGreaterThan(0);
   });
 });

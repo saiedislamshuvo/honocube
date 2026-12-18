@@ -410,4 +410,30 @@ describe("shared write pipeline bypasses", () => {
     expect(cap.audit[0].metadata.source).toBe("sync");
     expect(cap.audit[0].tenantId).toBe("sub-1");
   });
+
+  it("validateWrite receives the writing tenant (C4 custom-fields scoping)", async () => {
+    const seen: any[] = [];
+    const guard = {
+      name: "guard", apiVersion: 1, capabilities: { validateWrite: true }, register() {},
+      validateWrite: (_data: any, ctx: any) => {
+        seen.push(ctx);
+        return { valid: true };
+      },
+    };
+    const { adapter } = await createTestDb();
+    const app = createApp({
+      adapter,
+      tenancy: { field: "tenantId", resolve: () => "tenant-a" },
+      plugins: [guard],
+    } as any);
+    const resource = app.defineResource({
+      public: true, name: "posts", table: posts,
+      validator: z.object({ title: z.string() }),
+    } as any);
+    const res = await resource.request("/", json({ title: "x" }));
+    expect(res.status).toBe(201);
+    expect(seen).toHaveLength(1);
+    expect(seen[0].tenantId).toBe("tenant-a");
+    expect(seen[0].resource).toBe("posts");
+  });
 });

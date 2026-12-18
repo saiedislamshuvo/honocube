@@ -3,6 +3,8 @@
  * The store factory lives in `@honocube/api`.
  */
 
+import type { PluginTenantScope } from "./plugin-tenant.js";
+
 export type CustomFieldType =
   | "text"
   | "number"
@@ -27,15 +29,19 @@ export interface CustomFieldDefinition {
 }
 
 export interface CustomFieldsStore {
-  list(collection?: string, tenantId?: string): CustomFieldDefinition[];
-  get(id: string): CustomFieldDefinition | undefined;
-  create(definition: CustomFieldDefinition): CustomFieldDefinition;
+  // Every operation takes an explicit tenant scope (C4); a definition
+  // owned by another tenant reads as absent and cannot be updated,
+  // deleted, or applied to that tenant's writes.
+  list(scope: PluginTenantScope, collection?: string): CustomFieldDefinition[];
+  get(id: string, scope: PluginTenantScope): CustomFieldDefinition | undefined;
+  create(definition: CustomFieldDefinition, scope?: PluginTenantScope): CustomFieldDefinition;
   update(
     id: string,
-    updates: Partial<CustomFieldDefinition>
+    updates: Partial<CustomFieldDefinition>,
+    scope: PluginTenantScope
   ): CustomFieldDefinition | undefined;
-  delete(id: string): boolean;
-  clear(): void;
+  delete(id: string, scope: PluginTenantScope): boolean;
+  clear(scope: PluginTenantScope): void;
 }
 
 /**

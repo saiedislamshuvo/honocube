@@ -36,6 +36,7 @@ export function declareWebhookDeliveryTable(name = "webhook_deliveries") {
     requestHeaders: json("request_headers"),
     requestPayload: json("request_payload"),
     responseBody: text("response_body"),
+    tenantId: varchar("tenant_id", { length: 64 }),
     timestamp: timestamp("timestamp").notNull(),
   });
 }

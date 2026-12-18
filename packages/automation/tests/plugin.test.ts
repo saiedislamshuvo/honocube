@@ -11,6 +11,7 @@ import {
   createMemoryAutomationRunStore,
 } from "../src/plugin.js";
 import type { AutomationRule } from "@honocube/contracts";
+import { SYSTEM_TENANT_SCOPE } from "@honocube/contracts";
 
 const posts = sqliteTable("posts", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -64,7 +65,7 @@ describe("createAutomationPlugin — engine, stores, routes (Issue #244)", () =>
     } as any);
 
     expect(results[0].actionsExecuted).toBe(2);
-    expect(recordCreator).toHaveBeenCalledWith("tasks", { title: "Follow up #7" });
+    expect(recordCreator).toHaveBeenCalledWith("tasks", { title: "Follow up #7" }, expect.objectContaining({ rule: expect.objectContaining({ id: rule.id }) }));
     expect(fetchFn).toHaveBeenCalledTimes(1);
 
     // Without a recordCreator the action refuses honestly
@@ -85,7 +86,7 @@ describe("createAutomationPlugin — engine, stores, routes (Issue #244)", () =>
     const ruleStore = createMemoryAutomationRuleStore();
     const runStore = createMemoryAutomationRunStore(10);
     const engine = createAutomationEngine({ ruleStore, runStore, initialRules: [rule] });
-    expect(ruleStore.list()).toHaveLength(1);
+    expect(ruleStore.list(SYSTEM_TENANT_SCOPE)).toHaveLength(1);
 
     await engine.processEvent({
       id: "e3",
@@ -94,7 +95,7 @@ describe("createAutomationPlugin — engine, stores, routes (Issue #244)", () =>
       data: { id: 1, priority: "urgent" },
       timestamp: Date.now(),
     } as any);
-    expect((await runStore.list()).length).toBe(1);
+    expect((await runStore.list(SYSTEM_TENANT_SCOPE)).length).toBe(1);
   });
 
   it("serves /automations admin routes and processes bus events via the plugin", async () => {
@@ -104,7 +105,7 @@ describe("createAutomationPlugin — engine, stores, routes (Issue #244)", () =>
     const app = createApp({
       adapter,
       eventBus,
-      plugins: [createAutomationPlugin({ public: true, initialRules: [rule], runStore })],
+      plugins: [createAutomationPlugin({ public: true, tenancy: { mode: "single" }, initialRules: [rule], runStore })],
     });
     const api = app.defineApi({});
 
@@ -120,7 +121,7 @@ describe("createAutomationPlugin — engine, stores, routes (Issue #244)", () =>
 
     const denyApp = createApp({
       adapter,
-      plugins: [createAutomationPlugin({ public: true, authorize: async () => false })],
+      plugins: [createAutomationPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => false })],
     });
     expect((await denyApp.defineApi({}).request("/automations")).status).toBe(403);
   });

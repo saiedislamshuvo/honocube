@@ -6,6 +6,7 @@ import { createAutomationEngine, createAutomationPlugin } from "../src/plugin.js
 import { createDrizzleAutomationRuleStore, createDrizzleAutomationRunStore } from "../src/drizzle.js";
 import { declareAutomationRuleTable, declareAutomationRunTable } from "../src/schema/sqlite.js";
 import type { AutomationRule } from "@honocube/contracts";
+import { SYSTEM_TENANT_SCOPE } from "@honocube/contracts";
 
 const rule: AutomationRule = {
   id: "auto-persistent",
@@ -47,21 +48,21 @@ describe("Drizzle automation persistence (issue #349)", () => {
       resource: "tickets", type: "create", data: { id: 17, priority: "urgent" },
     } as any);
     expect(result.actionsExecuted).toBe(1);
-    expect(await runs.list(1)).toHaveLength(1);
+    expect(await runs.list(SYSTEM_TENANT_SCOPE, 1)).toHaveLength(1);
 
     const restored = createDrizzleAutomationRuleStore({ db, table: declareAutomationRuleTable() });
-    expect((await restored.get(rule.id))?.actions).toEqual(rule.actions);
-    expect((await restored.get(rule.id))?.enabled).toBe(true);
-    expect((await restored.update(rule.id, { enabled: false }))?.enabled).toBe(false);
-    expect(await restored.delete(rule.id)).toBe(true);
-    expect(await restored.get(rule.id)).toBeUndefined();
+    expect((await restored.get(rule.id, SYSTEM_TENANT_SCOPE))?.actions).toEqual(rule.actions);
+    expect((await restored.get(rule.id, SYSTEM_TENANT_SCOPE))?.enabled).toBe(true);
+    expect((await restored.update(rule.id, { enabled: false }, SYSTEM_TENANT_SCOPE))?.enabled).toBe(false);
+    expect(await restored.delete(rule.id, SYSTEM_TENANT_SCOPE)).toBe(true);
+    expect(await restored.get(rule.id, SYSTEM_TENANT_SCOPE)).toBeUndefined();
   });
 
   it("await persistent stores in plugin management routes", async () => {
     const { db } = await createDatabase();
     const app = createApp({
       adapter: {} as any,
-      plugins: [createAutomationPlugin({ public: true, initialRules: [rule],
+      plugins: [createAutomationPlugin({ public: true, tenancy: { mode: "single" }, initialRules: [rule],
         ruleStore: createDrizzleAutomationRuleStore({ db, table: declareAutomationRuleTable() }),
         runStore: createDrizzleAutomationRunStore({ db, table: declareAutomationRunTable() }),
       })],

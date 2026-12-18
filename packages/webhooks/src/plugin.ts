@@ -13,8 +13,16 @@ import type {
   WebhookEndpoint,
   WebhookDeliveryRecord,
   OutboundUrlOptions,
+  PluginAuthorizeContext,
+  PluginTenancyOptions,
 } from "@honocube/contracts";
-import { guardPluginApp } from "@honocube/contracts";
+import {
+  guardPluginApp,
+  requireTenant,
+  scopeForEventTenant,
+  tenantScopeMatches,
+  isPluginTenantConflictError,
+} from "@honocube/contracts";
 import {
   isWebhookEventMatch,
   generateWebhookSecret,
@@ -32,8 +40,15 @@ export interface WebhookPluginOptions {
   endpointStore?: WebhookEndpointStore;
   outboxStore?: OutboxStore;
   deliveryStore?: DeliveryStore;
-  /** Guards every /webhooks route. */
-  authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
+  /** Guards every /webhooks route; third arg carries read/write/clear/send. */
+  authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
+  /**
+   * Tenant isolation (C4). Default multi: routes 403 when no tenant
+   * resolves, endpoints/deliveries are tenant-scoped, static endpoints
+   * must carry `tenantId` (no global endpoints). Explicit single-tenant
+   * opt-out: `{ mode: "single" }`.
+   */
+  tenancy?: PluginTenancyOptions;
   /** Explicitly serve admin routes without authorization. Default: false (fail-closed). */
   public?: boolean;
   fetchFn?: typeof fetch;
@@ -50,14 +65,6 @@ export interface WebhookPluginOptions {
   mode?: "async" | "sync";
 }
 
-/** Tenant scope comes from resolved request context only — never query/body. */
-const resolvedTenantId = (c: any): string | undefined => {
-  const appContext = c.get?.("appContext") || {};
-  const value =
-    c.get?.("tenantId") ?? appContext.tenantId ?? appContext.tenant?.id ?? appContext.user?.tenantId;
-  return value != null ? String(value) : undefined;
-};
-
 /** Endpoint secrets are write-only: never returned in list/detail/create. */
 const redactEndpoint = (endpoint: any) => {
   if (!endpoint || typeof endpoint !== "object") return endpoint;
@@ -70,8 +77,22 @@ export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin 
   // a destination the egress policy would block at delivery time.
   for (const ep of options.endpoints ?? []) validateOutboundUrl(ep.url, options.outbound);
   const endpointStore = options.endpointStore ?? createMemoryWebhookEndpointStore();
+  const staticEndpoints = (options.endpoints ?? []).map((ep) => {
+    if (options.tenancy?.mode === "single") {
+      return { ...ep, tenantId: ep.tenantId ?? scopeForEventTenant(undefined, options.tenancy)!.tenantId };
+    }
+    if (!ep.tenantId) {
+      // No global endpoints (C4): a static endpoint without a tenant
+      // would receive every tenant's events. Fail at boot, loudly.
+      throw new Error(
+        `Static webhook endpoint "${ep.id}" has no tenantId. ` +
+          'Set tenantId per endpoint, or opt into single-tenant mode with tenancy: { mode: "single" }.'
+      );
+    }
+    return ep;
+  });
   const endpointRegistration = Promise.all(
-    (options.endpoints ?? []).map((ep) => endpointStore.register(ep))
+    staticEndpoints.map((ep) => endpointStore.register(ep))
   );
   const outboxStore = options.outboxStore ?? createMemoryOutboxStore();
   const deliveryStore = options.deliveryStore ?? createMemoryDeliveryStore();
@@ -81,11 +102,15 @@ export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin 
 
   const deliver = async (record: OutboxRecord): Promise<void> => {
     await endpointRegistration;
-    const all = await endpointStore.list(
-      record.tenantId != null ? String(record.tenantId) : undefined
-    );
+    const scope = scopeForEventTenant(record.tenantId, options.tenancy);
+    // Unstamped record in multi mode delivers to no endpoint (C4).
+    if (!scope) return;
+    const all = await endpointStore.list(scope);
     const matching = all.filter(
-      (ep) => ep.enabled !== false && isWebhookEventMatch(ep.events, record.resource, record.event)
+      (ep) =>
+        ep.enabled !== false &&
+        tenantScopeMatches(scope, ep.tenantId) &&
+        isWebhookEventMatch(ep.events, record.resource, record.event)
     );
     if (matching.length === 0) return;
 
@@ -99,7 +124,7 @@ export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin 
         record,
         { fetchFn, outbound: options.outbound }
       );
-      await deliveryStore.record(delivery);
+      await deliveryStore.record({ ...delivery, tenantId: delivery.tenantId ?? scope.tenantId });
       if (delivery.error || (delivery.statusCode && (delivery.statusCode < 200 || delivery.statusCode >= 300))) {
         allOk = false;
         lastError = delivery.error ?? `HTTP ${delivery.statusCode}`;
@@ -160,15 +185,24 @@ export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin 
       const api = guardPluginApp(ctx.app, authorization, "webhooks");
 
 
+      // Every route: requireTenant first (403 unresolved, never
+      // all/global), then scoped store ops; another tenant's object
+      // reads as 404 and cross-tenant id reuse is 409 (C4).
+
       // GET /webhooks
       api.get("/webhooks", async (c: any) => {
-        const tenantId = resolvedTenantId(c);
-        const endpoints = await endpointStore.list(tenantId);
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const endpoints = (await endpointStore.list(tenant.scope)).filter((ep) =>
+          tenantScopeMatches(tenant.scope, ep.tenantId)
+        );
         return c.json({ data: endpoints.map(redactEndpoint) });
       });
 
       // POST /webhooks
       api.post("/webhooks", async (c: any) => {
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
         if (!body.url || !body.secret) {
           return c.json({ error: "url and secret are required" }, 400);
@@ -181,43 +215,70 @@ export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin 
           }
           throw error;
         }
-        const endpoint = await endpointStore.register({
-          ...body,
-          id: body.id || undefined,
-          events: body.events?.length ? body.events : ["*"],
-          enabled: body.enabled !== false,
-          tenantId: resolvedTenantId(c),
-        });
-        return c.json({ data: redactEndpoint(endpoint) }, 201);
+        const { tenantId: _bodyTenant, ...rest } = body;
+        if (rest.id) {
+          const own = await endpointStore.get(rest.id, tenant.scope);
+          if (own && tenantScopeMatches(tenant.scope, own.tenantId)) {
+            return c.json({ error: "Webhook endpoint id already exists", code: "TENANT_ID_CONFLICT" }, 409);
+          }
+        }
+        try {
+          const endpoint = await endpointStore.register(
+            {
+              ...rest,
+              id: rest.id || undefined,
+              events: rest.events?.length ? rest.events : ["*"],
+              enabled: rest.enabled !== false,
+              tenantId: tenant.tenantId,
+            },
+            tenant.scope
+          );
+          return c.json({ data: redactEndpoint(endpoint) }, 201);
+        } catch (error: any) {
+          if (isPluginTenantConflictError(error)) {
+            return c.json({ error: error.message, code: error.code }, 409);
+          }
+          throw error;
+        }
       });
 
       // GET /webhooks/deliveries
       api.get("/webhooks/deliveries", async (c: any) => {
-        const deliveries = await deliveryStore.list({
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const deliveries = (await deliveryStore.list({
           endpointUrl: c.req.query("endpointUrl"),
           event: c.req.query("event"),
           status: c.req.query("status") as any,
           limit: c.req.query("limit") ? Number(c.req.query("limit")) : 50,
-          tenantId: resolvedTenantId(c),
-        });
+          tenant: tenant.scope,
+        })).filter((d) => tenantScopeMatches(tenant.scope, d.tenantId));
         return c.json({ data: deliveries });
       });
 
-      // POST /webhooks/deliveries/clear
+      // POST /webhooks/deliveries/clear — caller's tenant only.
       api.post("/webhooks/deliveries/clear", async (c: any) => {
-        await deliveryStore.clear();
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        await deliveryStore.clear(tenant.scope);
         return c.json({ success: true });
       });
 
       // GET /webhooks/deliveries/:id
       api.get("/webhooks/deliveries/:id", async (c: any) => {
-        const delivery = await deliveryStore.get(c.req.param("id"));
-        if (!delivery) return c.json({ error: "Webhook delivery not found" }, 404);
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const delivery = await deliveryStore.get(c.req.param("id"), tenant.scope);
+        if (!delivery || !tenantScopeMatches(tenant.scope, delivery.tenantId)) {
+          return c.json({ error: "Webhook delivery not found" }, 404);
+        }
         return c.json({ data: delivery });
       });
 
-      // POST /webhooks/test
+      // POST /webhooks/test — sends a ping; delivery stamped with caller tenant.
       api.post("/webhooks/test", async (c: any) => {
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
         if (!body.url || !body.secret) {
           return c.json({ error: "url and secret are required" }, 400);
@@ -240,29 +301,41 @@ export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin 
             message: "HonoCube Webhook Test Ping",
             timestamp: new Date().toISOString(),
           },
+          tenantId: tenant.tenantId,
           status: "pending",
           attempts: 0,
           createdAt: new Date().toISOString(),
         };
         const delivery = await dispatchSingleWebhook(
-          { url: body.url, secret: body.secret, headers: body.headers, disabled: false },
+          { url: body.url, secret: body.secret, headers: body.headers, disabled: false, tenantId: tenant.tenantId },
           record,
           { fetchFn, outbound: options.outbound }
         );
-        await deliveryStore.record(delivery);
-        return c.json({ data: delivery });
+        await deliveryStore.record({ ...delivery, tenantId: tenant.tenantId });
+        return c.json({ data: { ...delivery, tenantId: tenant.tenantId } });
       });
 
       // GET /webhooks/:id
       api.get("/webhooks/:id", async (c: any) => {
-        const endpoint = await endpointStore.get(c.req.param("id"));
-        if (!endpoint) return c.json({ error: "Webhook endpoint not found" }, 404);
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const endpoint = await endpointStore.get(c.req.param("id"), tenant.scope);
+        if (!endpoint || !tenantScopeMatches(tenant.scope, endpoint.tenantId)) {
+          return c.json({ error: "Webhook endpoint not found" }, 404);
+        }
         return c.json({ data: redactEndpoint(endpoint) });
       });
 
       // DELETE /webhooks/:id
       api.delete("/webhooks/:id", async (c: any) => {
-        const removed = await endpointStore.delete(c.req.param("id"));
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const endpoint = await endpointStore.get(c.req.param("id"), tenant.scope);
+        if (!endpoint || !tenantScopeMatches(tenant.scope, endpoint.tenantId)) {
+          return c.json({ error: "Webhook endpoint not found" }, 404);
+        }
+        const removed = await endpointStore.delete(c.req.param("id"), tenant.scope);
+        if (!removed) return c.json({ error: "Webhook endpoint not found" }, 404);
         return c.json({ success: removed });
       });
     },

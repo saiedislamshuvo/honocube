@@ -36,7 +36,7 @@ describe("asynchronous automation persistence ports (issue #347)", () => {
     };
     const runStore: AutomationRunStore = {
       record: async (result) => { await delayed(undefined); runs.push(result); },
-      list: async (limit) => delayed(limit ? runs.slice(0, limit) : runs),
+      list: async (_scope, limit) => delayed(limit ? runs.slice(0, limit) : runs),
       clear: async () => { await delayed(undefined); runs.length = 0; },
     };
     const engine = createAutomationEngine({ ruleStore, runStore, initialRules: [rule] });

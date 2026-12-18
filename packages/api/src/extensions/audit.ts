@@ -156,14 +156,25 @@ export function createAuditSeams(globalConfig: any, config: any) {
 
   // Write-validation seam (RFC 0003 Phase 3.3): plugins validate payloads
   // before the write; a `{ valid: false }` result rejects with 422.
-  const runWriteValidation = async (data: any, action: string) => {
+  const runWriteValidation = async (
+    data: any,
+    action: string,
+    context?: { tenantId?: string | null; appContext?: any }
+  ) => {
     const all = new Set<Plugin>([
       ...((globalConfig?.plugins as Plugin[] | undefined) ?? []),
       ...(((config as any).plugins as Plugin[] | undefined) ?? []),
     ]);
     for (const plugin of all) {
       if (typeof plugin.validateWrite !== "function") continue;
-      const res = await plugin.validateWrite(data, { resource: config.name, action });
+      const res = await plugin.validateWrite(data, {
+        resource: config.name,
+        action,
+        // Tenant the write belongs to (C4), so tenant-scoped validators
+        // (custom-fields) never apply another tenant's definitions.
+        tenantId: context?.tenantId ?? null,
+        appContext: context?.appContext,
+      });
       if (res && res.valid === false) {
         throw new ApiError(
           422,

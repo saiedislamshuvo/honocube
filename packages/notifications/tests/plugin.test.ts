@@ -1,3 +1,4 @@
+import { SYSTEM_TENANT_SCOPE } from "@honocube/contracts";
 import { describe, it, expect, vi } from "vitest";
 import { z } from "zod";
 import { createApp, createEventBus } from "@honocube/api";
@@ -40,13 +41,13 @@ describe("createNotificationsPlugin — engine, routes, channels (Issue #242)", 
     });
 
     await new Promise((r) => setTimeout(r, 10));
-    expect(store.list()).toHaveLength(1);
+    expect(store.list(SYSTEM_TENANT_SCOPE)).toHaveLength(1);
     expect(slackSender).toHaveBeenCalledTimes(1);
     expect(engine.getDispatchedHistory()).toHaveLength(2);
     // Non-matching event is ignored
     eventBus.publish({ type: "create", resource: "orders", data: { id: 10, total: 5 } });
     await new Promise((r) => setTimeout(r, 10));
-    expect(store.list()).toHaveLength(1);
+    expect(store.list(SYSTEM_TENANT_SCOPE)).toHaveLength(1);
   });
 
   it("serves /notifications and /notification-rules admin routes", async () => {
@@ -54,7 +55,7 @@ describe("createNotificationsPlugin — engine, routes, channels (Issue #242)", 
     const app = createApp({
       adapter: {} as any,
       eventBus,
-      plugins: [createNotificationsPlugin({ public: true, initialRules: [rule] })],
+      plugins: [createNotificationsPlugin({ public: true, tenancy: { mode: "single" }, initialRules: [rule] })],
     });
     const api = app.defineApi({});
 
@@ -125,7 +126,7 @@ describe("createNotificationsPlugin — engine, routes, channels (Issue #242)", 
   it("guards every route with the plugin authorize hook", async () => {
     const app = createApp({
       adapter: {} as any,
-      plugins: [createNotificationsPlugin({ public: true, authorize: async () => false })],
+      plugins: [createNotificationsPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => false })],
     });
     const api = app.defineApi({});
     expect((await api.request("/notifications")).status).toBe(403);

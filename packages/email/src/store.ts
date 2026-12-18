@@ -3,13 +3,17 @@
  * (RFC 0002 §3.1 — no schema is imposed; `./schema/*` defines the row shape.)
  */
 
-import type { EmailTemplate } from "@honocube/contracts";
+import type { EmailTemplate, PluginTenantScope } from "@honocube/contracts";
+import { tenantScopeMatches, assertTenantCreateAllowed } from "@honocube/contracts";
 
 export interface EmailTemplateStore {
-  list(filter?: { category?: string; locale?: string }): EmailTemplate[] | Promise<EmailTemplate[]>;
-  get(id: string): (EmailTemplate | undefined) | Promise<EmailTemplate | undefined>;
-  upsert(template: EmailTemplate): EmailTemplate | Promise<EmailTemplate>;
-  delete(id: string): boolean | Promise<boolean>;
+  // Every operation takes an explicit tenant scope (C4): another
+  // tenant's template reads as absent (render/send 404), upserting
+  // over another tenant's id throws 409, delete is scoped.
+  list(scope: PluginTenantScope, filter?: { category?: string; locale?: string }): EmailTemplate[] | Promise<EmailTemplate[]>;
+  get(id: string, scope: PluginTenantScope): (EmailTemplate | undefined) | Promise<EmailTemplate | undefined>;
+  upsert(template: EmailTemplate, scope?: PluginTenantScope): EmailTemplate | Promise<EmailTemplate>;
+  delete(id: string, scope: PluginTenantScope): boolean | Promise<boolean>;
 }
 
 export function createMemoryEmailTemplateStore(
@@ -19,20 +23,32 @@ export function createMemoryEmailTemplateStore(
   for (const t of initial) templates.set(t.id, { ...t });
 
   return {
-    list(filter) {
-      let items = Array.from(templates.values());
+    list(scope, filter) {
+      let items = Array.from(templates.values()).filter((t) =>
+        tenantScopeMatches(scope, t.tenantId)
+      );
       if (filter?.category) items = items.filter((t) => t.category === filter.category);
+      if (filter?.locale) items = items.filter((t) => t.locale === filter.locale);
       return items;
     },
-    get(id) {
-      return templates.get(id);
+    get(id, scope) {
+      const item = templates.get(id);
+      return item && tenantScopeMatches(scope, item.tenantId) ? item : undefined;
     },
-    upsert(template) {
-      const item: EmailTemplate = { ...template, updatedAt: Date.now() };
+    upsert(template, scope) {
+      const existing = templates.get(template.id);
+      assertTenantCreateAllowed(existing?.tenantId, Boolean(existing), template.tenantId, scope);
+      const item: EmailTemplate = {
+        ...template,
+        createdAt: template.createdAt ?? existing?.createdAt ?? Date.now(),
+        updatedAt: Date.now(),
+      };
       templates.set(item.id, item);
       return item;
     },
-    delete(id) {
+    delete(id, scope) {
+      const existing = templates.get(id);
+      if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return false;
       return templates.delete(id);
     },
   };

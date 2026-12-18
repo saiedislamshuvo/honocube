@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   action TEXT NOT NULL,
   actor_id TEXT,
   impersonator_id TEXT,
+  source TEXT,
   tenant_id TEXT,
   diff TEXT,
   old_data TEXT,

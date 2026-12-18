@@ -2,6 +2,8 @@
  * Audit trail contracts — the manager implementation lives in `@honocube/api`.
  */
 
+import type { PluginTenantScope } from "./plugin-tenant.js";
+
 export interface AuditFieldDiff {
   field: string;
   from: unknown;
@@ -25,6 +27,12 @@ export interface AuditEntry<_AppContext = any> {
   actorId?: string | number | null;
   impersonatorId?: string | number | null;
   tenantId?: string | number | null;
+  /**
+   * Where the entry came from: `"kernel"` for mutation-seam entries,
+   * `"manual"` for entries created through the plugin's manual-entry
+   * route (actor/tenant server-forced, C4). Absent on legacy rows.
+   */
+  source?: "kernel" | "manual" | (string & {});
   diff?: AuditFieldDiff[];
   oldData?: Record<string, unknown> | null;
   newData?: Record<string, unknown> | null;
@@ -57,8 +65,11 @@ export interface AuditManager {
       timestamp?: string;
     }
   ) => AuditEntry;
-  getEntries: (filter?: AuditQueryFilter) => AuditEntry[];
-  getEntry: (id: string | number) => AuditEntry | undefined;
-  getRecordTrail: (resource: string, recordId: string | number) => AuditEntry[];
-  clear: () => void;
+  // Every read/clear takes an explicit tenant scope (C4) — there is no
+  // implicit all-tenants listing. Trusted operator code passes
+  // SYSTEM_TENANT_SCOPE explicitly.
+  getEntries: (scope: PluginTenantScope, filter?: AuditQueryFilter) => AuditEntry[];
+  getEntry: (id: string | number, scope: PluginTenantScope) => AuditEntry | undefined;
+  getRecordTrail: (resource: string, recordId: string | number, scope: PluginTenantScope) => AuditEntry[];
+  clear: (scope: PluginTenantScope) => void;
 }

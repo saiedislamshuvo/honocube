@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { SYSTEM_TENANT_SCOPE } from "@honocube/contracts";
 import { sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { createMemoryAuditLogStore, type AuditLogStore } from "../src/store.js";
 import { createDrizzleAuditLogStore } from "../src/drizzle.js";
@@ -21,14 +22,14 @@ describe("AuditLogStore consumer modes (RFC 0002 §3.3)", () => {
     store.record(entry({ id: "a2", action: "update", diff: [{ field: "price", from: 1, to: 2 }] }));
     store.record(entry({ id: "a3", resource: "users", recordId: "9" }));
 
-    expect(store.getEntries()).toHaveLength(3);
-    expect(store.getEntries({ resource: "posts" })).toHaveLength(2);
-    expect(store.getEntries({ action: "update" })).toHaveLength(1);
-    expect(store.getEntry("a2")?.diff).toEqual([{ field: "price", from: 1, to: 2 }]);
-    expect(store.getRecordTrail("users", "9")).toHaveLength(1);
+    expect(store.getEntries(SYSTEM_TENANT_SCOPE)).toHaveLength(3);
+    expect(store.getEntries(SYSTEM_TENANT_SCOPE, { resource: "posts" })).toHaveLength(2);
+    expect(store.getEntries(SYSTEM_TENANT_SCOPE, { action: "update" })).toHaveLength(1);
+    expect(store.getEntry("a2", SYSTEM_TENANT_SCOPE)?.diff).toEqual([{ field: "price", from: 1, to: 2 }]);
+    expect(store.getRecordTrail("users", "9", SYSTEM_TENANT_SCOPE)).toHaveLength(1);
 
-    store.clear();
-    expect(store.getEntries()).toHaveLength(0);
+    store.clear(SYSTEM_TENANT_SCOPE);
+    expect(store.getEntries(SYSTEM_TENANT_SCOPE)).toHaveLength(0);
   });
 
   it("mode 2: drizzle store over the declared schema", async () => {
@@ -36,7 +37,7 @@ describe("AuditLogStore consumer modes (RFC 0002 §3.3)", () => {
     const table = declareAuditTable();
     await client.execute(`CREATE TABLE audit_logs (
       id TEXT PRIMARY KEY, resource TEXT NOT NULL, record_id TEXT NOT NULL,
-      action TEXT NOT NULL, actor_id TEXT, impersonator_id TEXT, tenant_id TEXT,
+      action TEXT NOT NULL, actor_id TEXT, impersonator_id TEXT, source TEXT, tenant_id TEXT,
       diff TEXT, old_data TEXT, new_data TEXT, metadata TEXT, ip TEXT,
       user_agent TEXT, timestamp TEXT NOT NULL
     )`);
@@ -54,22 +55,22 @@ describe("AuditLogStore consumer modes (RFC 0002 §3.3)", () => {
     );
     await store.record(entry({ id: "d2", action: "delete" }));
 
-    const all = await store.getEntries();
+    const all = await store.getEntries(SYSTEM_TENANT_SCOPE);
     expect(all).toHaveLength(2);
-    const first = await store.getEntry("d1");
+    const first = await store.getEntry("d1", SYSTEM_TENANT_SCOPE);
     expect(first?.actorId).toBe("u9");
     expect(first?.diff).toEqual([{ field: "title", from: "a", to: "b" }]);
     expect(first?.newData).toEqual({ title: "b" });
-    expect(await store.getRecordTrail("posts", "1")).toHaveLength(2);
-    await store.clear();
-    expect(await store.getEntries()).toHaveLength(0);
+    expect(await store.getRecordTrail("posts", "1", SYSTEM_TENANT_SCOPE)).toHaveLength(2);
+    await store.clear(SYSTEM_TENANT_SCOPE);
+    expect(await store.getEntries(SYSTEM_TENANT_SCOPE)).toHaveLength(0);
   });
 
   it("mode 3: bring-your-own table (same property shape as declareAuditTable)", async () => {
     const { db, client } = await createTestDb();
     await client.execute(`CREATE TABLE legacy_audit (
       id TEXT PRIMARY KEY, resource TEXT NOT NULL, record_id TEXT NOT NULL,
-      action TEXT NOT NULL, actor_id TEXT, impersonator_id TEXT, tenant_id TEXT,
+      action TEXT NOT NULL, actor_id TEXT, impersonator_id TEXT, source TEXT, tenant_id TEXT,
       diff TEXT, old_data TEXT, new_data TEXT, metadata TEXT, ip TEXT,
       user_agent TEXT, timestamp TEXT NOT NULL
     )`);
@@ -95,7 +96,7 @@ describe("AuditLogStore consumer modes (RFC 0002 §3.3)", () => {
 
     const store = createDrizzleAuditLogStore({ db, table: legacyTable });
     await store.record(entry({ id: "l1" }));
-    expect(await store.getEntries()).toHaveLength(1);
+    expect(await store.getEntries(SYSTEM_TENANT_SCOPE)).toHaveLength(1);
   });
 
   it("mode 4: custom port implementation", async () => {
@@ -120,7 +121,7 @@ describe("AuditLogStore consumer modes (RFC 0002 §3.3)", () => {
     };
 
     custom.record(entry({ id: "x1" }));
-    expect(custom.getEntries()).toHaveLength(1);
-    expect((await custom.getEntry("x1"))?.id).toBe("x1");
+    expect(custom.getEntries(SYSTEM_TENANT_SCOPE)).toHaveLength(1);
+    expect((await custom.getEntry("x1", SYSTEM_TENANT_SCOPE))?.id).toBe("x1");
   });
 });

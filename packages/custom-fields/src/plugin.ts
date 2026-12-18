@@ -9,9 +9,19 @@ import type {
   Plugin,
   PluginContext,
   CustomFieldDefinition,
+  PluginAuthorizeContext,
+  PluginTenancyOptions,
 } from "@honocube/contracts";
-import { guardPluginApp } from "@honocube/contracts";
-import { validateCustomFields } from "@honocube/contracts";
+import {
+  guardPluginApp,
+  validateCustomFields,
+  requireTenant,
+  tenantScopeMatches,
+  scopeForEventTenant,
+  singleTenantScope,
+  SYSTEM_TENANT_SCOPE,
+  isPluginTenantConflictError,
+} from "@honocube/contracts";
 import type { CustomFieldDefStore } from "./store.js";
 import { createMemoryCustomFieldDefStore } from "./store.js";
 
@@ -21,23 +31,32 @@ export interface CustomFieldsPluginOptions {
   /** Seed definitions at boot (registered into the store). */
   definitions?: CustomFieldDefinition[];
   /** Guards every /custom-fields route. */
-  authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
+  authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
+  /** Tenant isolation (C4); default multi, `{mode:"single"}` opts out. */
+  tenancy?: PluginTenancyOptions;
   /** Explicitly serve admin routes without authorization. Default: false (fail-closed). */
   public?: boolean;
 }
 
-/** Tenant scope comes from resolved request context only — never query/body. */
-const resolvedTenantId = (c: any): string | undefined => {
-  const appContext = c.get?.("appContext") || {};
-  const value =
-    c.get?.("tenantId") ?? appContext.tenantId ?? appContext.tenant?.id ?? appContext.user?.tenantId;
-  return value != null ? String(value) : undefined;
-};
-
 export function createCustomFieldsPlugin(
   options: CustomFieldsPluginOptions = {}
 ): Plugin {
-  const store = options.store ?? createMemoryCustomFieldDefStore(options.definitions ?? []);
+  if (options.tenancy?.mode !== "single") {
+    for (const def of options.definitions ?? []) {
+      if (!def.tenantId) {
+        throw new Error(
+          `Initial custom field definition "${def.id}" has no tenantId. ` +
+            'Set tenantId per definition, or opt into single-tenant mode with tenancy: { mode: "single" }.'
+        );
+      }
+    }
+  }
+  const definitions = (options.definitions ?? []).map((def) =>
+    !def.tenantId && options.tenancy?.mode === "single"
+      ? { ...def, tenantId: singleTenantScope(options.tenancy).tenantId }
+      : def
+  );
+  const store = options.store ?? createMemoryCustomFieldDefStore(definitions);
 
   const authorization = { authorize: options.authorize, public: options.public, message: "Unauthorized to manage custom fields." };
 
@@ -49,9 +68,30 @@ export function createCustomFieldsPlugin(
     authorization,
 
     async validateWrite(data, ctx) {
+      // Tenant-scoped (C4): only the writing tenant's definitions apply.
+      // The kernel passes ctx.tenantId; in single mode an unstamped
+      // write maps to the bucket. Unresolved in multi mode fails closed
+      // when definitions exist, rather than applying another tenant's
+      // (or global) definitions to the write.
+      const scope = scopeForEventTenant(ctx.tenantId, options.tenancy);
+      if (!scope) {
+        const anyDefs = await store.list(SYSTEM_TENANT_SCOPE, ctx.resource);
+        if (anyDefs.length > 0) {
+          return {
+            valid: false,
+            errors: {
+              _tenant:
+                "tenant must be resolved to validate custom fields; refusing to apply another tenant's definitions.",
+            },
+          };
+        }
+        return { valid: true };
+      }
       // Only check keys present in the payload — partial updates must not
       // fail on untouched required fields.
-      const defs = await store.list(ctx.resource);
+      const defs = (await store.list(scope, ctx.resource)).filter((d) =>
+        tenantScopeMatches(scope, d.tenantId)
+      );
       if (!defs.length) return { valid: true };
       const provided = Object.fromEntries(
         Object.entries(data ?? {}).filter(([, v]) => v !== undefined)
@@ -66,42 +106,83 @@ export function createCustomFieldsPlugin(
       const api = guardPluginApp(ctx.app, authorization, "custom-fields");
 
 
+      // Every route: requireTenant first (403 unresolved), then scoped
+      // store ops; another tenant's definition is 404, id reuse 409,
+      // update cannot re-stamp tenant (C4).
+
       api.get("/custom-fields", async (c: any) => {
-        const items = await store.list(c.req.query("collection"), resolvedTenantId(c));
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const items = (await store.list(tenant.scope, c.req.query("collection"))).filter((d) =>
+          tenantScopeMatches(tenant.scope, d.tenantId)
+        );
         return c.json({ data: items, total: items.length });
       });
 
       api.post("/custom-fields", async (c: any) => {
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
         if (!body.collection || !body.name || !body.label || !body.type) {
           return c.json({ error: "collection, name, label and type are required" }, 400);
         }
-        const created = await store.create({ ...body, tenantId: resolvedTenantId(c) });
-        return c.json({ data: created }, 201);
+        const { tenantId: _bodyTenant, ...rest } = body;
+        if (rest.id && (await store.get(rest.id, tenant.scope))) {
+          return c.json({ error: "Custom field id already exists", code: "TENANT_ID_CONFLICT" }, 409);
+        }
+        try {
+          const created = await store.create({ ...rest, tenantId: tenant.tenantId }, tenant.scope);
+          return c.json({ data: created }, 201);
+        } catch (error: any) {
+          if (isPluginTenantConflictError(error)) {
+            return c.json({ error: error.message, code: error.code }, 409);
+          }
+          throw error;
+        }
       });
 
       api.get("/custom-fields/:id", async (c: any) => {
-        const item = await store.get(c.req.param("id"));
-        if (!item) return c.json({ error: "Custom field not found" }, 404);
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const item = await store.get(c.req.param("id"), tenant.scope);
+        if (!item || !tenantScopeMatches(tenant.scope, item.tenantId)) {
+          return c.json({ error: "Custom field not found" }, 404);
+        }
         return c.json({ data: item });
       });
 
       api.put("/custom-fields/:id", async (c: any) => {
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
-        const updated = await store.update(c.req.param("id"), { ...body, tenantId: resolvedTenantId(c) });
-        if (!updated) return c.json({ error: "Custom field not found" }, 404);
+        const { tenantId: _bodyTenant, ...rest } = body ?? {};
+        const updated = await store.update(c.req.param("id"), rest, tenant.scope);
+        if (!updated || !tenantScopeMatches(tenant.scope, updated.tenantId)) {
+          return c.json({ error: "Custom field not found" }, 404);
+        }
         return c.json({ data: updated });
       });
 
       api.delete("/custom-fields/:id", async (c: any) => {
-        const removed = await store.delete(c.req.param("id"));
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const existing = await store.get(c.req.param("id"), tenant.scope);
+        if (!existing || !tenantScopeMatches(tenant.scope, existing.tenantId)) {
+          return c.json({ error: "Custom field not found" }, 404);
+        }
+        const removed = await store.delete(c.req.param("id"), tenant.scope);
+        if (!removed) return c.json({ error: "Custom field not found" }, 404);
         return c.json({ success: removed });
       });
 
       api.post("/custom-fields/validate", async (c: any) => {
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
         const values = body.values || {};
-        const defs = body.definitions ?? (await store.list(body.collection, resolvedTenantId(c)));
+        const defs = body.definitions ?? (await store.list(tenant.scope, body.collection)).filter(
+          (d: CustomFieldDefinition) => tenantScopeMatches(tenant.scope, d.tenantId)
+        );
         return c.json(validateCustomFields(defs, values));
       });
     },

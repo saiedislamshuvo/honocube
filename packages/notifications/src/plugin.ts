@@ -11,8 +11,16 @@ import type {
   PluginContext,
   NotificationRule,
   InAppNotification,
+  PluginAuthorizeContext,
+  PluginTenancyOptions,
 } from "@honocube/contracts";
-import { guardPluginApp } from "@honocube/contracts";
+import {
+  guardPluginApp,
+  requireTenant,
+  tenantScopeMatches,
+  isPluginTenantConflictError,
+  singleTenantScope,
+} from "@honocube/contracts";
 import {
   createNotificationEngine,
   createNotificationStore,
@@ -29,24 +37,28 @@ export interface NotificationsPluginOptions {
   /** Channel adapters — keyed by channel type ("email", "slack", …). */
   channelSenders?: Record<string, ChannelHandler>;
   /** Guards every /notifications and /notification-rules route. */
-  authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
+  authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
+  /** Tenant isolation (C4); default multi, `{mode:"single"}` opts out. */
+  tenancy?: PluginTenancyOptions;
   /** Explicitly serve admin routes without authorization. Default: false (fail-closed). */
   public?: boolean;
   /** Cap for the in-memory dispatch history. */
   maxHistorySize?: number;
 }
 
-/** Tenant scope comes from resolved request context only — never query/body. */
-const resolvedTenantId = (c: any): string | undefined => {
-  const appContext = c.get?.("appContext") || {};
-  const value =
-    c.get?.("tenantId") ?? appContext.tenantId ?? appContext.tenant?.id ?? appContext.user?.tenantId;
-  return value != null ? String(value) : undefined;
-};
-
 export function createNotificationsPlugin(
   options: NotificationsPluginOptions = {}
 ): Plugin {
+  if (options.tenancy?.mode !== "single") {
+    for (const rule of options.initialRules ?? []) {
+      if (!rule.tenantId) {
+        throw new Error(
+          `Initial notification rule "${rule.id}" has no tenantId. ` +
+            'Set tenantId per rule, or opt into single-tenant mode with tenancy: { mode: "single" }.'
+        );
+      }
+    }
+  }
   let engine: NotificationEngine | undefined;
 
   const authorization = { authorize: options.authorize, public: options.public, message: "Unauthorized to manage notifications." };
@@ -60,62 +72,116 @@ export function createNotificationsPlugin(
 
     register(ctx: PluginContext) {
       // The engine subscribes to ctx.eventBus itself — one dispatch path.
+      const initialRules = (options.initialRules ?? []).map((rule) =>
+        !rule.tenantId && options.tenancy?.mode === "single"
+          ? { ...rule, tenantId: singleTenantScope(options.tenancy).tenantId }
+          : rule
+      );
       engine = createNotificationEngine({
         eventBus: ctx.eventBus,
         store: options.store ?? createNotificationStore(),
-        ruleStore: options.ruleStore ?? createMemoryNotificationRuleStore(options.initialRules),
+        ruleStore: options.ruleStore ?? createMemoryNotificationRuleStore(initialRules),
+        initialRules: options.ruleStore ? initialRules : undefined,
         channelHandlers: options.channelSenders,
         maxHistorySize: options.maxHistorySize,
+        tenancy: options.tenancy,
       });
       (ctx.app as any).notificationEngine = engine;
 
       const api = guardPluginApp(ctx.app, authorization, "notifications");
 
+      // Every route: requireTenant first (403 unresolved), then scoped
+      // store/engine ops; another tenant's object is 404, id reuse 409,
+      // mark-all-read touches only the caller's tenant (C4).
+
       api.get("/notifications", async (c: any) => {
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
         const readParam = c.req.query("read");
         const read = readParam !== undefined ? readParam === "true" : undefined;
-        const tenantId = resolvedTenantId(c);
         const limit = c.req.query("limit") ? Number(c.req.query("limit")) : 50;
-        const items = await engine!.store.list({ read, tenantId, limit });
-        const unreadCount = (await engine!.store.list({ read: false, tenantId })).length;
+        const items = (await engine!.store.list(tenant.scope, { read, limit })).filter((n) =>
+          tenantScopeMatches(tenant.scope, n.tenantId)
+        );
+        const unreadCount = (await engine!.store.list(tenant.scope, { read: false })).filter(
+          (n) => tenantScopeMatches(tenant.scope, n.tenantId)
+        ).length;
         return c.json({ data: items, total: items.length, unreadCount });
       });
 
       api.post("/notifications/mark-all-read", async (c: any) => {
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
         await c.req.json().catch(() => ({}));
-        const count = await engine!.store.markAllAsRead(resolvedTenantId(c));
+        const count = await engine!.store.markAllAsRead(tenant.scope);
         return c.json({ success: true, updated: count });
       });
 
       api.delete("/notifications/:id", async (c: any) => {
-        const removed = await engine!.store.delete(c.req.param("id"));
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const existing = await engine!.store.get(c.req.param("id"), tenant.scope);
+        if (!existing || !tenantScopeMatches(tenant.scope, existing.tenantId)) {
+          return c.json({ error: "Notification not found" }, 404);
+        }
+        const removed = await engine!.store.delete(c.req.param("id"), tenant.scope);
+        if (!removed) return c.json({ error: "Notification not found" }, 404);
         return c.json({ success: removed });
       });
 
       api.get("/notification-rules", async (c: any) => {
-        const rules = await engine!.getRules(c.req.query("resource"));
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const rules = await engine!.getRules(c.req.query("resource"), tenant.scope);
         return c.json({ data: rules, total: rules.length });
       });
 
       api.post("/notification-rules", async (c: any) => {
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
-        const rule = await engine!.addRule({ enabled: true, ...body, tenantId: resolvedTenantId(c) });
-        return c.json({ data: rule }, 201);
+        const { tenantId: _bodyTenant, ...rest } = body ?? {};
+        if (rest.id && (await engine!.getRule(rest.id, tenant.scope))) {
+          return c.json({ error: "Notification rule id already exists", code: "TENANT_ID_CONFLICT" }, 409);
+        }
+        try {
+          const rule = await engine!.addRule(
+            { enabled: true, ...rest, tenantId: tenant.tenantId },
+            tenant.scope
+          );
+          return c.json({ data: rule }, 201);
+        } catch (error: any) {
+          if (isPluginTenantConflictError(error)) {
+            return c.json({ error: error.message, code: error.code }, 409);
+          }
+          throw error;
+        }
       });
 
       api.put("/notification-rules/:id", async (c: any) => {
-        const updated = await engine!.updateRule(c.req.param("id"), { ...(await c.req.json()), tenantId: resolvedTenantId(c) });
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const { tenantId: _bodyTenant, ...rest } = (await c.req.json()) ?? {};
+        const updated = await engine!.updateRule(c.req.param("id"), rest, tenant.scope);
         if (!updated) return c.json({ error: "Rule not found" }, 404);
         return c.json({ data: updated });
       });
 
       api.delete("/notification-rules/:id", async (c: any) => {
-        return c.json({ success: await engine!.removeRule(c.req.param("id")) });
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const removed = await engine!.removeRule(c.req.param("id"), tenant.scope);
+        if (!removed) return c.json({ error: "Rule not found" }, 404);
+        return c.json({ success: removed });
       });
 
       api.post("/notification-rules/test", async (c: any) => {
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
-        return c.json(engine!.testRule(body.rule, body.mockEvent || {}));
+        return c.json(
+          engine!.testRule({ ...body.rule, tenantId: tenant.tenantId }, body.mockEvent || {})
+        );
       });
     },
   };

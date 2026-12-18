@@ -4,8 +4,21 @@
  * and parsed on read so the adapter behaves identically across dialects.
  */
 
-import { eq } from "drizzle-orm";
-import type { CustomFieldDefinition } from "@honocube/contracts";
+import { eq, and, or, isNull } from "drizzle-orm";
+import type { CustomFieldDefinition, PluginTenantScope } from "@honocube/contracts";
+import {
+  tenantScopeMatches,
+  tenantScopeCondition,
+  assertTenantCreateAllowed,
+  assertTenantImmutable,
+} from "@honocube/contracts";
+
+const tenantCond = (scope: PluginTenantScope, column: any) =>
+  column ? tenantScopeCondition(scope, column, { eq, or, isNull }) : undefined;
+const andAll = (conds: any[]) => {
+  const present = conds.filter(Boolean);
+  return present.length === 0 ? undefined : present.length === 1 ? present[0] : and(...present);
+};
 import type { CustomFieldDefStore } from "./store.js";
 
 function de(value: unknown): any {
@@ -56,42 +69,64 @@ export function createDrizzleCustomFieldDefStore(options: {
     tenantId: r.tenantId ?? undefined,
   });
 
+  const getRaw = async (id: string) => {
+    const rows = await db.select().from(table).where(eq(table.id, id)).limit(1);
+    return rows.length > 0 ? fromRow(rows[0]) : undefined;
+  };
   return {
-    async list(collection, tenantId) {
-      const rows = await db.select().from(table);
-      let items = rows.map(fromRow);
+    async list(scope, collection) {
+      let query = db.select().from(table).$dynamic();
+      const cond = tenantCond(scope, table.tenantId);
+      if (cond) query = query.where(cond);
+      const rows = await query;
+      let items = rows.map(fromRow).filter((d: CustomFieldDefinition) =>
+        tenantScopeMatches(scope, d.tenantId)
+      );
       if (collection) items = items.filter((d: CustomFieldDefinition) => d.collection === collection);
-      if (tenantId) items = items.filter((d: CustomFieldDefinition) => !d.tenantId || d.tenantId === tenantId);
       items.sort((a: CustomFieldDefinition, b: CustomFieldDefinition) => (a.position ?? 0) - (b.position ?? 0));
       return items;
     },
-    async get(id) {
-      const rows = await db.select().from(table).where(eq(table.id, id)).limit(1);
-      return rows.length > 0 ? fromRow(rows[0]) : undefined;
+    async get(id, scope) {
+      const rows = await db
+        .select()
+        .from(table)
+        .where(andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]))
+        .limit(1);
+      const item = rows.length > 0 ? fromRow(rows[0]) : undefined;
+      return item && tenantScopeMatches(scope, item.tenantId) ? item : undefined;
     },
-    async create(definition) {
+    async create(definition, scope) {
       const item: CustomFieldDefinition = {
         ...definition,
         id: definition.id || `cf_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       };
-      await db.insert(table).values(toRow(item));
+      const existing = await getRaw(item.id);
+      assertTenantCreateAllowed(existing?.tenantId, Boolean(existing), item.tenantId, scope);
+      if (existing) await db.update(table).set(toRow(item)).where(eq(table.id, item.id));
+      else await db.insert(table).values(toRow(item));
       return item;
     },
-    async update(id, updates) {
-      const rows = await db.select().from(table).where(eq(table.id, id)).limit(1);
-      if (rows.length === 0) return undefined;
-      const updated = { ...fromRow(rows[0]), ...updates, id };
-      await db.update(table).set(toRow(updated)).where(eq(table.id, id));
+    async update(id, updates, scope) {
+      const existing = await getRaw(id);
+      if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return undefined;
+      assertTenantImmutable(existing.tenantId, updates.tenantId);
+      const updated = { ...existing, ...updates, id, tenantId: existing.tenantId };
+      await db
+        .update(table)
+        .set(toRow(updated))
+        .where(andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]));
       return updated;
     },
-    async delete(id) {
-      const rows = await db.select().from(table).where(eq(table.id, id)).limit(1);
-      if (rows.length === 0) return false;
-      await db.delete(table).where(eq(table.id, id));
+    async delete(id, scope) {
+      const existing = await getRaw(id);
+      if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return false;
+      await db.delete(table).where(andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]));
       return true;
     },
-    async clear() {
-      await db.delete(table);
+    async clear(scope) {
+      const cond = tenantCond(scope, table.tenantId);
+      if (cond) await db.delete(table).where(cond);
+      else if (scope.mode === "system") await db.delete(table);
     },
   };
 }

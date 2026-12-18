@@ -206,7 +206,26 @@ export function createWritePipeline(deps: any) {
 
     // 2. FLAC sanitize (per row) + plugin write-validation seam.
     let data = await sanitizeWritePayload({ ...unit.data }, ctx.appContext, unit.existing);
-    await runWriteValidation(data, unit.kind);
+    const validationTenancy = unitTenancy(ctx, unit);
+    const tenantField = validationTenancy?.tenantField ?? "tenantId";
+    const validationTenantRaw =
+      unit.tenantOverride ??
+      unit.existing?.[tenantField] ??
+      data[tenantField] ??
+      (Array.isArray(validationTenancy?.tenantVal)
+        ? validationTenancy.tenantVal.length === 1
+          ? validationTenancy.tenantVal[0]
+          : undefined
+        : validationTenancy?.tenantVal) ??
+      ctx.appContext?.tenantId ??
+      ctx.appContext?.user?.tenantId;
+    await runWriteValidation(data, unit.kind, {
+      tenantId:
+        validationTenantRaw === undefined || validationTenantRaw === null || validationTenantRaw === ""
+          ? null
+          : String(validationTenantRaw),
+      appContext: ctx.appContext,
+    });
 
     // 3. Workflow.
     unit.workflow = undefined;

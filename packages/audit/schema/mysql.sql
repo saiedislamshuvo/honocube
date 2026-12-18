@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   action VARCHAR(32) NOT NULL,
   actor_id VARCHAR(64),
   impersonator_id VARCHAR(64),
+  source VARCHAR(32),
   tenant_id VARCHAR(64),
   diff JSON,
   old_data JSON,

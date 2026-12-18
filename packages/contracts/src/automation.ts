@@ -6,6 +6,7 @@
 import type { RealtimeEvent } from "./realtime.js";
 import type { ConditionOperator } from "./notifications.js";
 import type { OutboundUrlOptions } from "./outbound-url.js";
+import type { PluginTenantScope, PluginTenancyOptions } from "./plugin-tenant.js";
 
 export type AutomationTriggerEvent =
   | "create"
@@ -92,7 +93,8 @@ export interface AutomationEngineOptions {
    */
   recordCreator?: (
     collection: string,
-    data: Record<string, unknown>
+    data: Record<string, unknown>,
+    context?: { tenantId?: string; rule: AutomationRule }
   ) => Promise<any> | any;
   /**
    * Fetch implementation for the default `webhook_post` action.
@@ -106,17 +108,27 @@ export interface AutomationEngineOptions {
    * response-body cap). Rule authors cannot widen it via action options.
    */
   outbound?: OutboundUrlOptions;
+  /**
+   * Tenant isolation mode (C4/H7). Default multi: a rule fires only for
+   * events whose tenant equals the rule's tenant. `{ mode: "single" }`
+   * maps tenant-less events to the single bucket.
+   */
+  tenancy?: PluginTenancyOptions;
 }
 
 export interface AutomationEngine {
-  addRule(rule: AutomationRule): AutomationRule | Promise<AutomationRule>;
-  getRules(resource?: string): AutomationRule[] | Promise<AutomationRule[]>;
-  getRule(id: string): (AutomationRule | undefined) | Promise<AutomationRule | undefined>;
-  updateRule(id: string, updates: Partial<AutomationRule>): (AutomationRule | undefined) | Promise<AutomationRule | undefined>;
-  removeRule(id: string): boolean | Promise<boolean>;
+  // Scope arguments are optional on this trusted in-process facade:
+  // omitted means the explicit system scope (operator code). Plugin
+  // routes always pass the caller's tenant scope, so a tenant admin can
+  // never read/update/delete another tenant's rule.
+  addRule(rule: AutomationRule, scope?: PluginTenantScope): AutomationRule | Promise<AutomationRule>;
+  getRules(resource?: string, scope?: PluginTenantScope): AutomationRule[] | Promise<AutomationRule[]>;
+  getRule(id: string, scope?: PluginTenantScope): (AutomationRule | undefined) | Promise<AutomationRule | undefined>;
+  updateRule(id: string, updates: Partial<AutomationRule>, scope?: PluginTenantScope): (AutomationRule | undefined) | Promise<AutomationRule | undefined>;
+  removeRule(id: string, scope?: PluginTenantScope): boolean | Promise<boolean>;
   registerActionHandler(type: AutomationActionType | string, handler: ActionHandler): void;
-  getExecutionLogs(limit?: number): AutomationExecutionResult[] | Promise<AutomationExecutionResult[]>;
-  clearExecutionLogs(): void | Promise<void>;
+  getExecutionLogs(limit?: number, scope?: PluginTenantScope): AutomationExecutionResult[] | Promise<AutomationExecutionResult[]>;
+  clearExecutionLogs(scope?: PluginTenantScope): void | Promise<void>;
   processEvent(event: RealtimeEvent): Promise<AutomationExecutionResult[]>;
   testRule(
     rule: AutomationRule,

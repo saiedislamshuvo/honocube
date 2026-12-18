@@ -1,4 +1,15 @@
-import { isWebhookEventMatch, validateOutboundUrl } from "@honocube/contracts";
+import {
+  isWebhookEventMatch,
+  validateOutboundUrl,
+  tenantScopeMatches,
+  tenantIdsEqual,
+  normalizeTenantScope,
+  scopeForEventTenant,
+  assertTenantCreateAllowed,
+  assertTenantImmutable,
+  SYSTEM_TENANT_SCOPE,
+} from "@honocube/contracts";
+import type { PluginTenantScope } from "@honocube/contracts";
 import {
   dispatchSingleWebhook,
   toWebhookEndpointConfig,
@@ -32,57 +43,82 @@ export function createWebhookManager(
   const fetchFn = options.fetchFn ?? globalThis.fetch;
 
   // Initialize seed endpoints. Operator configuration is validated
-  // against the egress policy at boot (fail fast, C3).
+  // against the egress policy at boot (fail fast, C3) and tenant-stamped
+  // (C4): in multi mode an unstamped endpoint is rejected — there are
+  // no global endpoints; single mode maps it to the bucket.
+  const stampTenant = (ep: WebhookEndpoint): WebhookEndpoint => {
+    if (ep.tenantId) return ep;
+    if (options.tenancy?.mode === "single") {
+      return { ...ep, tenantId: scopeForEventTenant(undefined, options.tenancy)!.tenantId };
+    }
+    throw new Error(
+      `Webhook endpoint "${ep.id}" has no tenantId. ` +
+        'Set tenantId per endpoint, or opt into single-tenant mode with tenancy: { mode: "single" }.'
+    );
+  };
   if (options.initialEndpoints) {
     for (const ep of options.initialEndpoints) {
       validateOutboundUrl(ep.url, options.outbound);
-      endpoints.set(ep.id, { ...ep });
+      const stamped = stampTenant({ ...ep });
+      endpoints.set(stamped.id, stamped);
     }
   }
 
-  const getEndpoints = (tenantId?: string): WebhookEndpoint[] => {
-    const all = Array.from(endpoints.values());
-    if (!tenantId) return all;
-    return all.filter((ep) => !ep.tenantId || ep.tenantId === tenantId);
+  // Trusted in-process facade: omitted scope = explicit system scope.
+  // Plugin routes never call the manager; they use scoped stores.
+  const getEndpoints = (scope?: PluginTenantScope | string): WebhookEndpoint[] => {
+    const normalized = normalizeTenantScope(scope) ?? SYSTEM_TENANT_SCOPE;
+    return Array.from(endpoints.values()).filter((ep) =>
+      tenantScopeMatches(normalized, ep.tenantId)
+    );
   };
 
-  const getEndpoint = (id: string): WebhookEndpoint | undefined => {
-    return endpoints.get(id);
+  const getEndpoint = (id: string, scope: PluginTenantScope = SYSTEM_TENANT_SCOPE): WebhookEndpoint | undefined => {
+    const endpoint = endpoints.get(id);
+    return endpoint && tenantScopeMatches(scope, endpoint.tenantId) ? endpoint : undefined;
   };
 
   const registerEndpoint = (endpoint: WebhookEndpoint): WebhookEndpoint => {
     validateOutboundUrl(endpoint.url, options.outbound);
-    const item: WebhookEndpoint = {
+    const item: WebhookEndpoint = stampTenant({
       ...endpoint,
       id: endpoint.id || `wh_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       events: endpoint.events?.length ? endpoint.events : ["*"],
       enabled: endpoint.enabled !== false,
       createdAt: endpoint.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-    };
+    });
+    const existing = endpoints.get(item.id);
+    assertTenantCreateAllowed(existing?.tenantId, Boolean(existing), item.tenantId);
+    if (existing) item.createdAt = existing.createdAt ?? item.createdAt;
     endpoints.set(item.id, item);
     return item;
   };
 
   const updateEndpoint = (
     id: string,
-    updates: Partial<WebhookEndpoint>
+    updates: Partial<WebhookEndpoint>,
+    scope: PluginTenantScope = SYSTEM_TENANT_SCOPE
   ): WebhookEndpoint | undefined => {
     const existing = endpoints.get(id);
-    if (!existing) return undefined;
+    if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return undefined;
+    assertTenantImmutable(existing.tenantId, updates.tenantId);
     if (updates.url !== undefined) validateOutboundUrl(updates.url, options.outbound);
 
     const updated: WebhookEndpoint = {
       ...existing,
       ...updates,
       id: existing.id, // ID is immutable
+      tenantId: existing.tenantId, // Tenant is immutable (C4)
       updatedAt: new Date().toISOString(),
     };
     endpoints.set(id, updated);
     return updated;
   };
 
-  const deleteEndpoint = (id: string): boolean => {
+  const deleteEndpoint = (id: string, scope: PluginTenantScope = SYSTEM_TENANT_SCOPE): boolean => {
+    const existing = endpoints.get(id);
+    if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return false;
     return endpoints.delete(id);
   };
 
@@ -93,14 +129,10 @@ export function createWebhookManager(
     }
   };
 
-  const getDeliveries = (filter?: WebhookDeliveryFilter): WebhookDeliveryRecord[] => {
-    let result = deliveries;
-
-    if (filter?.tenantId) {
-      result = result.filter(
-        (d: any) => !d.tenantId || d.tenantId === filter.tenantId
-      );
-    }
+  const getDeliveries = (filter: WebhookDeliveryFilter): WebhookDeliveryRecord[] => {
+    const scope = normalizeTenantScope(filter?.tenant ?? filter?.tenantId);
+    if (!scope) return []; // No scope = no deliveries, never all tenants (C4).
+    let result = deliveries.filter((d) => tenantScopeMatches(scope, d.tenantId));
 
     if (filter?.endpointUrl) {
       result = result.filter((d) => d.endpointUrl === filter.endpointUrl);
@@ -139,19 +171,30 @@ export function createWebhookManager(
     return result;
   };
 
-  const getDelivery = (id: string): WebhookDeliveryRecord | undefined => {
-    return deliveries.find((d) => d.id === id);
+  const getDelivery = (id: string, scope: PluginTenantScope = SYSTEM_TENANT_SCOPE): WebhookDeliveryRecord | undefined => {
+    const delivery = deliveries.find((d) => d.id === id);
+    return delivery && tenantScopeMatches(scope, delivery.tenantId) ? delivery : undefined;
   };
 
-  const clearDeliveries = () => {
-    deliveries.length = 0;
+  const clearDeliveries = (scope: PluginTenantScope = SYSTEM_TENANT_SCOPE) => {
+    for (let i = deliveries.length - 1; i >= 0; i--) {
+      if (tenantScopeMatches(scope, deliveries[i]!.tenantId)) deliveries.splice(i, 1);
+    }
   };
 
   const testEndpoint = async (
     endpoint: Partial<WebhookEndpoint> & { url: string; secret: string },
     eventName = "ping",
-    payload?: any
+    payload?: any,
+    scope?: PluginTenantScope
   ): Promise<WebhookDeliveryRecord> => {
+    const tenantId =
+      scope && scope.mode !== "system"
+        ? scope.tenantId
+        : endpoint.tenantId ??
+          (options.tenancy?.mode === "single"
+            ? scopeForEventTenant(undefined, options.tenancy)!.tenantId
+            : undefined);
     const simulatedOutboxRecord: OutboxRecord = {
       id: `test_${Date.now()}`,
       resource: "system",
@@ -162,6 +205,7 @@ export function createWebhookManager(
         message: "HonoCube Webhook Test Ping",
         timestamp: new Date().toISOString(),
       },
+      tenantId: tenantId ?? null,
       status: "pending",
       attempts: 0,
       createdAt: new Date().toISOString(),
@@ -169,6 +213,7 @@ export function createWebhookManager(
 
     const config = toWebhookEndpointConfig({
       id: endpoint.id || "transient",
+      tenantId,
       url: endpoint.url,
       secret: endpoint.secret,
       events: endpoint.events ?? ["*"],
@@ -186,14 +231,15 @@ export function createWebhookManager(
   };
 
   const retryDelivery = async (
-    deliveryId: string
+    deliveryId: string,
+    scope: PluginTenantScope = SYSTEM_TENANT_SCOPE
   ): Promise<WebhookDeliveryRecord | null> => {
-    const pastDelivery = deliveries.find((d) => d.id === deliveryId);
+    const pastDelivery = getDelivery(deliveryId, scope);
     if (!pastDelivery) return null;
 
-    // Look for matching registered endpoint or reconstruct config
+    // Look for matching registered endpoint (same tenant only) or reconstruct config
     let endpoint = Array.from(endpoints.values()).find(
-      (ep) => ep.url === pastDelivery.endpointUrl
+      (ep) => ep.url === pastDelivery.endpointUrl && tenantIdsEqual(ep.tenantId, pastDelivery.tenantId)
     );
 
     if (!endpoint) {
@@ -215,6 +261,7 @@ export function createWebhookManager(
       recordId: "retry",
       event: pastDelivery.event as any,
       payload: pastDelivery.requestPayload ?? {},
+      tenantId: pastDelivery.tenantId ?? null,
       status: "pending",
       attempts: pastDelivery.attempt,
       createdAt: pastDelivery.timestamp || new Date().toISOString(),
@@ -247,10 +294,17 @@ export function createWebhookManager(
     const res = (event.resource || (event.event.includes(".") ? event.event.split(".")[0] : "*")) || "*";
     const ev = (event.event.includes(".") ? event.event.split(".")[1] : event.event) || "*";
 
+    const eventTenantId =
+      event.tenantId ??
+      (options.tenancy?.mode === "single"
+        ? scopeForEventTenant(undefined, options.tenancy)!.tenantId
+        : undefined);
     const matching = Array.from(endpoints.values()).filter(
       (ep) =>
         ep.enabled &&
-        (!ep.tenantId || !event.tenantId || ep.tenantId === event.tenantId) &&
+        // Tenant equality (C4/H7): no global endpoints, and a tenant
+        // endpoint never receives a tenant-less event.
+        tenantIdsEqual(ep.tenantId, eventTenantId) &&
         isWebhookEventMatch(ep.events, res, ev)
     );
 
@@ -262,7 +316,7 @@ export function createWebhookManager(
       recordId: event.recordId ?? "unknown",
       event: event.event as any,
       payload: event.payload ?? {},
-      tenantId: event.tenantId ?? null,
+      tenantId: eventTenantId ?? null,
       status: "pending",
       attempts: 0,
       createdAt: new Date().toISOString(),

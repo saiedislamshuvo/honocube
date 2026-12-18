@@ -6,8 +6,13 @@
  * adapters — honocube ships no SMTP/API client.
  */
 
-import type { Plugin, PluginContext, EmailTemplate, EmailLayout, EmailPort } from "@honocube/contracts";
-import { guardPluginApp } from "@honocube/contracts";
+import type { Plugin, PluginContext, EmailTemplate, EmailLayout, EmailPort, PluginAuthorizeContext, PluginTenancyOptions } from "@honocube/contracts";
+import {
+  guardPluginApp,
+  requireTenant,
+  tenantScopeMatches,
+  isPluginTenantConflictError,
+} from "@honocube/contracts";
 import { renderEmailTemplate } from "./templates.js";
 import type { EmailTemplateStore } from "./store.js";
 import { createMemoryEmailTemplateStore } from "./store.js";
@@ -18,18 +23,12 @@ export interface EmailPluginOptions {
   sender?: EmailPort;
   /** Default layout used when a template has none. */
   defaultLayout?: EmailLayout;
-  authorize?: (c: any, appContext: any) => boolean | Promise<boolean>;
+  authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
+  /** Tenant isolation (C4); default multi, `{mode:"single"}` opts out. */
+  tenancy?: PluginTenancyOptions;
   /** Explicitly serve admin routes without authorization. Default: false (fail-closed). */
   public?: boolean;
 }
-
-/** Tenant scope comes from resolved request context only — never query/body. */
-const resolvedTenantId = (c: any): string | undefined => {
-  const appContext = c.get?.("appContext") || {};
-  const value =
-    c.get?.("tenantId") ?? appContext.tenantId ?? appContext.tenant?.id ?? appContext.user?.tenantId;
-  return value != null ? String(value) : undefined;
-};
 
 export function createEmailPlugin(options: EmailPluginOptions = {}): Plugin {
   const store = options.store ?? createMemoryEmailTemplateStore();
@@ -48,29 +47,58 @@ export function createEmailPlugin(options: EmailPluginOptions = {}): Plugin {
       (api as any).emailTemplateStore = store;
 
 
+      // Every route: requireTenant first (403 unresolved), then scoped
+      // store ops; another tenant's template is 404 for get/render/send/
+      // delete and upserting over its id is 409 (C4).
+
       api.get("/email-templates", async (c: any) => {
-        const items = await store.list({ category: c.req.query("category") });
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const items = (await store.list(tenant.scope, { category: c.req.query("category") })).filter(
+          (item) => tenantScopeMatches(tenant.scope, item.tenantId)
+        );
         return c.json({ data: items, total: items.length });
       });
 
       api.get("/email-templates/:id", async (c: any) => {
-        const item = await store.get(c.req.param("id"));
-        if (!item) return c.json({ error: "Email template not found" }, 404);
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const item = await store.get(c.req.param("id"), tenant.scope);
+        if (!item || !tenantScopeMatches(tenant.scope, item.tenantId)) {
+          return c.json({ error: "Email template not found" }, 404);
+        }
         return c.json({ data: item });
       });
 
       api.post("/email-templates", async (c: any) => {
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
         const body = await c.req.json().catch(() => ({}));
         if (!body.id || !body.subject) {
           return c.json({ error: "id and subject are required" }, 400);
         }
-        const saved = await store.upsert({ ...body, tenantId: resolvedTenantId(c) } as EmailTemplate);
-        return c.json({ data: saved }, 201);
+        const { tenantId: _bodyTenant, ...rest } = body;
+        try {
+          const saved = await store.upsert(
+            { ...rest, tenantId: tenant.tenantId } as EmailTemplate,
+            tenant.scope
+          );
+          return c.json({ data: saved }, 201);
+        } catch (error: any) {
+          if (isPluginTenantConflictError(error)) {
+            return c.json({ error: error.message, code: error.code }, 409);
+          }
+          throw error;
+        }
       });
 
       api.post("/email-templates/:id/render", async (c: any) => {
-        const item = await store.get(c.req.param("id"));
-        if (!item) return c.json({ error: "Email template not found" }, 404);
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const item = await store.get(c.req.param("id"), tenant.scope);
+        if (!item || !tenantScopeMatches(tenant.scope, item.tenantId)) {
+          return c.json({ error: "Email template not found" }, 404);
+        }
         const body = await c.req.json().catch(() => ({}));
         const rendered = renderEmailTemplate(
           item,
@@ -81,13 +109,17 @@ export function createEmailPlugin(options: EmailPluginOptions = {}): Plugin {
       });
 
       api.post("/email-templates/:id/send", async (c: any) => {
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
         if (!options.sender) {
           return c.json({
             error: "No email sender configured. Pass createEmailPlugin({ sender }) — an EmailPort adapter (Resend/SES/…).",
           }, 501);
         }
-        const item = await store.get(c.req.param("id"));
-        if (!item) return c.json({ error: "Email template not found" }, 404);
+        const item = await store.get(c.req.param("id"), tenant.scope);
+        if (!item || !tenantScopeMatches(tenant.scope, item.tenantId)) {
+          return c.json({ error: "Email template not found" }, 404);
+        }
         const body = await c.req.json().catch(() => ({}));
         const rendered = renderEmailTemplate(item, body.data || {}, { layout: body.layout || options.defaultLayout } as any);
         await options.sender.send({
@@ -100,7 +132,15 @@ export function createEmailPlugin(options: EmailPluginOptions = {}): Plugin {
       });
 
       api.delete("/email-templates/:id", async (c: any) => {
-        return c.json({ success: await store.delete(c.req.param("id")) });
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const existing = await store.get(c.req.param("id"), tenant.scope);
+        if (!existing || !tenantScopeMatches(tenant.scope, existing.tenantId)) {
+          return c.json({ error: "Email template not found" }, 404);
+        }
+        const removed = await store.delete(c.req.param("id"), tenant.scope);
+        if (!removed) return c.json({ error: "Email template not found" }, 404);
+        return c.json({ success: removed });
       });
     },
   };

@@ -1,5 +1,17 @@
-import { eq } from "drizzle-orm";
-import type { EmailTemplate } from "@honocube/contracts";
+import { eq, and, or, isNull } from "drizzle-orm";
+import type { EmailTemplate, PluginTenantScope } from "@honocube/contracts";
+import {
+  tenantScopeMatches,
+  tenantScopeCondition,
+  assertTenantCreateAllowed,
+} from "@honocube/contracts";
+
+const tenantCond = (scope: PluginTenantScope, column: any) =>
+  column ? tenantScopeCondition(scope, column, { eq, or, isNull }) : undefined;
+const andAll = (conds: any[]) => {
+  const present = conds.filter(Boolean);
+  return present.length === 0 ? undefined : present.length === 1 ? present[0] : and(...present);
+};
 import type { EmailTemplateStore } from "./store.js";
 
 export function createDrizzleEmailTemplateStore(options: { db: any; table: any }): EmailTemplateStore {
@@ -46,27 +58,42 @@ export function createDrizzleEmailTemplateStore(options: { db: any; table: any }
     createdAt: r.createdAt ?? undefined,
     updatedAt: r.updatedAt ?? undefined,
   });
+  const getRaw = async (id: string) => {
+    const [row] = await db.select().from(table).where(eq(table.id, id)).limit(1);
+    return row ? fromRow(row) : undefined;
+  };
   const store: EmailTemplateStore = {
-    async list(filter) {
-      let items = (await db.select().from(table)).map(fromRow);
+    async list(scope, filter) {
+      let query = db.select().from(table).$dynamic();
+      const cond = tenantCond(scope, table.tenantId);
+      if (cond) query = query.where(cond);
+      let items = (await query).map(fromRow).filter((t: EmailTemplate) =>
+        tenantScopeMatches(scope, t.tenantId)
+      );
       if (filter?.category) items = items.filter((t: EmailTemplate) => t.category === filter.category);
       if (filter?.locale) items = items.filter((t: EmailTemplate) => t.locale === filter.locale);
       return items;
     },
-    async get(id) {
-      const [row] = await db.select().from(table).where(eq(table.id, id)).limit(1);
-      return row ? fromRow(row) : undefined;
+    async get(id, scope) {
+      const [row] = await db
+        .select()
+        .from(table)
+        .where(andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]))
+        .limit(1);
+      const item = row ? fromRow(row) : undefined;
+      return item && tenantScopeMatches(scope, item.tenantId) ? item : undefined;
     },
-    async upsert(template) {
-      const existing = await store.get(template.id);
+    async upsert(template, scope) {
+      const existing = await getRaw(template.id);
+      assertTenantCreateAllowed(existing?.tenantId, Boolean(existing), template.tenantId, scope);
       const item = { ...template, updatedAt: Date.now(), createdAt: template.createdAt ?? existing?.createdAt ?? Date.now() };
       if (existing) await db.update(table).set(toRow(item)).where(eq(table.id, template.id));
       else await db.insert(table).values(toRow(item));
       return item;
     },
-    async delete(id) {
-      if (!(await store.get(id))) return false;
-      await db.delete(table).where(eq(table.id, id));
+    async delete(id, scope) {
+      if (!(await store.get(id, scope))) return false;
+      await db.delete(table).where(andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]));
       return true;
     },
   };

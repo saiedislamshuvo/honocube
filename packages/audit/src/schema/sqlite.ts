@@ -13,6 +13,7 @@ export function declareAuditTable(name = "audit_logs") {
     action: text("action").notNull(),
     actorId: text("actor_id"),
     impersonatorId: text("impersonator_id"),
+    source: text("source"),
     tenantId: text("tenant_id"),
     diff: text("diff"), // JSON array of AuditFieldDiff
     oldData: text("old_data"), // JSON object

@@ -1,3 +1,4 @@
+import { SYSTEM_TENANT_SCOPE } from "@honocube/contracts";
 /**
  * The auth port seam (RFC 0002 P3) — honocube ships no auth of its own.
  *
@@ -40,7 +41,7 @@ describe("auth port seam (RFC 0002 P3)", () => {
       adapter,
       auth: { resolve },
       audit: { mode: "sync" },
-      plugins: [createAuditPlugin({ public: true, store })],
+      plugins: [createAuditPlugin({ public: true, store, tenancy: { mode: "single" } })],
     });
     const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
@@ -52,7 +53,7 @@ describe("auth port seam (RFC 0002 P3)", () => {
     expect(res.status).toBe(201);
     expect(resolve).toHaveBeenCalledTimes(1);
 
-    const entries = await store.getEntries();
+    const entries = await store.getEntries(SYSTEM_TENANT_SCOPE);
     expect(entries.length).toBeGreaterThan(0);
     expect(entries[entries.length - 1].actorId).toBe("u_42");
   });
@@ -65,7 +66,7 @@ describe("auth port seam (RFC 0002 P3)", () => {
       adapter,
       auth: { resolve: async () => null },
       audit: { mode: "sync" },
-      plugins: [createAuditPlugin({ public: true, store })],
+      plugins: [createAuditPlugin({ public: true, store, tenancy: { mode: "single" } })],
     });
     const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
@@ -76,7 +77,7 @@ describe("auth port seam (RFC 0002 P3)", () => {
     const res = await writePost(postsResource);
     expect(res.status).toBe(201);
 
-    const entries = await store.getEntries();
+    const entries = await store.getEntries(SYSTEM_TENANT_SCOPE);
     expect(entries.length).toBeGreaterThan(0);
     expect(entries[entries.length - 1].actorId ?? null).toBeNull();
   });

@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
   id TEXT PRIMARY KEY, outbox_id TEXT, endpoint_url TEXT NOT NULL,
   event TEXT NOT NULL, attempt BOOLEAN NOT NULL DEFAULT TRUE, status_code INTEGER,
   duration_ms INTEGER NOT NULL DEFAULT 0, error TEXT, request_headers TEXT,
-  request_payload TEXT, response_body TEXT, timestamp TEXT NOT NULL
+  request_payload TEXT, response_body TEXT, tenant_id TEXT, timestamp TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS webhook_endpoints (
   id TEXT PRIMARY KEY, name TEXT, description TEXT, url TEXT NOT NULL,
