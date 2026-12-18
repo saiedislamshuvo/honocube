@@ -19,7 +19,9 @@ This monorepo is managed by [Turborepo](https://turbo.build/) and [Yarn Workspac
 - **Other optional feature packages**: backend capabilities behind ports. Memory-backed adapters are not a claim of complete production persistence; verify `src/` per package for delivered stores/adapters and dialect support.
 - **`packages/core`**: `@honocube/core` — headless data layer, state machines, and theme contracts for the admin; contracts are shared, server API runtime is not imported.
 - **`packages/app`**: `@honocube/app` — turnkey enterprise admin/workspace UI built on core + ui.
-- **`packages/ui`**: `@honocube/ui` — shadcn/ui presentation primitives.
+- **`packages/ui`**: `@honocube/ui` — shadcn/ui presentation primitives; `packages/ui-extras` adds charts/barcode/QR, `packages/pack-erp` is an ERP domain pack built on core + ui.
+- **`packages/cli`**: `@honocube/cli` — `honocube generate <plugin>` emits a plugin package's checked-in schema DDL into your migrations.
+- **Plugin packages**: `audit`, `webhooks`, `automation`, `notifications`, `email`, `media`, `custom-fields`, `currency`, `domains`, `import` — opt-in, port-first; each has its own README. Access is fail-closed and tenant-scoped by default (currency is explicitly platform-global).
 - **`packages/eslint-config`**: Shared ESLint configurations.
 - **`packages/typescript-config`**: Shared TypeScript configurations.
 
@@ -47,7 +49,7 @@ Start the documentation site locally:
 yarn dev
 ```
 
-- **Docs**: [http://localhost:3000](http://localhost:3000)
+- **Docs**: [http://localhost:4000](http://localhost:4000) (`apps/docs` runs Docusaurus on port 4000)
 
 ### Testing
 

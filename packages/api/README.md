@@ -11,7 +11,7 @@ Honocube is a lightweight, type-safe resource framework built on top of [Hono](h
 - **📖 Built-in OpenAPI 3.1 & Scalar Docs:** Zero-dependency, zero-memory lazy schema generator (`/openapi.json`) and interactive documentation UI (`/docs`).
 - **⚡ Keyset & Cursor Pagination:** O(1) seeking with composite tie-breakers, bidirectional navigation, and drift protection.
 - **🔁 Mutation Idempotency:** Payload fingerprinting, atomic concurrency lock resolution, and replay with `Idempotency-Key`.
-- **🛡️ Distributed Edge Rate Limiting:** Sliding window counter algorithm with standard RFC 6585 headers (`RateLimit-*`, `Retry-After`).
+- **🛡️ Rate Limiting:** Sliding window counter with standard RFC 6585 headers (`RateLimit-*`, `Retry-After`); the default store is process-local — pass a shared store for multi-instance deployments (see fail-fast defaults).
 - **📊 Analytics & Aggregations:** Dynamic metrics (`count`, `sum`, `avg`, `min`, `max`), grouping, and date-histogram bucketing.
 - **🔀 Workflows & State Machines:** Declarative state transitions, role gating, and locked document protection.
 - **📝 Audit Trail & Webhook Outbox:** Automated field-level diff tracking and HMAC-signed transactional outbox webhooks.
@@ -21,64 +21,134 @@ Honocube is a lightweight, type-safe resource framework built on top of [Hono](h
 
 ## Quick Start
 
+This quickstart is executed by `tests/docs/quickstart.test.ts` (the snippet
+below is extracted from this file), so what you copy is what was verified:
+`POST /posts` → 201, `GET /posts` → 200, `GET /posts/aggregate` → 200,
+`GET /docs` → 200.
+
 ### 1. Installation
 
 ```bash
-npm install @honocube/api hono drizzle-orm
+npm install @honocube/api hono drizzle-orm zod @libsql/client
 ```
 
-### 2. Define Resources & API Gateway
+`hono` and `drizzle-orm` are peer dependencies (your copy runs); `zod` is an
+optional peer used by the validator below; `@libsql/client` is the database
+driver for this example — swap in your own Drizzle driver (PostgreSQL,
+MySQL, D1, …) and matching dialect.
+
+### 2. Define the table, resource, and API
 
 ```typescript
-import { createApp, createDrizzleAdapter, defineApi } from "@honocube/api";
-import { sqliteTable, integer, text } from "drizzle-orm/sqlite-core";
+// honocube-quickstart
+import { createClient } from "@libsql/client";
+import { drizzle } from "drizzle-orm/libsql";
+import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { z } from "zod";
+import { createApp, createDrizzleAdapter } from "@honocube/api";
 
-// Drizzle schema
+// 1. Database. ":memory:" keeps the demo self-contained; use
+//    "file:./dev.db" or a Turso/libSQL URL to persist data.
+const client = createClient({ url: process.env.DATABASE_URL ?? ":memory:" });
+const db = drizzle(client);
+
+// 2. Table. Honocube imposes no schema — you own the DDL/migrations.
 export const posts = sqliteTable("posts", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   title: text("title").notNull(),
   content: text("content"),
 });
+await client.execute(`
+  CREATE TABLE IF NOT EXISTS posts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    content TEXT
+  )
+`);
 
-// App initialization
-export const app = createApp({
+// 3. App. Declare your runtime: in-memory defaults (rate limit,
+//    idempotency, event bus, plugin stores) are correct on one
+//    long-lived process and throw at startup under "workers" /
+//    "node-multi" unless you pass shared stores — see
+//    "Fail-fast defaults" below. Forwarded headers are ignored
+//    unless you set trustProxy: true behind a proxy that
+//    overwrites x-forwarded-* headers.
+const app = createApp({
   adapter: createDrizzleAdapter(db, { dialect: "sqlite" }),
+  runtime: "node-single",
 });
 
-// Resource definition
-export const postsResource = app.defineResource({
+// 4. Resource. Access is fail-closed: with no roles/permissions/
+//    authorize policy a resource denies everything, so the demo
+//    opts in explicitly. WARNING: public: true means anyone can
+//    read and write — demo only, never ship it on real data.
+//    "aggregate" is an opt-in method; config alone mounts nothing.
+const postsResource = app.defineResource({
   name: "posts",
   table: posts,
+  public: true,
+  methods: ["list", "detail", "create", "update", "delete", "aggregate"],
+  aggregate: { enabled: true },
   validator: z.object({
     title: z.string().min(3),
     content: z.string().optional(),
   }),
-  pagination: { type: "both" },
-  idempotency: { enabled: true },
-  rateLimit: { limit: 100, window: "1m" },
-  aggregate: { enabled: true },
 });
 
-// API Gateway with Interactive Documentation
-export const api = app.defineApi(
+// 5. API + docs. Docs are fail-closed too: public: true serves
+//    /docs and /openapi.json to anyone (demo only); otherwise pass
+//    docs.authorize. export default is the Workers shape; on Node,
+//    serve it with @hono/node-server: serve({ fetch: api.fetch }).
+const api = app.defineApi(
   { posts: postsResource },
   {
     docs: {
-      path: "/docs",            // Interactive Scalar UI
-      specPath: "/openapi.json", // Raw OpenAPI 3.1 JSON
+      public: true,
+      path: "/docs",
+      specPath: "/openapi.json",
       title: "My Application API",
-      version: "2.0.2",
+      version: "1.0.0",
     },
   }
 );
+
+export default api;
 ```
+
+Try it (once served on port 3000):
+
+```bash
+curl -X POST localhost:3000/posts -H 'content-type: application/json' \
+  -d '{"title":"Hello","content":"First post"}'        # 201
+curl localhost:3000/posts                              # 200 list
+curl 'localhost:3000/posts/aggregate?metrics=count'    # 200 aggregate
+open localhost:3000/docs                               # interactive docs
+```
+
+Semantics worth knowing before you build on this:
+
+- **Fail-closed access.** Resources and docs deny by default; `public: true`
+  is the explicit demo opt-out. Real apps set `roles` / `permissions` /
+  `authorize` and wire `auth.can` (see the multi-tenancy & RBAC guide).
+- **`trustProxy` defaults to `false`.** `x-forwarded-host` /
+  `x-forwarded-for` are honoured only when you declare a trusted proxy;
+  otherwise any client could spoof another tenant's host.
+- **Fail-fast state defaults.** Declare `runtime`; implicit in-memory
+  stores throw at startup on `workers` / `node-multi` (below).
+- **Naming series need their counter table.** The quickstart uses none.
+  If you add `namingSeries`, create `honocube_naming_counter` first
+  (DDL + seeding under "Atomicity" below) — allocation fails loudly
+  without it; there is no silent scan fallback.
+- **Realtime events are ids-only.** SSE subscribers receive
+  `{ type, resource, ids, … }` and refetch through the normal
+  list/detail policy, so field permissions are never bypassed by a
+  writer's view of a record.
 
 ### 3. Type-Safe Client via Hono RPC (`hc`)
 
 ```typescript
 import { hc } from "hono/client";
-import type { api } from "./server";
+import type api from "./server";
 
 const client = hc<typeof api>("http://localhost:3000");
 

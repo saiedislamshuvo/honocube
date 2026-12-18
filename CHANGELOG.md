@@ -7,6 +7,191 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+Breaking changes accumulated since 2.0.2 (P0 trust fixes plus the
+approved API-surface work). No version number yet: the next release
+will be a major bump, numbered by the maintainer at the release gate.
+Nothing here is published. Internal dependency ranges and package
+versions are intentionally untouched until that gate, so the workspace
+keeps installing as one train.
+
+### Breaking — security (P0.1)
+
+- **Domains:** registering an existing (normalized) domain answers
+  `409`; domain type is derived server-side (clients can no longer
+  force subdomain activation); custom domains stay `pending` until DNS
+  ownership is proven; verification tokens are serialized only to the
+  owning tenant at creation; domain uniqueness is enforced by a unique
+  index (dedupe legacy duplicate rows before adding it).
+- **`trustProxy` defaults to `false`.** `x-forwarded-host` (host-based
+  tenant selection) and forwarded IP headers are ignored unless you
+  set `trustProxy: true` behind a proxy that overwrites them. The host
+  selects a tenant; authenticated membership still authorizes it
+  (mismatch → 403). Proxy deployments must opt in explicitly.
+- **SSRF guard:** webhook dispatch, the webhook test endpoint, and
+  automation `webhook_post` share one outbound-URL guard — https-only,
+  private/reserved/loopback/link-local/metadata addresses denied,
+  reserved headers (signature/Host/Content-Length) not overridable,
+  signature applied last, timeouts and response-body caps; delivery
+  records no longer store the full `responseBody`. Internal endpoints
+  need explicit opt-ins (`allowHttp`, `allowedHosts`,
+  `allowPrivateHosts`); `allowedHosts` is the strong mode where DNS
+  pinning is unavailable (e.g. Workers).
+- **Plugin tenant isolation:** webhooks, audit, automation,
+  notifications, email, media, custom-fields, and domains scope every
+  object by tenant — cross-tenant by-id access answers 404, an
+  unresolved tenant answers 403 (never an all-tenants fallback), ids
+  are server-generated (cross-tenant reuse → 409), and there are no
+  global endpoints/rules. Legacy unstamped rows are visible only in
+  explicit single-tenant mode (`tenancy: { mode: "single" }` per
+  plugin). Audit manual entries can no longer forge actor/tenant.
+  Media rejects `javascript:` / `data:text/html` URLs.
+- **Currency is platform-global:** `createCurrencyPlugin` now requires
+  `scope: "global"` and throws at startup without it; gate `write`
+  actions with a platform-admin `authorize`.
+- **Plugin `authorize`** hooks receive a third argument carrying the
+  action (`read|write|clear|send`).
+
+### Breaking — projection discipline (P0.3)
+
+- Field permissions hold on every surface: hidden fields are always
+  stripped; FLAC-restricted fields are stripped/masked in outbox,
+  webhook, and audit payloads unless the resource opts in via
+  `includeRestrictedFields`.
+- Optimistic-concurrency errors no longer embed `currentRecord`
+  (versions only). Authorization runs before OCC checks; row-level
+  denial answers 404.
+- **Realtime/SSE events are ids-only** (`{ type, resource, ids, … }`);
+  subscribers refetch through list/detail policy. Streams mount only
+  when list/detail is enabled, with subscriber/buffer caps and
+  periodic re-authorization.
+- Related rows are tenant-checked from the raw row; a tenanted
+  relation with no tenant value is not visible unless declared global.
+- Unknown `fields` rule shapes deny and **throw at startup**.
+- Computed fields see the caller-visible row (after hidden/FLAC
+  removal). Cache keys include caller policy; denied fields are not
+  search-indexed/matched for that caller; import results are
+  projected and errors collapsed.
+
+### Breaking — atomicity truth (P0.2)
+
+- Writes are atomic or refused **before** anything is prepared — no
+  "409 after row 1 committed", no false-success deletes (affected-row
+  checks; empty updates emit no effects; batch counts are exact).
+- Batch-only drivers (D1, neon-http) need the write-guard table for
+  compare-and-swap writes: declare `atomicity: { writeGuard: true }`
+  and create `honocube_write_guard`, or those writes refuse with
+  `ATOMIC_BATCH_GUARD_REQUIRED`. DDL for all dialects is in the
+  `@honocube/api` README (schema factories exported).
+- **Naming series** allocate from the atomic
+  `honocube_naming_counter` table keyed by (tenant, series):
+  concurrent creates never duplicate (gaps after failure are possible,
+  reuse is not). A missing table fails loudly; the old LIKE-scan is an
+  explicit `legacyScan: true` opt-in with a warning. **Before
+  upgrading an existing series, seed the counter from the numeric
+  maximum already issued, including soft-deleted rows.** Date tokens
+  use the tenant timezone, falling back to UTC.
+- **Idempotency** storage is an atomic claim port
+  (`claim`/`complete`/`release`): legacy get/set-only storages throw
+  at startup unless `idempotency.allowLegacyStorage: true`; replay
+  re-authorizes first; only 2xx responses are cached (4xx re-execute);
+  fingerprints include `If-Match`. No shared/D1 store ships yet —
+  reference SQL is in the `@honocube/api` README.
+- Custom adapters compile-break: `WriteResult` +
+  `capabilities()` are part of the adapter contract, and
+  update/delete statements compose predicates inside the adapter.
+  MySQL write packets are normalized (never treated as records).
+
+### Breaking — fail-fast defaults (P0.6)
+
+- Declare `runtime: "node-single" | "node-multi" | "workers"` in
+  `createApp` (never sniffed). Undeclared = warn once per concern;
+  `node-single` = in-memory defaults correct and silent;
+  `workers`/`node-multi` = an *implicit* in-memory default (rate
+  limit, idempotency, event bus, plugin stores) **throws at startup**
+  naming the concern and the opt-out. Explicitly passed memory stores
+  stay allowed with a warning; `state: { memoryStores: "allow" }` is
+  the explicit opt-out. `strategy: "none"` warns everywhere and throws
+  under workers/node-multi unless explicitly allowed.
+- **D1 nested creates** without a client-generated `id` are refused
+  before any write with `D1_NESTED_TRANSACTION_UNSUPPORTED` (supply
+  client UUIDs for the batch path, split the calls, or use a driver
+  with interactive transactions such as libSQL).
+
+### Breaking — search (P0.4)
+
+- FTS relevance ranking is a two-phase ranked-id query (the old
+  per-row MATCH re-run could take ~20s at 10k rows). Tie-breaking is
+  `id ASC`; relation-only matches append after local ranked matches.
+- `%` and `_` in search/filter input match literally (LIKE escaping).
+- Relevance-ranked search combined with cursor pagination is refused
+  (`INVALID_SEARCH_CONFIG`) instead of silently paging wrong; use
+  page/limit or a field sort for cursor pages.
+
+### Breaking — API surface since 2.0.2
+
+- **Fail-closed access:** a resource with no `roles` / `permissions` /
+  `authorize` policy denies every operation unless `public: true`;
+  docs answer 403 without `docs.authorize` or `docs.public: true`.
+- **Explicit methods:** `list/detail/create/update/delete` mount by
+  default; `aggregate`, batch family, `transition`, `import`, and
+  `restore` mount only when named in `methods` — config presence
+  alone mounts nothing, and unknown method names throw.
+- Removed: `toggle`, the `/stats` alias (use `/aggregate`), the import
+  template route and import jobs. Added: workflow
+  `POST /:id/transition`, batch-create/update/delete/transition,
+  single `POST /import` (JSON, `dryRun`, partial-success report), and
+  soft-delete `POST /:id/restore`.
+- **Feature → Plugin** rename across the plugin contract
+  (`createApp({ plugins })`); one shared write pipeline for single,
+  batch, import, and sync-downstream mutations.
+
+### Docs & CLI (P0.5a)
+
+- Quickstart/installation snippets actually run (install line names
+  `zod` + the `@libsql/client` driver, table creation included,
+  `public: true` flagged demo-only, `aggregate` in `methods`, docs
+  public, `export default api`) and are extracted + executed by
+  `packages/api/tests/docs/quickstart.test.ts`.
+- Multi-tenancy & RBAC guide rewritten against the real types (global
+  `tenancy`, per-resource overrides, `fields` FieldRule, `auth.can`,
+  plugin single-tenant mode, currency `scope: "global"`); the old
+  guide's `tenant`/`flac` options never existed.
+- CLI: `honocube generate <plugin>` and the legacy
+  `honocube <plugin>` both work; shebang added; `currency` and
+  `domains` are generatable; `--help` exits 0; error text is honest
+  (`import` is the only plugin package with no tables).
+- Every publishable package ships a README and LICENSE; `files`
+  arrays list only files that exist.
+
+### Migration notes (brief)
+
+1. Create `honocube_write_guard` (batch drivers) and
+   `honocube_naming_counter`; seed naming counters including trashed
+   rows **before** upgrading.
+2. Set `trustProxy: true` only behind a header-overwriting proxy;
+   dedupe domain rows before the unique index.
+3. Add `roles`/`permissions`/`authorize` (or reviewed `public: true`)
+   to every resource and `docs.authorize`; name opt-in `methods`
+   explicitly; rename Feature → Plugin.
+4. Declare `runtime`; pass shared stores on workers/node-multi or opt
+   out explicitly. Give D1 nested creates client-generated ids.
+5. Plugins: resolve a tenant per request or opt into
+   `tenancy: { mode: "single" }`; currency needs `scope: "global"` +
+   platform-admin writes. Replace legacy idempotency storages with
+   the claim port.
+6. Clients: SSE consumers refetch by id; OCC error handlers stop
+   reading `currentRecord`; webhook receivers on http/private hosts
+   need the operator opt-ins.
+
+Honest limits: live MySQL/PostgreSQL/D1 conformance is not claimed by
+this section — verification is SQLite/libSQL plus mocked driver
+packets. Version numbers, internal dependency ranges, `prepack`
+scripts, and publishing are deferred to the release gate.
+
+---
+
 ## [2.0.2] - 2026-11-02
 
 ### Breaking Changes (from 1.0.8)

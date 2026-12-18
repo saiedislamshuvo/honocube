@@ -40,3 +40,7 @@ Ensure your project installs the compatible peer dependencies:
 - `@tanstack/react-query` (`^5.0.0`)
 - `@tanstack/react-table` (`^8.0.0 || ^9.0.0`)
 - `@tanstack/react-form` (`^0.40.0 || ^1.0.0`)
+
+## License
+
+MIT © [Saied Islam Shuvo](https://github.com/saiedislamshuvo)

@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 /**
  * @honocube/cli — `honocube generate`: emit the checked-in schema DDL for a
  * plugin package (RFC 0002 §8.1, RFC 0003 Phase 6.6).
@@ -10,7 +11,9 @@
  *
  * Usage:
  *   honocube generate <plugin> [--dialect sqlite|postgres|mysql] [--out dir]
+ *   honocube <plugin> [--dialect sqlite|postgres|mysql] [--out dir]
  *   honocube generate --list
+ *   honocube --help
  */
 
 import { createRequire } from "node:module";
@@ -41,6 +44,8 @@ export const PLUGIN_PACKAGES: Record<
   automation: { pkg: "@honocube/automation", factory: "@honocube/automation/schema/sqlite", factoryName: "declareAutomationRuleTable / declareAutomationRunTable", tables: "automation_rules, automation_runs" },
   media: { pkg: "@honocube/media", factory: "@honocube/media/schema/sqlite", factoryName: "declareMediaAssetTable", tables: "media_assets" },
   email: { pkg: "@honocube/email", factory: "@honocube/email/schema/sqlite", factoryName: "declareEmailTemplateTable", tables: "email_templates" },
+  currency: { pkg: "@honocube/currency", factory: "@honocube/currency/schema/sqlite", factoryName: "declareCurrencyTable / declareExchangeRateTable", tables: "currencies, exchange_rates" },
+  domains: { pkg: "@honocube/domains", factory: "@honocube/domains/schema/sqlite", factoryName: "declareTenantDomainTable", tables: "tenant_domains" },
 };
 
 export function listPlugins(): string[] {
@@ -51,7 +56,7 @@ export function generate(plugin: string, options: GenerateOptions = {}): Generat
   const entry = PLUGIN_PACKAGES[plugin];
   if (!entry) {
     throw new Error(
-      `Unknown plugin '${plugin}'. Known plugins: ${listPlugins().join(", ")}. (currency, domains and import own no tables.)`
+      `Unknown plugin '${plugin}'. Known plugins: ${listPlugins().join(", ")}. (import owns no tables — it writes into your resource tables.)`
     );
   }
   const dialect = options.dialect ?? "sqlite";
@@ -93,21 +98,67 @@ export function generate(plugin: string, options: GenerateOptions = {}): Generat
 // CLI entry
 // ---------------------------------------------------------------------------
 
-function parseArgs(argv: string[]) {
-  const args = { plugin: "", dialect: "sqlite", out: "./db", list: false };
+export const USAGE = [
+  "Usage:",
+  "  honocube generate <plugin> [--dialect sqlite|postgres|mysql] [--out dir]",
+  "  honocube <plugin> [--dialect sqlite|postgres|mysql] [--out dir]",
+  "  honocube generate --list",
+  "  honocube --help",
+  "",
+  `Plugins: ${listPlugins().join(", ")}`,
+  "The plugin package must be installed in your project; its checked-in",
+  "schema/<dialect>.sql is copied to --out (default ./db).",
+].join("\n");
+
+const DIALECTS = ["sqlite", "postgres", "mysql"] as const;
+
+export interface ParsedArgs {
+  plugin: string;
+  dialect: string;
+  out: string;
+  list: boolean;
+  help: boolean;
+  error?: string;
+}
+
+/**
+ * Parse argv (full process.argv shape). The `generate` subcommand is
+ * consumed when present, so `honocube generate audit` and the legacy
+ * `honocube audit` form mean the same thing.
+ */
+export function parseArgs(argv: string[]): ParsedArgs {
+  const args: ParsedArgs = { plugin: "", dialect: "sqlite", out: "./db", list: false, help: false };
   const rest = argv.slice(2);
+  if (rest[0] === "generate") rest.shift();
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i] ?? "";
     if (a === "--list") args.list = true;
-    else if (a === "--dialect") args.dialect = rest[++i] ?? "sqlite";
-    else if (a === "--out") args.out = rest[++i] ?? "./db";
-    else if (!a.startsWith("--") && !args.plugin) args.plugin = a;
+    else if (a === "--help" || a === "-h" || a === "help") args.help = true;
+    else if (a === "--dialect") args.dialect = rest[++i] ?? "";
+    else if (a.startsWith("--dialect=")) args.dialect = a.slice("--dialect=".length);
+    else if (a === "--out") args.out = rest[++i] ?? "";
+    else if (a.startsWith("--out=")) args.out = a.slice("--out=".length);
+    else if (a.startsWith("-")) args.error = `Unknown option '${a}'.`;
+    else if (!args.plugin) args.plugin = a;
+    else args.error = `Unexpected argument '${a}' (plugin already set to '${args.plugin}').`;
   }
+  if (!args.error && !(DIALECTS as readonly string[]).includes(args.dialect)) {
+    args.error = `Unknown dialect '${args.dialect}'. Expected one of: ${DIALECTS.join(", ")}.`;
+  }
+  if (!args.error && !args.out) args.error = "--out requires a directory.";
   return args;
 }
 
 export function main(argv: string[] = process.argv): number {
   const args = parseArgs(argv);
+  if (args.help) {
+    console.log(USAGE);
+    return 0;
+  }
+  if (args.error) {
+    console.error(`${args.error}\n\n${USAGE}`);
+    return 1;
+  }
   if (args.list) {
     for (const f of listPlugins()) {
       const e = PLUGIN_PACKAGES[f]!;
@@ -116,11 +167,14 @@ export function main(argv: string[] = process.argv): number {
     return 0;
   }
   if (!args.plugin) {
-    console.error("Usage: honocube generate <plugin> [--dialect sqlite|postgres|mysql] [--out dir] | --list");
+    console.error(USAGE);
     return 1;
   }
   try {
-    const result = generate(args.plugin, { dialect: args.dialect as any, out: args.out });
+    const result = generate(args.plugin, {
+      dialect: args.dialect as GenerateOptions["dialect"],
+      out: args.out,
+    });
     for (const f of result.files) {
       console.log(`wrote ${f.to}`);
     }

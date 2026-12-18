@@ -4,23 +4,38 @@ Resources are the heart of Honocube. A Resource represents a single entity in yo
 
 ## Defining a Resource
 
-Use the `defineResource` function (returned from `createApp`) to create a resource.
+Use `defineResource` (returned from `createApp`) — see
+[Installation](../getting-started/installation.md) for the full runnable
+app this excerpt comes from:
 
 ```typescript
-import { z } from "zod";
-import { usersTable } from "../db/schema";
-import { defineResource } from "../honocube";
-
-export const usersResource = defineResource({
-  name: "users",
-  table: usersTable,
+const postsResource = app.defineResource({
+  name: "posts",
+  table: posts,
+  // Access is fail-closed: no roles/permissions/authorize policy
+  // means every operation is denied. public: true is the explicit
+  // demo-only opt-out — anyone can read and write.
+  public: true,
+  methods: ["list", "detail", "create", "update", "delete", "aggregate"],
+  aggregate: { enabled: true },
   validator: z.object({
-    email: z.string().email(),
-    name: z.string().min(2),
+    title: z.string().min(3),
+    content: z.string().optional(),
   }),
-  methods: ["list", "detail", "create", "update"], // Optional; defaults to list/detail/create/update/delete
 });
+
+const api = app.defineApi(
+  { posts: postsResource },
+  { docs: { public: true, path: "/docs", specPath: "/openapi.json" } }
+);
+
+export default api;
 ```
+
+In a real app, replace `public: true` with `roles`, `permissions`
+(evaluated through `auth.can`), or an `authorize` callback, and guard
+docs with `docs.authorize` instead of `docs.public`. See
+[Multi-Tenancy & Access Control](../guides/multi-tenancy-and-rbac.md).
 
 ## Configuration Options
 
@@ -31,7 +46,10 @@ export const usersResource = defineResource({
 | `validator` | `StandardSchema \| { create: StandardSchema, update: StandardSchema }` | Schema(s) for validating incoming data. Any [Standard Schema](https://standardschema.dev) validator works — Zod, Valibot, ArkType. |
 | `methods` | `ResourceMethodName[]` | Which operations to enable. Default: `list/detail/create/update/delete`. Opt-in: `transition`, `batch-create`, `batch-update`, `batch-delete`, `batch-transition`, `aggregate`, `import`, `restore` (transition routes also require a `workflow` config, `import` an `import` config plus the import plugin, `restore` a `softDelete` config). Nothing mounts from config presence alone; unknown names throw. |
 | `middleware` | `MiddlewareHandler[]` | Hono middleware specific to this resource. |
-| `permissions` | `Record<string, string>` | Declarative permission strings for each action. |
+| `public` | `boolean` | Explicitly allow unauthenticated access. Default `false` — access is fail-closed: no `roles`/`permissions`/`authorize` policy and no `public: true` denies every operation. Demo only. |
+| `roles` | `string[] \| Partial<Record<ResourceMethodName, string[]>>` | Allowed roles for all methods, or per method. Matched against `auth.getRole` / context role. |
+| `permissions` | `Partial<Record<ResourceMethodName, string>>` | Permission string per method, evaluated via `auth.can(appContext, permission, record?)`. |
+| `authorize` | `(appContext, action, record?) => boolean \| Promise<boolean>` | Custom per-operation (and per-record) authorization callback. |
 | `softDelete` | `string` | The column name used for soft deletion. |
 | `timestamps` | `boolean \| { createdAt: string, updatedAt: string }` | Enable automatic timestamp management. |
 | `pagination` | `ResourcePaginationConfig` | Cursor / offset pagination settings (`type`, `defaultLimit`, `maxLimit`). |
@@ -41,10 +59,12 @@ export const usersResource = defineResource({
 | `workflow` | `ResourceWorkflowConfig` | State machine transitions, role gating, and locked document enforcement. |
 | `audit` | `ResourceAuditConfig` | Field-level before/after diff tracking and audit sink logging. |
 | `webhooks` | `ResourceWebhooksConfig` | Transactional outbox event dispatching with HMAC-SHA256 signatures. |
-| `tenant` | `ResourceTenantConfig` | Multi-tenant isolation and scoping. |
-| `flac` | `ResourceFlacConfig` | Field-Level Access Control for hidden or read-only fields. |
+| `tenancy` | `boolean \| ResourceTenancyConfig` | Per-resource tenancy override: `{ field }` renames the tenant column, `{ skip: true }` declares a shared/global table, `{ inheritFromParent / masterData }` shares parent-tenant master data. The tenant itself is resolved by the global `tenancy` config in `createApp` — there is no per-resource resolver. |
+| `fields` | `Record<string, FieldRule>` | Field-Level Access Control: per-field `read` / `write` rules (`boolean`, role list, permission string via `auth.can`, or predicate) plus optional `mask`. Unknown rule shapes deny and fail startup validation. |
+| `hidden` | `(keyof TSelect)[]` | Fields stripped from every response and system payload (outbox/audit/webhook); cannot be opted back in. |
+| `includeRestrictedFields` | `boolean \| string[]` | Opt FLAC-restricted fields back into system payloads (outbox/audit/webhook). Default: restricted fields are stripped/masked there too. |
 | `computed` | `Record<string, Function>` | Virtual fields computed at query time. |
-| `namingSeries` | `ResourceNamingSeriesConfig` | Auto-generated sequential business identifiers (e.g. `INV-2026-#####`). |
+| `namingSeries` | `ResourceNamingSeriesConfig` | Auto-generated sequential business identifiers (e.g. `INV-2026-#####`), allocated from the atomic `honocube_naming_counter` table — create (and, when upgrading, seed) it first or allocation fails loudly. |
 
 ## Automatic CRUD Endpoints
 
@@ -138,9 +158,11 @@ Hooks allow you to inject logic at various stages of the request lifecycle:
 
 ```typescript
 hooks: {
-  beforeCreate: async (data, c, tx, context) => {
-    data.password = await hash(data.password);
-    return data;
+  beforeCreate: async (data, c, tx, appContext) => {
+    // Mutate or replace the payload; whatever you return is
+    // re-sanitized (field policy, tenant, workflow status)
+    // before the write — hooks cannot bypass policy.
+    return { ...data, title: data.title.trim() };
   },
 }
 ```

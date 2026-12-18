@@ -23,10 +23,13 @@ yarn install
 | Path | Purpose |
 |---|---|
 | `packages/api` | The published framework — `@honocube/api` |
-| `apps/docs` | Docusaurus documentation site |
-| `apps/test-api` | Manual test playground |
-| `packages/ui` | Shared React component library |
-| `packages/eslint-config`, `packages/typescript-config` | Shared tooling config |
+| `packages/contracts` | Shared types, ports and pure helpers (zero runtime deps) |
+| `packages/audit`, `webhooks`, `automation`, `notifications`, `email`, `media`, `custom-fields`, `currency`, `domains`, `import` | Opt-in plugin packages |
+| `packages/cli` | `honocube generate` schema-DDL CLI |
+| `packages/core`, `packages/app` | Headless admin data layer; turnkey admin UI |
+| `packages/ui`, `packages/ui-extras`, `packages/pack-erp` | UI primitives, extras, ERP domain pack |
+| `apps/docs` | Docusaurus documentation site (port 4000) |
+| `packages/eslint-config`, `packages/typescript-config` | Shared tooling config (private) |
 
 Turborepo runs the workspace tasks:
 
@@ -74,15 +77,17 @@ yarn turbo run build
 yarn turbo run check-types
 ```
 
-Both must pass. Please also verify the behaviour, not just the types.
-
-`apps/test-api/scripts/` contains manual test scripts covering strategies, caching,
-permissions, events, versioning and more. If your change touches one of those areas,
-run the relevant script:
+Both must pass. Please also verify the behaviour, not just the types —
+run the touched packages' Vitest suites:
 
 ```bash
-cd apps/test-api && npx tsx scripts/test-strategies.ts
+yarn workspace @honocube/api test
+yarn workspace @honocube/cli test
 ```
+
+Docs snippets for the quickstart, installation, and multi-tenancy guide
+are extracted and executed by `packages/api/tests/docs/quickstart.test.ts`;
+if you edit those snippets, that suite is the contract.
 
 ### 5. Commit
 
@@ -97,7 +102,7 @@ Use `type(scope): summary`, matching the existing history:
 | `chore` | Tooling, config, dependencies |
 | `test` | Tests only |
 
-Scopes: `api`, `docs`, `test-api`, `ui`, `build`, `deps`.
+Scopes: `api`, `app`, `core`, `ui`, `docs`, `build`, `deps`, `test`, or the plugin package name.
 
 ```
 fix(api): apply scope and softDelete filters on update and delete
@@ -123,9 +128,13 @@ and do not change version numbers. Those are human decisions.
 Releases are handled by the maintainer. For context:
 
 - **1.0.8** is published on npm and remains available.
-- **2.0.0** is the next release. It moves `hono`, `zod` and `drizzle-orm` to peer
-  dependencies, so consumers need `hono >=4.0.0`, `zod ^4.0.0` and
-  `drizzle-orm >=0.45.0` in their own project.
+- **2.0.2** is the current published `@honocube/api` release. It moved
+  `hono`, `zod` and `drizzle-orm` to peer dependencies, so consumers need
+  `hono >=4.0.0`, `zod ^4.0.0` and `drizzle-orm >=0.45.0` in their own
+  project.
+- Unreleased breaking changes are tracked under **Unreleased** in
+  `CHANGELOG.md` with no version number until the maintainer cuts a
+  release.
 
 ## Reporting bugs
 
