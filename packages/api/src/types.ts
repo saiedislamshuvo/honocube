@@ -1450,6 +1450,17 @@ export interface ResourceVirtualTableConfig {
 
   /** Tokenizer to use (e.g., 'porter unicode61', 'unicode61') */
   tokenizer?: string;
+
+  /**
+   * Optional cap on how many ranked local candidates relevance search
+   * will consider, bounding CPU for very common terms on huge tables.
+   * No default cap. When set, local matches ranked beyond the cap are
+   * unreachable by paging (relation-only matches still append after the
+   * capped local window); the reported total count is unchanged, so it
+   * can exceed the number of reachable local rows. Must be a positive
+   * integer.
+   */
+  maxCandidates?: number;
 }
 
 export interface ResourceTsvectorConfig {

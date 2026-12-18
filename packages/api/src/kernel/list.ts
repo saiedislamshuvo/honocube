@@ -2,9 +2,9 @@ import { ApiError } from "../utils/errors.js";
 import {
   sanitizeFts5Query,
   resolveSearchStrategy,
-  buildFts5OrderExpression,
-  buildFts5Subquery,
-  buildTsvectorCondition,
+  buildFts5RankedIdQuery,
+  buildSearchSubqueries,
+  buildLikeCondition,
 } from "../search/engine.js";
 import { parseLimit, parsePage } from "./pagination.js";
 import { deniedReadFields } from "../policy/access/field.js";
@@ -56,6 +56,36 @@ export async function listResources(deps: ListDeps, c: any) {
   const deniedFields = await deniedReadFields(config, globalConfig, appContext);
   const searchFields = ((config.search?.fields || []) as string[]).filter((f) => !deniedFields.has(f));
 
+  const queryParams = c.req.query();
+  const q = queryParams.q;
+  const dialect: "postgresql" | "mysql" | "sqlite" = (adapter.getDialect?.() as any) ?? "sqlite";
+  const searchStrategy = resolveSearchStrategy(config.search, dialect);
+  const isRelevanceSort = queryParams.sort === "relevance";
+  const rawCursor = queryParams.cursor || queryParams.after || queryParams.before;
+  const paginationType = config.pagination?.type ?? "both";
+  const isCursorRequest = Boolean(rawCursor) || Boolean(queryParams.direction) || (paginationType === "cursor" && queryParams.page === undefined);
+
+  // Relevance ranking is offset-paginated: bm25 rank is not a keyset
+  // column, so cursor pages over it would silently skip/duplicate rows.
+  // Refuse the combination instead (P0.4), before the cache can answer.
+  const sanitizedQ = q ? sanitizeFts5Query(q) : "";
+  const rankedSearch = !!(
+    q && config.search && searchStrategy === "fts5" &&
+    config.search.virtualTable?.tableName && sanitizedQ && searchFields.length > 0 &&
+    (isRelevanceSort ||
+      (!queryParams.sort && !config.defaultSort && config.search.virtualTable.ranking !== false))
+  );
+  const maxCandidates = config.search?.virtualTable?.maxCandidates;
+  if (rankedSearch && maxCandidates !== undefined &&
+      (!Number.isInteger(maxCandidates) || maxCandidates < 1)) {
+    throw new ApiError(500, "INVALID_SEARCH_CONFIG",
+      `Resource '${config.name}': search.virtualTable.maxCandidates must be a positive integer.`);
+  }
+  if ((isRelevanceSort || rankedSearch) && isCursorRequest) {
+    throw new ApiError(400, "RELEVANCE_CURSOR_UNSUPPORTED",
+      `Resource '${config.name}': relevance-ranked search cannot be combined with cursor pagination. Use 'page'/'limit', or sort by a field (e.g. 'sort=id') for cursor pages.`);
+  }
+
   // Trashed reads bypass the response cache: permission to see trash can
   // be revoked while a cached trash view would still be fresh.
   const cacheKey = trashedOnly ? null : getCacheKey(c, "list", undefined, appContext, tenancy.tenantVal, tenancy.isBypassed);
@@ -68,13 +98,9 @@ export async function listResources(deps: ListDeps, c: any) {
     await config.hooks.beforeFetch(c, { list: true }, appContext);
   }
 
-  const queryParams = c.req.query();
   const maxLimit = config.pagination?.maxLimit ?? 100;
   const requestedLimit = parseLimit(queryParams.limit, maxLimit);
   const limit = Math.min(requestedLimit ?? config.pagination?.defaultLimit ?? 20, maxLimit);
-
-  const rawCursor = queryParams.cursor || queryParams.after || queryParams.before;
-  const paginationType = config.pagination?.type ?? "both";
 
   if (paginationType === "cursor" && queryParams.page !== undefined && !rawCursor) {
     throw new ApiError(400, "PAGINATION_TYPE_MISMATCH", `Resource '${config.name}' is configured for cursor-based pagination only. Use 'cursor', 'after', or 'before' instead of 'page'.`);
@@ -82,8 +108,6 @@ export async function listResources(deps: ListDeps, c: any) {
   if (paginationType === "offset" && rawCursor) {
     throw new ApiError(400, "PAGINATION_TYPE_MISMATCH", `Resource '${config.name}' is configured for offset-based pagination only. Use 'page' instead of 'cursor'.`);
   }
-
-  const isCursorRequest = Boolean(rawCursor) || Boolean(queryParams.direction) || (paginationType === "cursor" && queryParams.page === undefined);
 
   let direction: "next" | "prev" = "next";
   if (queryParams.before) {
@@ -143,142 +167,73 @@ export async function listResources(deps: ListDeps, c: any) {
     sqlOrderBy = config.defaultSort ?? { field: "id", direction: "desc" };
   }
 
-  const q = queryParams.q;
-  const dialect: "postgresql" | "mysql" | "sqlite" = (adapter.getDialect?.() as any) ?? "sqlite";
-  const searchStrategy = resolveSearchStrategy(config.search, dialect);
   const isFtsActive = !!(q && config.search && (searchStrategy === "fts5" || searchStrategy === "tsvector"));
-  const isRelevanceSort = queryParams.sort === "relevance";
-
-  if (q && config.search && searchStrategy === "fts5" && config.search.virtualTable?.tableName) {
-    const sanitizedQ = sanitizeFts5Query(q);
-    const shouldRank = config.search.virtualTable.ranking !== false;
-    if (isRelevanceSort || (!queryParams.sort && !config.defaultSort && shouldRank)) {
-      const cols = adapter.getColumns(config.table) as Record<string, any>;
-      const sqlTag = adapter.getSql();
-      const bm25Expr = buildFts5OrderExpression(
-        config.search.virtualTable.tableName,
-        config.search.virtualTable.weights,
-        searchFields,
-        sanitizedQ, cols.id, sqlTag
-      );
-      if (bm25Expr) sqlOrderBy = { raw: bm25Expr, direction: "asc" };
-    }
-  }
 
   const withTree = resolveWith("list");
 
-  const buildSearchSubqueries = (forceLike = false) => {
-    const subqueries: any[] = [];
-    if (!q || !config.search) return subqueries;
-    const currentStrategy = forceLike ? "like" : searchStrategy;
-    const ops = adapter.getOperators();
-    const sqlTag = adapter.getSql();
-    const cols = adapter.getColumns(config.table) as Record<string, any>;
+  const searchSubqueries = (forceLike = false) => buildSearchSubqueries({
+    adapter, config, q: q ?? "", fields: searchFields,
+    strategy: searchStrategy, dialect,
+    tenantCondition: tenancy.tenantCondition, forceLike,
+  });
 
-    if (currentStrategy === "fts5" && config.search.virtualTable?.tableName) {
-      const sanitizedQ = sanitizeFts5Query(q);
-      if (sanitizedQ) {
-        subqueries.push(buildFts5Subquery(
-          config.search.virtualTable.tableName, sanitizedQ, config.search.virtualTable.weights,
-          searchFields, sqlTag
-        ));
+  /**
+   * Non-search predicates — tenancy, softDelete, scope, query filters —
+   * shared by the unranked where, the ranked-id JOIN (applied before
+   * LIMIT), hydration, and the relation-append query, so every phase
+   * sees exactly the same row visibility.
+   */
+  const buildFilterConditions = (cols: any, ops: any) => {
+    const { and, eq, gt, gte, lt, lte, isNull, isNotNull } = ops;
+    const conditions: any[] = [];
+    if (tenancy.tenantCondition) conditions.push(tenancy.tenantCondition);
+    if (config.softDelete) conditions.push(trashedOnly ? isNotNull(cols[config.softDelete]) : isNull(cols[config.softDelete]));
+    if (config.scope) {
+      const scoped = config.scope(cols, ops, appContext);
+      if (scoped) conditions.push(scoped);
+    }
+    const allowedFilters = config.filter?.allow || [];
+    for (const [key, value] of Object.entries(queryParams)) {
+      if (["limit", "page", "q", "sort", "order", "cursor", "after", "before", "direction", "trashed"].includes(key)) continue;
+      if (value === "" || value == null) continue;
+      const rangeMatch = key.match(/^(.+)__(gte|lte|gt|lt|like)$/);
+      let field: string = key;
+      let op = eq;
+      let isLike = false;
+      if (rangeMatch) {
+        const [, f, suffix] = rangeMatch;
+        field = f!;
+        if (suffix === "gte") op = gte;
+        else if (suffix === "lte") op = lte;
+        else if (suffix === "gt") op = gt;
+        else if (suffix === "lt") op = lt;
+        else if (suffix === "like") isLike = true;
       }
-    } else if (currentStrategy === "tsvector") {
-      const tsCondition = buildTsvectorCondition(config.search.tsvector, searchFields, q, cols, sqlTag);
-      const searchConds = [tsCondition];
-      if (tenancy.tenantCondition) searchConds.push(tenancy.tenantCondition);
-      const localSubquery = adapter.getDb()
-        .select({ id: adapter.getColumn(config.table as any, "id") })
-        .from(config.table).where(ops.and(...searchConds));
-      subqueries.push(localSubquery);
-    } else {
-      if (searchFields.length > 0) {
-        const searchConds = [ops.or(...searchFields.map((f: string) => ops.like(adapter.getColumn(config.table as any, f), `%${q}%`)))];
-        if (tenancy.tenantCondition) searchConds.push(tenancy.tenantCondition);
-        const localSubquery = adapter.getDb()
-          .select({ id: adapter.getColumn(config.table as any, "id") })
-          .from(config.table).where(ops.and(...searchConds));
-        subqueries.push(localSubquery);
+      if (deniedFields.has(field as string)) continue;
+      if (allowedFilters.length > 0 && !allowedFilters.includes(field as string)) continue;
+      if (cols[field]) {
+        conditions.push(isLike
+          ? buildLikeCondition(cols[field], String(value), adapter.getSql(), dialect)
+          : op(cols[field], value));
       }
     }
-
-    if (config.search.relations) {
-      for (const relName of config.search.relations) {
-        const oneRel = config.relations?.one?.find((r: any) => r.name === relName);
-        if (oneRel && oneRel.search) {
-          const relSubquery = adapter.getDb()
-            .select({ parentId: adapter.getColumn(config.table as any, oneRel.foreignKey) })
-            .from(config.table)
-            .innerJoin(oneRel.table, ops.eq(adapter.getColumn(oneRel.table, oneRel.referenceKey), adapter.getColumn(config.table as any, oneRel.foreignKey)))
-            .where(ops.or(...oneRel.search.map((f: string) => ops.like(adapter.getColumn(oneRel.table, f), `%${q}%`))));
-          subqueries.push(relSubquery);
-        }
-
-        const manyRel = config.relations?.many?.find((r: any) => r.name === relName);
-        if (manyRel && manyRel.search) {
-          const relSubquery = adapter.getDb()
-            .select({ parentId: adapter.getColumn(manyRel.table, manyRel.foreignKey) })
-            .from(manyRel.table)
-            .where(ops.or(...manyRel.search.map((f: string) => ops.like(adapter.getColumn(manyRel.table, f), `%${q}%`))));
-          subqueries.push(relSubquery);
-        }
-
-        const pivotRel = config.relations?.pivots?.find((r: any) => r.name === relName);
-        if (pivotRel && pivotRel.search && pivotRel.targetTable) {
-          const relSubquery = adapter.getDb()
-            .select({ parentId: adapter.getColumn(pivotRel.table, pivotRel.foreignKey) })
-            .from(pivotRel.table)
-            .innerJoin(pivotRel.targetTable, ops.eq(adapter.getColumn(pivotRel.targetTable, pivotRel.targetReferenceKey), adapter.getColumn(pivotRel.table, pivotRel.referenceKey)))
-            .where(ops.or(...pivotRel.search.map((f: string) => ops.like(adapter.getColumn(pivotRel.targetTable, f), `%${q}%`))));
-          subqueries.push(relSubquery);
-        }
-      }
-    }
-    return subqueries;
+    return conditions.length > 0 ? and(...conditions) : undefined;
   };
 
-  const buildBaseWhere = (forceLike = false) => {
-    const subqueries = buildSearchSubqueries(forceLike);
+  const buildBaseWhere = (forceLike = false, mode: "all" | "local" | "relation" = "all") => {
+    const subs = searchSubqueries(forceLike);
+    const subqueries = mode === "all" ? subs.all : subs[mode];
     return (cols: any, ops: any) => {
-      const { and, eq, like, gt, gte, lt, lte, isNull, isNotNull, or } = ops;
       const conditions: any[] = [];
-      if (tenancy.tenantCondition) conditions.push(tenancy.tenantCondition);
-      if (config.softDelete) conditions.push(trashedOnly ? isNotNull(cols[config.softDelete]) : isNull(cols[config.softDelete]));
-      if (config.scope) {
-        const scoped = config.scope(cols, ops, appContext);
-        if (scoped) conditions.push(scoped);
-      }
+      const filterCond = buildFilterConditions(cols, ops);
+      if (filterCond) conditions.push(filterCond);
       if (subqueries.length > 0) {
         const sqlTag = adapter.getSql();
-        conditions.push(or(...subqueries.map((sq: any) => sqlTag`${cols.id} IN (${sq})`)));
+        conditions.push(ops.or(...subqueries.map((sq: any) => sqlTag`${cols.id} IN (${sq})`)));
       } else if (q && config.search) {
-        conditions.push(eq(cols.id, -1));
+        conditions.push(ops.eq(cols.id, -1));
       }
-
-      const allowedFilters = config.filter?.allow || [];
-      for (const [key, value] of Object.entries(queryParams)) {
-        if (["limit", "page", "q", "sort", "order", "cursor", "after", "before", "direction", "trashed"].includes(key)) continue;
-        if (value === "" || value == null) continue;
-        const rangeMatch = key.match(/^(.+)__(gte|lte|gt|lt|like)$/);
-        let field: string = key;
-        let op = eq;
-        if (rangeMatch) {
-          const [, f, suffix] = rangeMatch;
-          field = f!;
-          if (suffix === "gte") op = gte;
-          else if (suffix === "lte") op = lte;
-          else if (suffix === "gt") op = gt;
-          else if (suffix === "lt") op = lt;
-          else if (suffix === "like") op = like;
-        }
-        if (deniedFields.has(field as string)) continue;
-        if (allowedFilters.length > 0 && !allowedFilters.includes(field as string)) continue;
-        if (cols[field]) {
-          const finalValue = op === like ? `%${value}%` : value;
-          conditions.push(op(cols[field], finalValue));
-        }
-      }
-      return conditions.length > 0 ? and(...conditions) : undefined;
+      return conditions.length > 0 ? ops.and(...conditions) : undefined;
     };
   };
 
@@ -323,13 +278,94 @@ export async function listResources(deps: ListDeps, c: any) {
   const queryKey = config.queryKey ?? config.name;
   const fetchLimit = isCursorRequest ? limit + 1 : limit;
 
+  /**
+   * Two-phase relevance search (P0.4): one JOIN for the page's ranked
+   * ids (tenancy/scope/softDelete/filter applied before LIMIT), then
+   * hydrate through the adapter and reorder in JS. Relation-only
+   * matches append after the local ranked window, ordered by id ASC.
+   * The total count query is the unchanged unranked count.
+   */
+  const runRankedSearch = async (): Promise<[any[], number]> => {
+    const cols = adapter.getColumns(config.table) as Record<string, any>;
+    const ops = adapter.getOperators();
+    const offsetVal = offset ?? 0;
+    const localLimit = maxCandidates !== undefined
+      ? Math.max(0, Math.min(limit, maxCandidates - offsetVal))
+      : limit;
+    const relationSubs = searchSubqueries(false).relation;
+
+    const rankedQuery = localLimit > 0 ? buildFts5RankedIdQuery({
+      table: config.table,
+      idColumn: cols.id,
+      tableName: config.search.virtualTable.tableName,
+      sanitizedQ,
+      weights: config.search.virtualTable.weights,
+      fields: (config.search.fields || []) as string[],
+      allowedFields: searchFields,
+      condition: buildFilterConditions(cols, ops),
+      limit: localLimit,
+      offset: offsetVal,
+      sqlTag: adapter.getSql(),
+    }) : null;
+
+    const [rankedRows, totalCount, localCount] = await Promise.all([
+      rankedQuery ? adapter.queryRaw(rankedQuery) : Promise.resolve([]),
+      adapter.count(config.table, baseWhere),
+      relationSubs.length > 0
+        ? adapter.count(config.table, buildBaseWhere(false, "local"))
+        : Promise.resolve(0),
+    ]);
+
+    const ids = (rankedRows as any[]).map((r: any) => r.id);
+    let rows: any[] = [];
+    if (ids.length > 0) {
+      const hydrated = await adapter.findMany(config.table, {
+        where: (c2: any, ops2: any) => {
+          const filterCond = buildFilterConditions(c2, ops2);
+          const inCond = ops2.inArray(c2.id, ids);
+          return filterCond ? ops2.and(filterCond, inCond) : inCond;
+        },
+        with: withTree, queryKey,
+      });
+      const byId = new Map(hydrated.map((r: any) => [r.id, r]));
+      rows = ids.map((id: any) => byId.get(id)).filter(Boolean);
+    }
+
+    if (relationSubs.length > 0 && ids.length < limit) {
+      const effectiveLocal = maxCandidates !== undefined
+        ? Math.min(localCount, maxCandidates)
+        : localCount;
+      const relationOffset = Math.max(0, offsetVal - effectiveLocal);
+      const relationLimit = limit - ids.length;
+      const relationWhere = (c2: any, ops2: any) => {
+        const base = buildBaseWhere(false, "relation")(c2, ops2);
+        const localSubs = searchSubqueries(false).local;
+        if (localSubs.length === 0) return base;
+        const sqlTag = adapter.getSql();
+        const notLocal = ops2.and(...localSubs.map((sq: any) => sqlTag`${c2.id} NOT IN (${sq})`));
+        return base ? ops2.and(base, notLocal) : notLocal;
+      };
+      const relationRows = await adapter.findMany(config.table, {
+        limit: relationLimit, offset: relationOffset,
+        orderBy: { field: "id", direction: "asc" },
+        where: relationWhere, with: withTree, queryKey,
+      });
+      rows = [...rows, ...relationRows];
+    }
+    return [rows, totalCount];
+  };
+
   let rawRows: any[];
   let total: number;
   try {
-    [rawRows, total] = await Promise.all([
-      adapter.findMany(config.table, { limit: fetchLimit, offset, orderBy: sqlOrderBy, where: cursorObj ? dataWhere : baseWhere, with: withTree, queryKey }),
-      adapter.count(config.table, baseWhere)
-    ]);
+    if (rankedSearch) {
+      [rawRows, total] = await runRankedSearch();
+    } else {
+      [rawRows, total] = await Promise.all([
+        adapter.findMany(config.table, { limit: fetchLimit, offset, orderBy: sqlOrderBy, where: cursorObj ? dataWhere : baseWhere, with: withTree, queryKey }),
+        adapter.count(config.table, baseWhere)
+      ]);
+    }
   } catch (err: any) {
     if (isFtsActive) {
       console.warn(`[HonoCube Search] Full-text search failed (${err.message}), falling back to LIKE search.`);

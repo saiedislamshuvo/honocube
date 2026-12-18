@@ -4,6 +4,12 @@ export {
   resolveSearchStrategy,
   buildFts5OrderExpression,
   buildFts5Subquery,
+  buildFts5MatchQuery,
+  buildFts5RankedIdQuery,
+  buildSearchSubqueries,
   buildTsvectorCondition,
+  escapeLikePattern,
+  buildLikeCondition,
+  indexableSearchFields,
   syncVirtualTableRecord,
 } from "../../search/engine.js";

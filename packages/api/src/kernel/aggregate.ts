@@ -3,10 +3,9 @@ import { evaluateFieldRule, deniedReadFields } from "../policy/access/field.js";
 import { parseLimit } from "./pagination.js";
 import { buildDateBucketSql } from "./date-buckets.js";
 import {
-  sanitizeFts5Query,
   resolveSearchStrategy,
-  buildFts5Subquery,
-  buildTsvectorCondition,
+  buildSearchSubqueries,
+  buildLikeCondition,
 } from "../search/engine.js";
 
 /**
@@ -84,85 +83,11 @@ export async function aggregateResources(deps: any, c: any) {
   };
 
   const searchFields = ((config.search?.fields || []) as string[]).filter((f) => !deniedFields.has(f));
-  const buildAggSearchSubqueries = () => {
-    const subqueries: any[] = [];
-    if (!q || !config.search) return subqueries;
-
-    if (searchStrategy === "fts5" && config.search.virtualTable?.tableName) {
-      const sanitizedQ = sanitizeFts5Query(q);
-      if (sanitizedQ) {
-        subqueries.push(
-          buildFts5Subquery(
-            config.search.virtualTable.tableName,
-            sanitizedQ,
-            config.search.virtualTable.weights,
-            searchFields,
-            sqlTag
-          )
-        );
-      }
-    } else if (searchStrategy === "tsvector") {
-      const tsCondition = buildTsvectorCondition(
-        config.search.tsvector,
-        searchFields,
-        q,
-        cols,
-        sqlTag
-      );
-      const searchConds = [tsCondition];
-      if (tenancy.tenantCondition) searchConds.push(tenancy.tenantCondition);
-      const localSubquery = adapter.getDb()
-        .select({ id: adapter.getColumn(config.table as any, "id") })
-        .from(config.table)
-        .where(ops.and(...searchConds));
-      subqueries.push(localSubquery);
-    } else {
-      if (searchFields.length > 0) {
-        const searchConds = [ops.or(...searchFields.map((f: string) => ops.like(adapter.getColumn(config.table as any, f), `%${q}%`)))];
-        if (tenancy.tenantCondition) searchConds.push(tenancy.tenantCondition);
-        const localSubquery = adapter.getDb()
-          .select({ id: adapter.getColumn(config.table as any, "id") })
-          .from(config.table)
-          .where(ops.and(...searchConds));
-        subqueries.push(localSubquery);
-      }
-    }
-
-    if (config.search.relations) {
-      for (const relName of config.search.relations) {
-        const oneRel = config.relations?.one?.find((r: any) => r.name === relName);
-        if (oneRel && oneRel.search) {
-          const relSubquery = adapter.getDb()
-            .select({ parentId: adapter.getColumn(config.table as any, oneRel.foreignKey) })
-            .from(config.table)
-            .innerJoin(oneRel.table, ops.eq(adapter.getColumn(oneRel.table, oneRel.referenceKey), adapter.getColumn(config.table as any, oneRel.foreignKey)))
-            .where(ops.or(...oneRel.search.map((f: string) => ops.like(adapter.getColumn(oneRel.table, f), `%${q}%`))));
-          subqueries.push(relSubquery);
-        }
-        const manyRel = config.relations?.many?.find((r: any) => r.name === relName);
-        if (manyRel && manyRel.search) {
-          const relSubquery = adapter.getDb()
-            .select({ parentId: adapter.getColumn(manyRel.table, manyRel.foreignKey) })
-            .from(manyRel.table)
-            .where(ops.or(...manyRel.search.map((f: string) => ops.like(adapter.getColumn(manyRel.table, f), `%${q}%`))));
-          subqueries.push(relSubquery);
-        }
-        const pivotRel = config.relations?.pivots?.find((r: any) => r.name === relName);
-        if (pivotRel && pivotRel.search && pivotRel.targetTable) {
-          const relSubquery = adapter.getDb()
-            .select({ parentId: adapter.getColumn(pivotRel.table, pivotRel.foreignKey) })
-            .from(pivotRel.table)
-            .innerJoin(pivotRel.targetTable, ops.eq(adapter.getColumn(pivotRel.targetTable, pivotRel.targetReferenceKey), adapter.getColumn(pivotRel.table, pivotRel.referenceKey)))
-            .where(ops.or(...pivotRel.search.map((f: string) => ops.like(adapter.getColumn(pivotRel.targetTable, f), `%${q}%`))));
-          subqueries.push(relSubquery);
-        }
-      }
-    }
-
-    return subqueries;
-  };
-
-  const searchSubqueries: any[] = buildAggSearchSubqueries();
+  const searchSubqueries: any[] = buildSearchSubqueries({
+    adapter, config, q: q ?? "", fields: searchFields,
+    strategy: searchStrategy, dialect,
+    tenantCondition: tenancy.tenantCondition,
+  }).all;
 
   // 3. Build WHERE conditions
   const conditions: any[] = [];
@@ -192,6 +117,7 @@ export async function aggregateResources(deps: any, c: any) {
     const rangeMatch = key.match(/^(.+)__(gte|lte|gt|lt|like)$/);
     let field = key;
     let op = ops.eq;
+    let isLike = false;
 
     if (rangeMatch) {
       const [, f, suffix] = rangeMatch;
@@ -200,14 +126,15 @@ export async function aggregateResources(deps: any, c: any) {
       else if (suffix === "lte") op = ops.lte;
       else if (suffix === "gt") op = ops.gt;
       else if (suffix === "lt") op = ops.lt;
-      else if (suffix === "like") op = ops.like;
+      else if (suffix === "like") isLike = true;
     }
 
     if (deniedFields.has(field)) continue;
     if (allowedFilters.length > 0 && !allowedFilters.includes(field)) continue;
     if (cols[field]) {
-      const finalValue = op === ops.like ? `%${value}%` : value;
-      conditions.push(op(cols[field], finalValue));
+      conditions.push(isLike
+        ? buildLikeCondition(cols[field], String(value), sqlTag, dialect)
+        : op(cols[field], value));
     }
   }
 

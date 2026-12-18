@@ -1,4 +1,5 @@
 import { ApiError } from "../utils/errors.js";
+import { buildLikeCondition } from "../search/engine.js";
 
 /**
  * Naming-series generation for documents (ERP style numbering), P0.2/H6.
@@ -165,8 +166,8 @@ async function allocateLegacyScan(
   // Escape LIKE wildcards in payload-derived prefixes; include trashed
   // rows (no soft-delete filter) so numbers are never reused; numeric
   // max in JS so pad overflow (99999 -> 100000) cannot stick.
-  const escaped = prefix.replace(/[\\%_]/g, (ch: string) => `\\${ch}`);
-  const conditions: any[] = [ops.like(col, `${escaped}%`)];
+  const conditions: any[] = [buildLikeCondition(
+    col, prefix, tx.getSql(), (tx.getDialect?.() as any) ?? "sqlite", "prefix")];
   if (tenancy?.tenantCondition) conditions.push(tenancy.tenantCondition);
   const existing = await tx.findMany(config.table, { where: ops.and(...conditions) });
   let max = 0;

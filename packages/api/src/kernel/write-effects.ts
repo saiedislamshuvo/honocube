@@ -1,6 +1,6 @@
 import { getClientIp, getUserAgent, isTrustProxy } from "../http/request-info.js";
 import { computeFieldDiff, sanitizeAuditSnapshot } from "../extensions/audit-helpers.js";
-import { syncVirtualTableRecord } from "../search/engine.js";
+import { syncVirtualTableRecord, indexableSearchFields } from "../search/engine.js";
 import { projectSystemRecord, systemDiffSets } from "./project-system.js";
 
 /**
@@ -112,7 +112,8 @@ export function createWriteEffects(deps: any) {
         unit.kind === "restore" ? "update" : unit.kind,
         searchRecord,
         config.search.virtualTable,
-        (config.search.fields || []) as string[],
+        // H16: hidden / FLAC-restricted fields are never indexed.
+        indexableSearchFields(config),
         ctx.adapter
       );
     } catch (err) {
