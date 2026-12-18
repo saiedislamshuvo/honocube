@@ -1,4 +1,4 @@
-import { getClientIp, getUserAgent } from "../http/request-info.js";
+import { getClientIp, getUserAgent, isTrustProxy } from "../http/request-info.js";
 import { computeFieldDiff, sanitizeAuditSnapshot } from "../extensions/audit-helpers.js";
 import { syncVirtualTableRecord } from "../search/engine.js";
 import { projectSystemRecord, systemDiffSets } from "./project-system.js";
@@ -160,7 +160,7 @@ export function createWriteEffects(deps: any) {
           ? sanitizeAuditSnapshot(projectForSystem(record), auditExcludeFields, auditMaskFields, auditMaskString)
           : null,
         metadata,
-        ip: getClientIp(ctx.c),
+        ip: getClientIp(ctx.c, { trustProxy: isTrustProxy(globalConfig) }),
         userAgent: getUserAgent(ctx.c),
         timestamp: new Date().toISOString(),
       }, ctx.c, ctx.appContext);

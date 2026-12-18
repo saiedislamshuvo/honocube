@@ -4,6 +4,7 @@ import type {
   WebhookEndpoint,
   WebhookEndpointConfig,
   WebhookDeliveryRecord,
+  OutboundUrlOptions,
 } from "@honocube/contracts";
 
 /**
@@ -54,6 +55,8 @@ import {
   signWebhookPayload,
   isWebhookEventMatch,
   toJsonSafe,
+  guardedFetch,
+  OutboundUrlError,
 } from "@honocube/contracts";
 
 
@@ -72,10 +75,60 @@ export function calculateRetryBackoff(
 export interface DispatchWebhookOptions {
   fetchFn?: typeof fetch;
   timestamp?: number;
+  /**
+   * Operator-owned SSRF egress policy (C3). Defaults: https only,
+   * private/reserved destinations denied, 10s timeout, response body
+   * capped at 8 KiB, redirects re-validated. Endpoint registrants
+   * cannot widen this.
+   */
+  outbound?: OutboundUrlOptions;
 }
 
 /**
- * Dispatches a single webhook notification with HMAC-SHA256 headers.
+ * Headers a registrant may never set: the signature/event/delivery
+ * headers are applied last by the dispatcher, and Host/Content-Length/
+ * hop-by-hop headers belong to the transport.
+ */
+const RESERVED_WEBHOOK_HEADERS = new Set([
+  "x-honocube-signature",
+  "x-honocube-event",
+  "x-honocube-delivery",
+  "host",
+  "content-length",
+  "content-type",
+  "connection",
+  "transfer-encoding",
+  "keep-alive",
+  "te",
+  "trailer",
+  "upgrade",
+]);
+
+export function buildWebhookHeaders(
+  endpoint: WebhookEndpointConfig,
+  signature: string,
+  event: string,
+  deliveryId: string
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(endpoint.headers ?? {})) {
+    if (RESERVED_WEBHOOK_HEADERS.has(name.toLowerCase())) continue;
+    headers[name] = value;
+  }
+  // Reserved headers last, so nothing registrant-controlled can
+  // override the signature.
+  headers["Content-Type"] = "application/json";
+  headers["X-Honocube-Signature"] = signature;
+  headers["X-Honocube-Event"] = event;
+  headers["X-Honocube-Delivery"] = deliveryId;
+  return headers;
+}
+
+/**
+ * Dispatches a single webhook notification with HMAC-SHA256 headers,
+ * through the shared outbound-URL guard. A blocked destination is
+ * never fetched; the delivery record carries the block as its error.
+ * The stored `responseBody` is a capped prefix, never the full body.
  */
 export async function dispatchSingleWebhook(
   endpoint: WebhookEndpointConfig,
@@ -89,78 +142,59 @@ export async function dispatchSingleWebhook(
   const timestamp = options?.timestamp ?? Math.floor(Date.now() / 1000);
   const startTime = Date.now();
   const signature = await signWebhookPayload(record, endpoint.secret, timestamp);
+  const headers = buildWebhookHeaders(endpoint, signature, String(record.event), deliveryId);
 
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    "X-Honocube-Signature": signature,
-    "X-Honocube-Event": String(record.event),
-    "X-Honocube-Delivery": deliveryId,
-    ...(endpoint.headers ?? {}),
+  const base = {
+    id: deliveryId,
+    outboxId: record.id,
+    endpointUrl: endpoint.url,
+    event: String(record.event),
+    attempt: (record.attempts ?? 0) + 1,
+    requestHeaders: headers,
+    requestPayload: record,
+    timestamp: new Date().toISOString(),
   };
 
   const fetchImpl = options?.fetchFn ?? globalThis.fetch;
   if (!fetchImpl) {
     return {
-      id: deliveryId,
-      outboxId: record.id,
-      endpointUrl: endpoint.url,
-      event: String(record.event),
-      attempt: (record.attempts ?? 0) + 1,
+      ...base,
       statusCode: null,
       durationMs: 0,
       error: "No fetch implementation available",
-      requestHeaders: headers,
-      requestPayload: record,
       responseBody: null,
-      timestamp: new Date().toISOString(),
     };
   }
 
   try {
-    const res = await fetchImpl(endpoint.url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(toJsonSafe(record)),
-    });
+    const { response, bodyText } = await guardedFetch(
+      endpoint.url,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(toJsonSafe(record)),
+      },
+      { ...(options?.outbound ?? {}), fetchFn: fetchImpl }
+    );
 
-    const durationMs = Date.now() - startTime;
-    let responseText: string | null = null;
-    try {
-      responseText = await res.text();
-    } catch {
-      // Ignore body read errors
-    }
-
-    const isOk = res.ok;
+    const isOk = response.ok;
     return {
-      id: deliveryId,
-      outboxId: record.id,
-      endpointUrl: endpoint.url,
-      event: String(record.event),
-      attempt: (record.attempts ?? 0) + 1,
-      statusCode: res.status,
-      durationMs,
-      error: isOk ? null : `HTTP ${res.status}: ${res.statusText || responseText || "Error"}`,
-      requestHeaders: headers,
-      requestPayload: record,
-      responseBody: responseText,
-      timestamp: new Date().toISOString(),
+      ...base,
+      statusCode: response.status,
+      durationMs: Date.now() - startTime,
+      // Status line only — the body is not echoed into the error.
+      error: isOk ? null : `HTTP ${response.status}${response.statusText ? `: ${response.statusText}` : ""}`,
+      responseBody: bodyText,
     };
   } catch (err: any) {
-    const durationMs = Date.now() - startTime;
     return {
-      id: deliveryId,
-      outboxId: record.id,
-      endpointUrl: endpoint.url,
-      event: String(record.event),
-      attempt: (record.attempts ?? 0) + 1,
+      ...base,
       statusCode: null,
-      durationMs,
-      error: err?.message ?? String(err),
-      requestHeaders: headers,
-      requestPayload: record,
+      durationMs: Date.now() - startTime,
+      error: err instanceof OutboundUrlError
+        ? `Blocked outbound webhook URL (${err.reason}): ${err.message}`
+        : err?.message ?? String(err),
       responseBody: null,
-      timestamp: new Date().toISOString(),
     };
   }
 }
@@ -173,6 +207,8 @@ export interface ProcessOutboxOptions {
   limit?: number;
   fetch?: typeof fetch;
   now?: number;
+  /** Operator-owned SSRF egress policy, applied to every dispatch. */
+  outbound?: OutboundUrlOptions;
 }
 
 export interface ProcessOutboxResult {
@@ -278,7 +314,7 @@ export async function processOutboxQueue(
         if (!allowed) continue;
       }
 
-      const delivery = await dispatchSingleWebhook(ep, record, { fetchFn });
+      const delivery = await dispatchSingleWebhook(ep, record, { fetchFn, outbound: options.outbound });
 
       if (delivery.error || (delivery.statusCode && (delivery.statusCode < 200 || delivery.statusCode >= 300))) {
         allSuccess = false;

@@ -1,12 +1,14 @@
 import { eq, or } from "drizzle-orm";
+import { DomainError } from "@honocube/contracts";
 import type { DomainMapping } from "@honocube/contracts";
 import type { TenantDomainStore } from "./store.js";
+import { normalizeDomain, normalizeHost } from "./normalize.js";
 
 export function createDrizzleTenantDomainStore(options: { db: any; table: any }): TenantDomainStore {
   const { db, table } = options;
   const toRow = (mapping: DomainMapping) => ({
     id: mapping.id,
-    domain: mapping.domain.toLowerCase(),
+    domain: normalizeDomain(mapping.domain),
     tenantId: String(mapping.tenantId),
     type: mapping.type,
     status: mapping.status,
@@ -37,16 +39,31 @@ export function createDrizzleTenantDomainStore(options: { db: any; table: any })
   const store: TenantDomainStore = {
     async list() { return (await db.select().from(table)).map(fromRow); },
     async get(idOrDomain) {
+      const host = normalizeHost(idOrDomain);
       const [row] = await db.select().from(table).where(
-        or(eq(table.id, idOrDomain), eq(table.domain, idOrDomain.toLowerCase())),
+        host ? or(eq(table.id, idOrDomain), eq(table.domain, host)) : eq(table.id, idOrDomain),
       ).limit(1);
       return row ? fromRow(row) : undefined;
     },
     async save(mapping) {
-      await db.insert(table).values(toRow(mapping)).onConflictDoUpdate({
-        target: table.id,
-        set: toRow(mapping),
-      });
+      const row = toRow(mapping);
+      // Friendly conflict first; the unique index on `domain` is the
+      // race-safe enforcement and its violation maps to the same error.
+      const existing = await store.get(row.domain);
+      if (existing && existing.id !== mapping.id) {
+        throw new DomainError("DOMAIN_CONFLICT", `Domain '${row.domain}' is already registered.`);
+      }
+      try {
+        await db.insert(table).values(row).onConflictDoUpdate({
+          target: table.id,
+          set: row,
+        });
+      } catch (error: any) {
+        if (/unique|constraint/i.test(String(error?.message ?? error))) {
+          throw new DomainError("DOMAIN_CONFLICT", `Domain '${row.domain}' is already registered.`);
+        }
+        throw error;
+      }
       return mapping;
     },
     async delete(idOrDomain) {

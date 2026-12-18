@@ -7,7 +7,7 @@
  */
 
 import type { Plugin, PluginContext, AutomationRule, AutomationEngine, AutomationEngineOptions } from "@honocube/contracts";
-import { guardPluginApp } from "@honocube/contracts";
+import { guardPluginApp, OutboundUrlError } from "@honocube/contracts";
 import {
   createAutomationEngine,
   type AutomationEngineExOptions,
@@ -68,8 +68,15 @@ export function createAutomationPlugin(options: AutomationPluginOptions = {}): P
 
       api.post("/automations", async (c: any) => {
         const body = await c.req.json();
-        const rule = await engine!.addRule({ enabled: true, ...body, tenantId: resolvedTenantId(c) } as AutomationRule);
-        return c.json({ data: rule }, 201);
+        try {
+          const rule = await engine!.addRule({ enabled: true, ...body, tenantId: resolvedTenantId(c) } as AutomationRule);
+          return c.json({ data: rule }, 201);
+        } catch (error: any) {
+          if (error instanceof OutboundUrlError) {
+            return c.json({ error: error.message, code: error.code, reason: error.reason }, 400);
+          }
+          throw error;
+        }
       });
 
       api.get("/automations/logs", async (c: any) => {
@@ -83,9 +90,16 @@ export function createAutomationPlugin(options: AutomationPluginOptions = {}): P
       });
 
       api.put("/automations/:id", async (c: any) => {
-        const updated = await engine!.updateRule(c.req.param("id"), { ...(await c.req.json()), tenantId: resolvedTenantId(c) });
-        if (!updated) return c.json({ error: "Automation rule not found" }, 404);
-        return c.json({ data: updated });
+        try {
+          const updated = await engine!.updateRule(c.req.param("id"), { ...(await c.req.json()), tenantId: resolvedTenantId(c) });
+          if (!updated) return c.json({ error: "Automation rule not found" }, 404);
+          return c.json({ data: updated });
+        } catch (error: any) {
+          if (error instanceof OutboundUrlError) {
+            return c.json({ error: error.message, code: error.code, reason: error.reason }, 400);
+          }
+          throw error;
+        }
       });
 
       api.delete("/automations/:id", async (c: any) => {

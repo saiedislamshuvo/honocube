@@ -320,6 +320,15 @@ export interface TenancyConfig<
    */
   domains?: DomainManager;
   domainManager?: DomainManager;
+
+  /**
+   * Trust forwarded headers (`x-forwarded-host` for host-based tenant
+   * selection, `x-forwarded-for` / `cf-connecting-ip` / `x-real-ip`
+   * for rate-limit keys and audit IPs). Default false. Enable only
+   * behind a proxy that overwrites these headers; otherwise any client
+   * can spoof another tenant's host (H1).
+   */
+  trustProxy?: boolean;
 }
 
 export interface ResourceTenancyConfig {
@@ -1249,6 +1258,12 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
   onEvent?: (event: ResourceEvent<AppContext>) => Promise<void> | void;
   getContext?: (c: Context<{ Bindings: Env }>) => Promise<AppContext> | AppContext;
   tenancy?: TenancyConfig<Env, AppContext>;
+  /**
+   * Trust forwarded IP headers for rate limiting / audit IPs when
+   * tenancy is not configured. Default false; see
+   * `TenancyConfig.trustProxy`.
+   */
+  trustProxy?: boolean;
   /**
    * Auth port surface (RFC 0002 P3): the kernel resolves actors and
    * permissions through these hooks — Better Auth or any adapter fills

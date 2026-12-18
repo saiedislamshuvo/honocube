@@ -6,6 +6,7 @@
 export { createDomainsPlugin } from "./plugin.js";
 export type { DomainsPluginOptions } from "./plugin.js";
 export { createDomainManager, DEFAULT_RESERVED_SUBDOMAINS } from "./base-manager.js";
+export { normalizeDomain, normalizeHost } from "./normalize.js";
 export {
   createPersistentDomainManager,
   type PersistentDomainManager,
@@ -23,8 +24,10 @@ export type {
   DomainManagerOptions,
   DomainResolution,
   DomainManager,
+  RegisterDomainInput,
+  DomainErrorCode,
   Plugin,
   PluginContext,
 } from "@honocube/contracts";
 
-export { isValidDomain, formatDomainUrl } from "@honocube/contracts";
+export { isValidDomain, formatDomainUrl, DomainError } from "@honocube/contracts";

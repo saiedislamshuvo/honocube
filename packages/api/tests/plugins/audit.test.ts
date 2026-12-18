@@ -64,6 +64,8 @@ describe("Automated Audit Trail and Field-Level Diff Logging Engine", () => {
 
     const app = createApp<{ Bindings: Record<string, unknown> }, { userId: number }>({
       adapter,
+      // Audit IP comes from X-Forwarded-For only behind a trusted proxy (H1).
+      trustProxy: true,
       getContext: () => ({ userId: 99 }),
       plugins: [captureFeature(capturedEntries)],
       audit: {

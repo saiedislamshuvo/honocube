@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import { ApiError } from "../utils/errors.js";
 import type { TenancyValue } from "../types.js";
 import type { DatabaseAdapter } from "../adapters/base.js";
+import { isTrustProxy } from "../http/request-info.js";
 
 export interface ResolvedTenancyContext {
   isTenancyActive: boolean;
@@ -59,16 +60,52 @@ export function createTenancyResolver(globalConfig: any, config: any) {
       ? await globalConfig.tenancy.resolve(c, appContext)
       : undefined;
 
-    // Host-Based Custom Domain & Subdomain Resolution (Issue #150)
+    // Host-Based Custom Domain & Subdomain Resolution (Issue #150, H1).
+    // The host *selects* a tenant; authenticated membership
+    // *authorizes* it. `x-forwarded-host` is honoured only under
+    // trustProxy — otherwise it is a client-supplied tenant spoof.
     const domainManager =
       (config as any)?.domainManager ||
       (globalConfig as any)?.domainManager ||
-      (globalConfig?.tenancy as any)?.domainManager;
-    if ((tenantVal === undefined || tenantVal === null) && domainManager) {
-      const host = c.req.header("x-forwarded-host") || c.req.header("host") || "";
-      const domainResolution = await domainManager.resolveTenantFromHost(host);
-      if (domainResolution?.tenantId !== null && domainResolution?.tenantId !== undefined) {
-        tenantVal = domainResolution.tenantId;
+      (globalConfig?.tenancy as any)?.domainManager ||
+      (globalConfig?.tenancy as any)?.domains;
+    if (domainManager) {
+      const forwardedHost = isTrustProxy(globalConfig)
+        ? c.req.header("x-forwarded-host")?.split(",")[0]?.trim()
+        : undefined;
+      const host = forwardedHost || c.req.header("host") || "";
+      const domainResolution = host
+        ? await domainManager.resolveTenantFromHost(host)
+        : undefined;
+      const hostTenantId = domainResolution?.tenantId;
+      if (hostTenantId !== null && hostTenantId !== undefined) {
+        // Membership evidence: the tenancy resolver's answer and/or
+        // tenant claims on the authenticated context. When either
+        // exists, the host-selected tenant must be a member —
+        // mismatch is 403, never a silent switch to the host tenant.
+        const membership = new Set<string>();
+        const addMembership = (value: any) => {
+          if (value === undefined || value === null || value === "") return;
+          for (const v of Array.isArray(value) ? value : [value]) {
+            if (v !== undefined && v !== null && v !== "") membership.add(String(v));
+          }
+        };
+        addMembership(tenantVal);
+        addMembership(appContext?.tenantId);
+        addMembership(appContext?.tenant?.id);
+        addMembership(appContext?.tenantIds);
+        addMembership(appContext?.user?.tenantId);
+        addMembership(appContext?.user?.tenantIds);
+        if (membership.size > 0 && !membership.has(String(hostTenantId))) {
+          throw new ApiError(
+            403,
+            "TENANT_HOST_MISMATCH",
+            "The request host belongs to a different tenant than the authenticated membership."
+          );
+        }
+        if (tenantVal === undefined || tenantVal === null || tenantVal === "") {
+          tenantVal = hostTenantId;
+        }
       }
     }
 

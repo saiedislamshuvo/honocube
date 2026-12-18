@@ -103,3 +103,41 @@ if (!result.valid) {
   return new Response("Invalid webhook signature", { status: 401 });
 }
 ```
+
+### Outbound destination policy (SSRF)
+
+Webhook delivery, the `/webhooks/test` endpoint, endpoint registration and
+automation `webhook_post` actions all pass through one operator-owned egress
+policy. By default only `https:` destinations are allowed, and private,
+reserved, loopback, link-local (including the `169.254.169.254` cloud
+metadata address) and local/internal hostnames are refused — a blocked URL
+is never fetched. Registrant-supplied headers cannot override
+`X-Honocube-Signature`/`X-Honocube-Event`/`X-Honocube-Delivery`, `Host` or
+`Content-Length`. Deliveries time out after 10s, redirects are re-validated
+per hop, and the stored `responseBody` is a capped prefix (8 KiB), never the
+full body.
+
+Widen the policy only as the operator, never from tenant input:
+
+```typescript
+const webhooksPlugin = createWebhookPlugin({
+  outbound: {
+    // Strong mode: pin egress to hosts you control.
+    allowedHosts: ["billing.example.com", "*.partner.example.net"],
+    // Optional DNS-rebinding defence where the platform allows it:
+    // resolveHost: async (host) => (await lookup(host, { all: true })).map(r => r.address),
+    timeoutMs: 5_000,
+    maxResponseBodyBytes: 4_096,
+    // Development / trusted internal receivers only:
+    // allowHttp: true,
+    // allowPrivateHosts: true,
+  },
+});
+```
+
+Residual risk: without `resolveHost` the guard judges the literal hostname,
+and even with it `fetch` re-resolves at connect time — on Cloudflare Workers
+there is no DNS pinning to close that rebinding window. `allowedHosts` is
+the strong mode. The same `outbound` option exists on
+`createAutomationPlugin` / `createAutomationEngine` and
+`createWebhookManager`.

@@ -15,6 +15,7 @@ export * from "./automation.js";
 export * from "./webhooks.js";
 export * from "./custom-fields.js";
 export * from "./domains.js";
+export * from "./outbound-url.js";
 export * from "./currency.js";
 export * from "./template.js";
 export * from "./notifications.js";

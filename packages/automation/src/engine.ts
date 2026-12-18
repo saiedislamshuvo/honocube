@@ -2,6 +2,9 @@ import {
   evaluateCondition,
   interpolateTemplate,
   getNestedValue,
+  guardedFetch,
+  validateOutboundUrl,
+  OutboundUrlError,
 } from "@honocube/contracts";
 import type {
   AutomationRule,
@@ -27,11 +30,32 @@ export interface AutomationEngineExOptions extends AutomationEngineOptions {
 }
 
 /**
+ * Validates every `webhook_post` target in a rule against the operator
+ * egress policy (C3). Runs at rule registration so a blocked URL is
+ * refused up front; dispatch re-validates (including DNS) regardless.
+ * Action options are rule-author controlled and can never widen the
+ * policy — only engine options count.
+ */
+export function validateAutomationRuleOutbound(
+  rule: Pick<AutomationRule, "actions">,
+  outbound: AutomationEngineOptions["outbound"]
+): void {
+  for (const action of rule.actions ?? []) {
+    if (action.type === "webhook_post" && action.target) {
+      validateOutboundUrl(action.target, outbound);
+    }
+  }
+}
+
+/**
  * Creates a low-code workflow automation engine for conditional trigger-condition-action execution.
  */
 export function createAutomationEngine(
   options: AutomationEngineExOptions = {}
 ): AutomationEngine {
+  for (const rule of options.initialRules ?? []) {
+    validateAutomationRuleOutbound(rule, options.outbound);
+  }
   const ruleStore = options.ruleStore ?? createMemoryAutomationRuleStore(options.initialRules ?? []);
   const ruleInitialization = options.ruleStore
     ? Promise.all((options.initialRules ?? []).map((rule) => ruleStore.add(rule)))
@@ -94,7 +118,10 @@ export function createAutomationEngine(
     return { sent: true, title, body, severity };
   });
 
-  // 3. Default Handler: webhook_post
+  // 3. Default Handler: webhook_post — through the shared outbound
+  // guard (C3): https-only by default, private/reserved destinations
+  // denied and never fetched, timeout, re-validated redirects, capped
+  // response body (discarded, never returned to the rule author).
   actionHandlers.set("webhook_post", async (action, { record, event }) => {
     const url = action.target;
     if (!url) return { dispatched: false, reason: "No webhook URL provided" };
@@ -104,21 +131,33 @@ export function createAutomationEngine(
       : { event: event.type, resource: event.resource, data: record, timestamp: Date.now() };
 
     const fetchFn = options.fetchFn ?? globalThis.fetch;
+    const headers: Record<string, string> = {};
+    for (const [name, value] of Object.entries(action.options?.headers || {})) {
+      const lower = name.toLowerCase();
+      // Transport-owned / signature headers cannot be forged by a rule.
+      if (["host", "content-length", "content-type", "connection", "transfer-encoding"].includes(lower)) continue;
+      if (lower.startsWith("x-honocube-")) continue;
+      headers[name] = String(value);
+    }
+    headers["content-type"] = "application/json";
     try {
-      const res = await fetchFn(url, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          ...(action.options?.headers || {}),
-        },
-        body: JSON.stringify(payload),
-      });
-      const ok = res.status >= 200 && res.status < 300;
+      const { response } = await guardedFetch(
+        url,
+        { method: "POST", headers, body: JSON.stringify(payload) },
+        { ...(options.outbound ?? {}), fetchFn }
+      );
+      const ok = response.status >= 200 && response.status < 300;
       return ok
-        ? { dispatched: true, statusCode: res.status, url }
-        : { dispatched: false, statusCode: res.status, url };
+        ? { dispatched: true, statusCode: response.status, url }
+        : { dispatched: false, statusCode: response.status, url };
     } catch (err: any) {
-      return { dispatched: false, url, error: err?.message || String(err) };
+      return {
+        dispatched: false,
+        url,
+        error: err instanceof OutboundUrlError
+          ? `Blocked outbound webhook URL (${err.reason}): ${err.message}`
+          : err?.message || String(err),
+      };
     }
   });
 
@@ -182,6 +221,11 @@ export function createAutomationEngine(
 
   const engine: AutomationEngine = {
     addRule(rule) {
+      try {
+        validateAutomationRuleOutbound(rule, options.outbound);
+      } catch (error) {
+        return Promise.reject(error);
+      }
       return ruleInitialization.then(() => ruleStore.add(rule));
     },
 
@@ -199,6 +243,7 @@ export function createAutomationEngine(
     },
 
     async updateRule(id, updates) {
+      if (updates.actions) validateAutomationRuleOutbound({ actions: updates.actions }, options.outbound);
       // The store owns read/merge/write semantics; an extra engine read would
       // race concurrent changes and double the I/O on every update.
       await ruleInitialization;

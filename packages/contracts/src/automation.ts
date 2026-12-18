@@ -5,6 +5,7 @@
 
 import type { RealtimeEvent } from "./realtime.js";
 import type { ConditionOperator } from "./notifications.js";
+import type { OutboundUrlOptions } from "./outbound-url.js";
 
 export type AutomationTriggerEvent =
   | "create"
@@ -98,6 +99,13 @@ export interface AutomationEngineOptions {
    * Defaults to `globalThis.fetch`.
    */
   fetchFn?: typeof fetch;
+  /**
+   * Operator-owned SSRF egress policy for the default `webhook_post`
+   * action (https-only by default, private/reserved destinations
+   * denied, optional host allowlist / DNS resolver port, timeout and
+   * response-body cap). Rule authors cannot widen it via action options.
+   */
+  outbound?: OutboundUrlOptions;
 }
 
 export interface AutomationEngine {

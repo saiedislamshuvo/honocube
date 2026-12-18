@@ -1,9 +1,9 @@
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export function declareTenantDomainTable(name = "tenant_domains") {
   return sqliteTable(name, {
     id: text("id").primaryKey(),
-    domain: text("domain").notNull().unique(),
+    domain: text("domain").notNull(), // normalized; unique index below
     tenantId: text("tenant_id").notNull(),
     type: text("type").notNull(),
     status: text("status").notNull(),
@@ -15,5 +15,11 @@ export function declareTenantDomainTable(name = "tenant_domains") {
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
     error: text("error"),
-  });
+  }, (table) => [
+    // Race-safe uniqueness of the normalized domain across all tenants
+    // (C1): re-registering another tenant's domain conflicts at the
+    // store level even when two instances race past the manager check.
+    // Existing duplicate rows must be deduped before this index is added.
+    uniqueIndex(`${name}_domain_unique`).on(table.domain),
+  ]);
 }

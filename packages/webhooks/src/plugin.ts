@@ -12,9 +12,16 @@ import type {
   OutboxRecord,
   WebhookEndpoint,
   WebhookDeliveryRecord,
+  OutboundUrlOptions,
 } from "@honocube/contracts";
 import { guardPluginApp } from "@honocube/contracts";
-import { isWebhookEventMatch, generateWebhookSecret } from "@honocube/contracts";
+import {
+  isWebhookEventMatch,
+  generateWebhookSecret,
+  assertOutboundUrl,
+  validateOutboundUrl,
+  OutboundUrlError,
+} from "@honocube/contracts";
 import { dispatchSingleWebhook, toWebhookEndpointConfig, calculateRetryBackoff } from "./pipeline.js";
 import type { OutboxStore, DeliveryStore, WebhookEndpointStore } from "./store.js";
 import { createMemoryOutboxStore, createMemoryDeliveryStore, createMemoryWebhookEndpointStore } from "./store.js";
@@ -30,6 +37,13 @@ export interface WebhookPluginOptions {
   /** Explicitly serve admin routes without authorization. Default: false (fail-closed). */
   public?: boolean;
   fetchFn?: typeof fetch;
+  /**
+   * Operator-owned SSRF egress policy for registration, test and
+   * delivery (C3): https-only by default, private/reserved denied,
+   * optional allowlist/resolver, timeout, body cap. Registrants
+   * cannot widen it.
+   */
+  outbound?: OutboundUrlOptions;
   maxAttempts?: number;
   retryBackoffMs?: number;
   /** "async" schedules delivery after the current task; "sync" awaits it. */
@@ -52,6 +66,9 @@ const redactEndpoint = (endpoint: any) => {
 };
 
 export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin {
+  // Static endpoints are operator configuration: fail fast at boot on
+  // a destination the egress policy would block at delivery time.
+  for (const ep of options.endpoints ?? []) validateOutboundUrl(ep.url, options.outbound);
   const endpointStore = options.endpointStore ?? createMemoryWebhookEndpointStore();
   const endpointRegistration = Promise.all(
     (options.endpoints ?? []).map((ep) => endpointStore.register(ep))
@@ -80,7 +97,7 @@ export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin 
       const delivery: WebhookDeliveryRecord = await dispatchSingleWebhook(
         toWebhookEndpointConfig(ep),
         record,
-        { fetchFn }
+        { fetchFn, outbound: options.outbound }
       );
       await deliveryStore.record(delivery);
       if (delivery.error || (delivery.statusCode && (delivery.statusCode < 200 || delivery.statusCode >= 300))) {
@@ -156,6 +173,14 @@ export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin 
         if (!body.url || !body.secret) {
           return c.json({ error: "url and secret are required" }, 400);
         }
+        try {
+          await assertOutboundUrl(body.url, options.outbound);
+        } catch (error: any) {
+          if (error instanceof OutboundUrlError) {
+            return c.json({ error: error.message, code: error.code, reason: error.reason }, 400);
+          }
+          throw error;
+        }
         const endpoint = await endpointStore.register({
           ...body,
           id: body.id || undefined,
@@ -197,6 +222,14 @@ export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin 
         if (!body.url || !body.secret) {
           return c.json({ error: "url and secret are required" }, 400);
         }
+        try {
+          await assertOutboundUrl(body.url, options.outbound);
+        } catch (error: any) {
+          if (error instanceof OutboundUrlError) {
+            return c.json({ error: error.message, code: error.code, reason: error.reason }, 400);
+          }
+          throw error;
+        }
         const record: OutboxRecord = {
           id: `test_${Date.now()}`,
           resource: "system",
@@ -214,7 +247,7 @@ export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin 
         const delivery = await dispatchSingleWebhook(
           { url: body.url, secret: body.secret, headers: body.headers, disabled: false },
           record,
-          { fetchFn }
+          { fetchFn, outbound: options.outbound }
         );
         await deliveryStore.record(delivery);
         return c.json({ data: delivery });

@@ -66,6 +66,8 @@ describe("Universal Rate Limiting", () => {
       },
     };
 
+    // Forwarded IP headers are spoofable, so the default key ignores
+    // them unless trustProxy is enabled (H1).
     const app = createApp({ adapter, rateLimiter });
     const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
@@ -78,6 +80,20 @@ describe("Universal Rate Limiting", () => {
       headers: { "cf-connecting-ip": "192.168.1.1" },
     });
     expect(res.status).toBe(200);
+    expect(checkedKey).not.toContain("192.168.1.1");
+    expect(checkedKey).toContain("anon");
+
+    const trustedApp = createApp({ adapter, rateLimiter, trustProxy: true });
+    const trustedResource = trustedApp.defineResource({ public: true, name: "posts",
+      table: posts,
+      rateLimit: { limit: 5, window: "1m" },
+      validator: z.object({ title: z.string() }),
+    });
+    const trustedRes = await trustedResource.request("/", {
+      method: "GET",
+      headers: { "cf-connecting-ip": "192.168.1.1" },
+    });
+    expect(trustedRes.status).toBe(200);
     expect(checkedKey).toContain("192.168.1.1");
   });
 });

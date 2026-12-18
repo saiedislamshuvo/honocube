@@ -7,9 +7,10 @@ export interface PersistentDomainManagerOptions extends DomainManagerOptions {
   store: TenantDomainStore;
 }
 
-export interface PersistentDomainManager extends Omit<DomainManager, "registerDomain" | "removeDomain" | "setPrimaryDomain"> {
+export interface PersistentDomainManager extends Omit<DomainManager, "registerDomain" | "removeDomain" | "verifyDomain" | "setPrimaryDomain"> {
   registerDomain(params: Parameters<DomainManager["registerDomain"]>[0]): Promise<DomainMapping>;
-  removeDomain(domainOrId: string): Promise<boolean>;
+  verifyDomain(domainOrId: string, tenantId?: string | number): Promise<{ verified: boolean; mapping: DomainMapping; error?: string }>;
+  removeDomain(domainOrId: string, tenantId?: string | number): Promise<boolean>;
   setPrimaryDomain(tenantId: string | number, domainOrId: string): Promise<DomainMapping | undefined>;
   hydrate(): Promise<void>;
 }
@@ -29,9 +30,17 @@ export async function createPersistentDomainManager(
   const facade: PersistentDomainManager = {
     hydrate,
     registerDomain: async (params) => {
-      // Validate/create at once from the known current snapshot.
+      // Validate/create at once from the known current snapshot. The
+      // store's unique domain index is the race-safe backstop: if
+      // another instance won the race, roll the in-memory mapping back
+      // so this instance never resolves a domain it does not own.
       const mapping = manager.registerDomain(params);
-      await store.save(mapping);
+      try {
+        await store.save(mapping);
+      } catch (error) {
+        manager.removeDomain(mapping.id);
+        throw error;
+      }
       // Persist other demoted primaries alongside a newly registered primary.
       if (mapping.isPrimary) {
         for (const sibling of manager.listDomains(params.tenantId)) await store.save(sibling);
@@ -40,15 +49,17 @@ export async function createPersistentDomainManager(
     },
     getDomain: (idOrDomain) => manager.getDomain(idOrDomain),
     listDomains: (tenantId) => manager.listDomains(tenantId),
-    verifyDomain: async (domainOrId) => {
-      const result = await manager.verifyDomain(domainOrId);
+    verifyDomain: async (domainOrId, tenantId) => {
+      const result = await manager.verifyDomain(domainOrId, tenantId);
       await store.save(result.mapping);
       return result;
     },
-    removeDomain: async (domainOrId) => {
-      if (!manager.getDomain(domainOrId)) return false;
-      await store.delete(domainOrId);
-      manager.removeDomain(domainOrId);
+    removeDomain: async (domainOrId, tenantId) => {
+      const mapping = manager.getDomain(domainOrId);
+      if (!mapping) return false;
+      if (tenantId !== undefined && String(mapping.tenantId) !== String(tenantId)) return false;
+      await store.delete(mapping.id);
+      manager.removeDomain(mapping.id);
       return true;
     },
     setPrimaryDomain: async (tenantId, domainOrId) => {

@@ -42,6 +42,35 @@ export type DnsProviderPort = (
   type: DomainType
 ) => Promise<{ verified: boolean; error?: string }> | { verified: boolean; error?: string };
 
+/** Input accepted when registering a domain. `type` and `status` are
+ * derived server-side (subdomain only for a single label under the root
+ * domain; custom domains stay `pending` until DNS proof) and are
+ * deliberately not client-settable. */
+export interface RegisterDomainInput {
+  tenantId: string | number;
+  domain: string;
+  isPrimary?: boolean;
+}
+
+export type DomainErrorCode =
+  | "DOMAIN_CONFLICT"
+  | "DOMAIN_INVALID"
+  | "DOMAIN_RESERVED"
+  | "DOMAIN_NOT_FOUND";
+
+/** Registration/lookup failure with a stable code and HTTP status. */
+export class DomainError extends Error {
+  readonly code: DomainErrorCode;
+  readonly statusCode: number;
+
+  constructor(code: DomainErrorCode, message: string) {
+    super(message);
+    this.name = "DomainError";
+    this.code = code;
+    this.statusCode = code === "DOMAIN_CONFLICT" ? 409 : code === "DOMAIN_NOT_FOUND" ? 404 : 400;
+  }
+}
+
 export interface DomainManagerOptions {
   rootDomain?: string; // e.g. "honocube.app" or "localhost"
   cnameTarget?: string; // e.g. "cname.honocube.app"
@@ -60,18 +89,26 @@ export interface DomainResolution {
 }
 
 export interface DomainManager {
-  registerDomain: (params: {
-    tenantId: string | number;
-    domain: string;
-    isPrimary?: boolean;
-    type?: DomainType;
-  }) => DomainMapping;
+  /**
+   * Registers a domain for a tenant. Throws DomainError
+   * `DOMAIN_CONFLICT` (409) when the normalized domain is already
+   * registered to any tenant, `DOMAIN_INVALID` / `DOMAIN_RESERVED`
+   * (400) for malformed or reserved names.
+   */
+  registerDomain: (params: RegisterDomainInput) => DomainMapping;
   getDomain: (domainOrId: string) => DomainMapping | undefined;
+  /** Domains owned by `tenantId`. No tenant means no domains — never all tenants. */
   listDomains: (tenantId?: string | number) => DomainMapping[];
+  /**
+   * Verifies DNS ownership. When `tenantId` is given, a mapping owned by
+   * another tenant is reported as not found.
+   */
   verifyDomain: (
-    domainOrId: string
+    domainOrId: string,
+    tenantId?: string | number
   ) => Promise<{ verified: boolean; mapping: DomainMapping; error?: string }>;
-  removeDomain: (domainOrId: string) => boolean;
+  /** Removes a domain. When `tenantId` is given, other tenants' mappings are untouched. */
+  removeDomain: (domainOrId: string, tenantId?: string | number) => boolean;
   setPrimaryDomain: (tenantId: string | number, domainOrId: string) => DomainMapping | undefined;
   resolveTenantFromHost: (host: string) => Promise<DomainResolution>;
   extractSubdomain: (host: string) => string | null;

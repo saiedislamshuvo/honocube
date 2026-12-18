@@ -6,6 +6,9 @@
 
 import type { OutboxRecord } from "./outbox.js";
 import { toJsonSafe } from "./outbox.js";
+import type { OutboundUrlOptions } from "./outbound-url.js";
+
+export type { OutboundUrlOptions } from "./outbound-url.js";
 
 export interface VerifyWebhookSignatureOptions {
   /**
@@ -268,6 +271,7 @@ export interface WebhookDeliveryRecord {
   error?: string | null;
   requestHeaders?: Record<string, string>;
   requestPayload?: any;
+  /** Response body prefix, capped by the outbound policy — never the full body. */
   responseBody?: string | null;
   timestamp: string;
 }
@@ -287,6 +291,13 @@ export interface WebhookManagerOptions {
   fetchFn?: typeof fetch;
   maxAttempts?: number;
   retryBackoffMs?: number;
+  /**
+   * Operator-owned SSRF egress policy for every dispatch (https-only by
+   * default, private/reserved destinations denied, optional host
+   * allowlist / DNS resolver port, timeout and response-body cap).
+   * Deliberately not part of the tenant-registerable endpoint shape.
+   */
+  outbound?: OutboundUrlOptions;
 }
 
 export interface WebhookManager {

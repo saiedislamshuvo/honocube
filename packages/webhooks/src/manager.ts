@@ -1,4 +1,4 @@
-import { isWebhookEventMatch } from "@honocube/contracts";
+import { isWebhookEventMatch, validateOutboundUrl } from "@honocube/contracts";
 import {
   dispatchSingleWebhook,
   toWebhookEndpointConfig,
@@ -31,9 +31,11 @@ export function createWebhookManager(
   const maxLogSize = options.maxLogSize ?? 500;
   const fetchFn = options.fetchFn ?? globalThis.fetch;
 
-  // Initialize seed endpoints
+  // Initialize seed endpoints. Operator configuration is validated
+  // against the egress policy at boot (fail fast, C3).
   if (options.initialEndpoints) {
     for (const ep of options.initialEndpoints) {
+      validateOutboundUrl(ep.url, options.outbound);
       endpoints.set(ep.id, { ...ep });
     }
   }
@@ -49,6 +51,7 @@ export function createWebhookManager(
   };
 
   const registerEndpoint = (endpoint: WebhookEndpoint): WebhookEndpoint => {
+    validateOutboundUrl(endpoint.url, options.outbound);
     const item: WebhookEndpoint = {
       ...endpoint,
       id: endpoint.id || `wh_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -67,6 +70,7 @@ export function createWebhookManager(
   ): WebhookEndpoint | undefined => {
     const existing = endpoints.get(id);
     if (!existing) return undefined;
+    if (updates.url !== undefined) validateOutboundUrl(updates.url, options.outbound);
 
     const updated: WebhookEndpoint = {
       ...existing,
@@ -174,6 +178,7 @@ export function createWebhookManager(
 
     const delivery = await dispatchSingleWebhook(config, simulatedOutboxRecord, {
       fetchFn,
+      outbound: options.outbound,
     });
 
     recordDelivery(delivery);
@@ -225,6 +230,7 @@ export function createWebhookManager(
 
     const newDelivery = await dispatchSingleWebhook(config, retryOutboxRecord, {
       fetchFn,
+      outbound: options.outbound,
     });
 
     recordDelivery(newDelivery);
@@ -268,7 +274,7 @@ export function createWebhookManager(
       const delivery = await dispatchSingleWebhook(
         toWebhookEndpointConfig(ep),
         outboxRecord,
-        { fetchFn }
+        { fetchFn, outbound: options.outbound }
       );
 
       recordDelivery(delivery);

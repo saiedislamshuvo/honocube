@@ -26,6 +26,7 @@ export { createWebhookManager } from "./manager.js";
 
 // Contract types re-exported for convenience (one definition: contracts).
 export type {
+  OutboundUrlOptions,
   WebhookEndpoint,
   WebhookEndpointConfig,
   WebhookDeliveryRecord,

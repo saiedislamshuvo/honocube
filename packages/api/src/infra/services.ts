@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import { ApiError } from "../utils/errors.js";
 import type { TenancyValue } from "../types.js";
 import { createMemoryRateLimitStore, parseWindow } from "../utils/rate-limit.js";
+import { getClientIp, isTrustProxy } from "../http/request-info.js";
 
 /**
  * Builds the request-level service policies for a resource: cache key
@@ -56,7 +57,7 @@ export function createServicePolicies(globalConfig: any, config: any) {
     const keyFn = rateLimitConfig.keyGenerator ?? rateLimitConfig.key;
     const key = keyFn
       ? await keyFn(c as any, appContext)
-      : `${c.req.path}:${c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "anon"}`;
+      : `${c.req.path}:${getClientIp(c, { trustProxy: isTrustProxy(globalConfig) }) || "anon"}`;
 
     // Legacy RateLimiter support (where user passed rateLimiter with only .check and no store):
     if (globalConfig?.rateLimiter && !rateLimitConfig.store && !("increment" in globalConfig.rateLimiter)) {
