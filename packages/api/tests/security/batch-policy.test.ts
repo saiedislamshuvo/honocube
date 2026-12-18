@@ -76,7 +76,9 @@ describe("Batch mutations enforce single-row policy (issue #280)", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ids: [theirs.id] }),
     });
-    expect(batch.status).toBe(403);
+    // Row-authorize failure answers 404 like a missing id (H18), not a
+    // 403 existence oracle.
+    expect(batch.status).toBe(404);
     expect(await adapter.findFirst(posts, { where: (cols: any, { eq }: any) => eq(cols.id, theirs.id) })).toBeTruthy();
 
     const own = await resource.request("/batch-delete", {

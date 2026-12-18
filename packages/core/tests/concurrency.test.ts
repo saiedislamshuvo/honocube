@@ -52,7 +52,9 @@ describe("Concurrency Primitives & OCC Helpers", () => {
     expect(conflict?.id).toBe("item-1");
     expect(conflict?.expectedVersion).toBe(1);
     expect(conflict?.currentVersion).toBe(2);
-    expect(conflict?.serverRecord).toEqual({ id: "item-1", title: "Remote Update", version: 2 });
+    // Versions only (P0.3): a legacy currentRecord in the error payload
+    // is deliberately ignored, never surfaced as the server record.
+    expect(conflict?.serverRecord).toBeUndefined();
     expect(conflict?.clientRecord).toEqual({ title: "Local Edit" });
   });
 

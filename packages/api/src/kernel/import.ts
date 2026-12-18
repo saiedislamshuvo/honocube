@@ -1,4 +1,5 @@
 import { ApiError } from "../utils/errors.js";
+import { projectSystemRecord } from "./project-system.js";
 
 /**
  * Mounts the single import route (epic #384 phase 6):
@@ -19,7 +20,7 @@ export function mountImportRoutes(app: any, deps: any) {
   const {
     config, globalConfig, getAdapter, checkRateLimit, checkAccess,
     resolveTenancyContext, buildConstraintConditions, writePipeline,
-    emitEvent, invalidateCache, versionControl, methods,
+    emitEvent, invalidateCache, versionControl, methods, finalize,
   } = deps;
 
   if (!config.import || !methods.has("import")) {
@@ -56,6 +57,14 @@ export function mountImportRoutes(app: any, deps: any) {
     invalidateCache,
     versionControl,
     ApiError,
+    // Result projection (H10) is kernel-owned policy: the HTTP response
+    // rows are projected for the caller (hidden/FLAC via finalize); the
+    // import event payload is projected for the system audience, so a
+    // field only the importer may read never reaches subscribers.
+    projectResult: async (row: any, appContext: any, tenancy: any, audience: "caller" | "system") =>
+      audience === "system"
+        ? projectSystemRecord(config, row)
+        : finalize(row, appContext, config, c, "detail", tenancy),
   });
 
   app.post("/import", async (c: any) => {

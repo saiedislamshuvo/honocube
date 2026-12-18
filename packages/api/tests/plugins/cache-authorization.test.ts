@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createApp } from "../../src/core/factory.js";
 import { createTestDb, posts, users } from "../fixtures/db.js";
 
-describe("Cached detail/slug responses re-authorize current records (issues #326/#341)", () => {
+describe("Detail/slug responses re-authorize current records; not response-cached (issues #326/#341, H11)", () => {
   it("denies a previously cached detail page after the caller loses ownership", async () => {
     const { adapter } = await createTestDb();
     let owner = 1;
@@ -39,7 +39,7 @@ describe("Cached detail/slug responses re-authorize current records (issues #326
     expect(allowed.status).toBe(200);
     const allowedBody: any = await allowed.json();
     expect(allowedBody.data.title).toBe("Private post");
-    expect(cache.size).toBeGreaterThan(0);
+    expect(cache.size).toBe(0); // H11: detail responses are not cached
 
     // Ownership is now held by the other user, so even an already cached page
     // should fail their per-record authorization and NOT return old content.
@@ -121,8 +121,8 @@ describe("Cached detail/slug responses re-authorize current records (issues #326
     const body: any = await next.json();
     expect(body.data.content).toBe("classified");
 
-    const cacheEntry: any = [...cache.values()][0];
-    expect(JSON.stringify(cacheEntry)).not.toContain("_record");
+    // H11: nothing private is written to the response cache on detail.
+    expect(cache.size).toBe(0);
   });
 
   it("does not authorize a stale cached row after ownership moves to another caller", async () => {
@@ -150,7 +150,7 @@ describe("Cached detail/slug responses re-authorize current records (issues #326
     await adapter.insert(users, { name: "Other", email: "other@example.com" });
     const post: any = await adapter.insert(posts, { title: "Original", authorId: 1, content: "old" });
     expect((await resource.request(`/${post.id}`)).status).toBe(200);
-    expect(cache.size).toBeGreaterThan(0);
+    expect(cache.size).toBe(0); // H11: detail responses are not cached
 
     // Simulate an external transfer or admin mutation that does not pass this
     // application's cache invalidator. The old cached record says owner 1.

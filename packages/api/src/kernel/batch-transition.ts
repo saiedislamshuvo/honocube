@@ -1,6 +1,7 @@
 import { ApiError } from "../utils/errors.js";
 import { parseBatchTransitionBody } from "../core/validation.js";
 import { loadBatchRows } from "./batch-shared.js";
+import { checkRowAccess } from "../policy/access/permission.js";
 
 /**
  * Batch workflow transition (epic #384 phase 5):
@@ -36,6 +37,13 @@ export async function batchTransitionResources(deps: any, c: any) {
       { config, adapter, appContext, tenancy, buildConstraintConditions },
       ids
     );
+    // Row authorization before the pipeline: a row the caller may not
+    // transition answers 404 like a missing/out-of-scope id (H18), not
+    // a 403 existence oracle. Mirrors batch-update. Workflow-state
+    // eligibility is still evaluated (and reported) by the pipeline.
+    for (const row of rows) {
+      await checkRowAccess(checkAccess, appContext, "transition", row);
+    }
     const uniqueIds = [...new Set(ids.map(String))].map((s) => ids.find((i) => String(i) === s)!);
     return uniqueIds.map((id, i) => ({
       kind: "update",

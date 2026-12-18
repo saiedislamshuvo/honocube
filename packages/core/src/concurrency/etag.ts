@@ -27,6 +27,12 @@ export function isRevisionConflict(status?: number, code?: string): boolean {
 
 /**
  * Extracts revision conflict details from an ApiClientError or error object.
+ *
+ * Versions only (P0.3): the server no longer embeds the current record in
+ * OCC errors (`currentRecord` was a projection leak — hidden/FLAC fields
+ * included), so it is deliberately not read here even if a legacy server
+ * still sends it. Callers that need the server row refetch it through the
+ * detail endpoint, where current authorization and projection apply.
  */
 export function extractConflictDetails<T = Record<string, unknown>>(
   error: unknown,
@@ -48,7 +54,6 @@ export function extractConflictDetails<T = Record<string, unknown>>(
     id: details.id ?? fallbackId ?? "",
     expectedVersion: details.expectedVersion,
     currentVersion: details.currentVersion,
-    serverRecord: details.currentRecord ?? details.serverRecord,
     clientRecord,
   };
 }

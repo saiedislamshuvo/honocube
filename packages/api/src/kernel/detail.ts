@@ -10,9 +10,6 @@ export interface DetailDeps {
   checkRateLimit(c: any, appContext: any): Promise<void>;
   checkAccess(appContext: any, action: "detail", record?: any, options?: any): Promise<void>;
   resolveTenancyContext(c: any, appContext: any, adapter: any): Promise<any>;
-  getCacheKey(
-    c: any, type: string, id: any, appContext: any, tenantVal?: any, isBypassed?: boolean
-  ): string | null;
   config: any;
   globalConfig: any;
   resolveWith(target: "list" | "detail" | "slug"): any;
@@ -25,9 +22,11 @@ export interface DetailDeps {
 
 /**
  * Detail/slug reads have one authoritative lookup and projection pipeline.
- * A cache hit may reuse a stored HTTP response only after a current database
- * read and current caller authorization; the cached source snapshot must not
- * be the authorization evidence.
+ * They are deliberately NOT response-cached (H11): the previous detail
+ * cache was write-only — fetched and never served — so private projected
+ * bodies (including caller-specific allowedActions) were stored in a
+ * possibly shared cache for no benefit. List/aggregate keep policy-hashed
+ * cache keys; detail always reads and authorizes current state.
  */
 async function readDetail(
   deps: DetailDeps,
@@ -37,7 +36,7 @@ async function readDetail(
 ) {
   const {
     config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess,
-    resolveTenancyContext, getCacheKey, resolveWith, finalize, versionControl,
+    resolveTenancyContext, resolveWith, finalize, versionControl,
   } = deps;
 
   const adapter = getAdapter(c);
@@ -51,18 +50,6 @@ async function readDetail(
   const isSlug = "slug" in selector;
   // ?trashed=true (restore permission required) also finds trashed rows.
   const includeTrashed = !isSlug && await resolveTrashedAccess(config, c, appContext, checkAccess as any);
-  const cacheKey = includeTrashed ? null : getCacheKey(
-    c,
-    isSlug ? `detail:${selector.field}` : "detail",
-    value,
-    appContext,
-    tenancy.tenantVal,
-    tenancy.isBypassed
-  );
-  const cached = cacheKey ? await globalConfig.cache.get(cacheKey) : undefined;
-
-  // Cache lookup is intentionally an optimization for metadata/invalidation,
-  // never a substitute for loading current source data and its relations.
   if (config.hooks?.beforeFetch) {
     await config.hooks.beforeFetch(
       c,
@@ -105,9 +92,6 @@ async function readDetail(
     }
   }
 
-  // Store the fully projected response only after fresh authorization. This
-  // preserves the cache contract without placing an untracked private object
-  // in it or relying on cached data as proof of current access.
   const data = await finalize(resultRow, appContext, config, c, "detail", tenancy);
   // Server-computed workflow actions for this caller/record (detail only,
   // epic #384 phase 5) — frontends render transition buttons from this
@@ -120,9 +104,7 @@ async function readDetail(
   ) {
     data.allowedActions = await allowedWorkflowActions(globalConfig, config, row, appContext);
   }
-  const response = { success: true, data };
-  if (cacheKey) await globalConfig.cache.set(cacheKey, response, config.cache?.ttl);
-  return c.json(response);
+  return c.json({ success: true, data });
 }
 
 /** Fetches a single current record by id, applying every read policy. */

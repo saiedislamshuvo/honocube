@@ -70,9 +70,31 @@ keeps installing as one train.
   relation with no tenant value is not visible unless declared global.
 - Unknown `fields` rule shapes deny and **throw at startup**.
 - Computed fields see the caller-visible row (after hidden/FLAC
-  removal). Cache keys include caller policy; denied fields are not
-  search-indexed/matched for that caller; import results are
-  projected and errors collapsed.
+  removal). Denied fields are not search-indexed/matched for that
+  caller.
+- **Sync-downstream** copies through the system projector: hidden
+  fields never cross tenants and FLAC-restricted fields are dropped
+  (never copied as their mask). `matchField` must name a visible
+  business column (hidden/FLAC/tenant/system fields → 400), sync
+  requires both `create` and `update` access, and one request is
+  bounded (≤100 target tenants, ≤1000 records, ≤1000 record×tenant
+  units).
+- **Response cache:** list/aggregate keys include a caller policy
+  fingerprint (roles, FLAC denials, permission outcomes), so a role
+  change misses entries cached under the old policy; caching is
+  refused when tenancy is configured but no tenant resolved. Detail
+  and slug responses are no longer written to the response cache
+  (the old detail cache was write-only).
+- **Import** results (`creates`/`updates`/`unchangedRows`) are
+  projected for the caller and the import event payload for the
+  system audience. Matched-but-not-writable rows (other tenant, out
+  of scope, trashed) collapse into the mode's ordinary match error;
+  FK errors no longer echo the probed value.
+- Batch-delete/batch-transition row-authorize failures answer 404
+  like missing ids (no 403 existence oracle), matching batch-update.
+- `@honocube/core` conflict extraction is versions-only: a legacy
+  `currentRecord` in an error payload is ignored; refetch through
+  detail for the server row.
 
 ### Breaking — atomicity truth (P0.2)
 

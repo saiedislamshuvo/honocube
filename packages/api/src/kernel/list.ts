@@ -24,7 +24,7 @@ export interface ListDeps {
   resolveTenancyContext(c: any, appContext: any, adapter: any): Promise<any>;
   getCacheKey(
     c: any, type: string, id: any, appContext: any, tenantVal?: any, isBypassed?: boolean
-  ): string | null;
+  ): Promise<string | null>;
   config: any;
   globalConfig: any;
   resolveWith(target: "list" | "detail" | "slug"): any;
@@ -88,7 +88,7 @@ export async function listResources(deps: ListDeps, c: any) {
 
   // Trashed reads bypass the response cache: permission to see trash can
   // be revoked while a cached trash view would still be fresh.
-  const cacheKey = trashedOnly ? null : getCacheKey(c, "list", undefined, appContext, tenancy.tenantVal, tenancy.isBypassed);
+  const cacheKey = trashedOnly ? null : await getCacheKey(c, "list", undefined, appContext, tenancy.tenantVal, tenancy.isBypassed);
   if (cacheKey) {
     const cached = await globalConfig!.cache!.get(cacheKey);
     if (cached) return c.json(cached);

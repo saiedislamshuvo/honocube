@@ -25,6 +25,15 @@ export interface ImportRequest {
     executeWrites: (ctx: any, units: any[], options?: any) => Promise<{ written: any[]; outcomes: any[] }>;
   };
   emitEvent?: (...args: any[]) => any;
+  /**
+   * Kernel-owned result projection (H10): shapes a result row for the
+   * caller (HTTP response) or the system audience (import event).
+   * Optional for executor contexts from older kernels — the engine then
+   * falls back to stripping hidden/FLAC-restricted fields itself.
+   */
+  projectResult?: (
+    row: any, appContext: any, tenancy: any, audience: "caller" | "system"
+  ) => Promise<any> | any;
   invalidateCache?: (...args: any[]) => any;
   versionControl: any;
   /** ApiError constructor from the kernel — same envelope semantics. */
@@ -35,8 +44,23 @@ export interface ImportRequest {
   const {
     c, config, getAdapter, getContext, checkRateLimit,
     checkAccess, resolveTenancy, buildConstraintConditions, writePipeline,
-    emitEvent, invalidateCache, versionControl, ApiError,
+    emitEvent, invalidateCache, versionControl, ApiError, projectResult,
   } = req as any;
+
+      // Fallback projection when the kernel supplies no projector:
+      // hidden fields and FLAC-restricted fields (read rule not literally
+      // true) are stripped for every audience — stricter than caller
+      // projection, never looser.
+      const projectRow = async (row: any, tenancy: any, audience: "caller" | "system") => {
+        if (projectResult) return projectResult(row, appContext, tenancy, audience);
+        if (!row || typeof row !== "object") return row;
+        const out = { ...row };
+        for (const field of (config.hidden ?? []) as string[]) delete out[field];
+        for (const [field, rule] of Object.entries((config.fields ?? {}) as Record<string, any>)) {
+          if (rule?.read !== undefined && rule.read !== true) delete out[field];
+        }
+        return out;
+      };
       const adapter = getAdapter(c);
       const appContext = (await getContext(c)) as any;
       await checkRateLimit(c, appContext);
@@ -87,6 +111,9 @@ export interface ImportRequest {
         unchangedRows: [] as any[],
         errors: [] as any[]
       };
+      // System-projected row results for the import event (H10), filled
+      // alongside the caller-projected results below.
+      const eventRows = { creates: [] as any[], updates: [] as any[], unchangedRows: [] as any[] };
 
       await (async (tx: any) => {
         // 1. Hook — never in dryRun: a preview must be side-effect free,
@@ -210,7 +237,9 @@ export interface ImportRequest {
                       delete row[rule.sourceField];
                     }
                   } else {
-                    rowFkErrors.set(i, `Foreign key resolution failed: '${rule.sourceField}' with value '${valToLookup}' was not found.`);
+                    // Collapsed error (H10): never echo the probed value — the
+                    // lookup may be probing another tenant's emails/names.
+                    rowFkErrors.set(i, `Foreign key resolution failed for '${rule.sourceField}'.`);
                   }
                 }
               }
@@ -360,9 +389,16 @@ export interface ImportRequest {
            if (!existing) {
               const forbidden = findForbidden(rawRow);
               if (forbidden) {
-                 preErrors.set(i, config.softDelete && forbidden[config.softDelete] != null
-                    ? { code: "IMPORT_MATCHES_TRASHED", message: `Row matches a soft-deleted record.` }
-                    : { code: "IMPORT_OUT_OF_SCOPE", message: `Row matches a record that is outside the caller's scope.` });
+                 // Collapsed error (H10): a matched-but-not-writable row
+                 // (another tenant's, out of scope, or trashed) answers
+                 // exactly like the mode's ordinary match outcome, so the
+                 // import route is not an existence/trashed-state oracle
+                 // for lookup keys the caller cannot see.
+                 preErrors.set(i, mode === "update-only"
+                    ? { code: "IMPORT_NOT_FOUND", message: "Row matches no existing record but mode is update-only." }
+                    : mode === "create-only"
+                       ? { code: "IMPORT_ALREADY_EXISTS", message: "Row matches an existing record but mode is create-only." }
+                       : { code: "IMPORT_CONFLICT", message: "Row could not be imported." });
                  continue;
               }
            }
@@ -430,6 +466,9 @@ export interface ImportRequest {
         );
 
         const outcomeByIndex = new Map(outcomes.map((o: any) => [o.unit.index, o]));
+        // Event rows are built from the same raw unit data, projected
+        // for the system audience so caller-readable FLAC fields never
+        // reach event subscribers.
         for (let i = 0; i < body.length; i++) {
            if (preErrors.has(i)) {
               const pre = preErrors.get(i)!;
@@ -440,6 +479,21 @@ export interface ImportRequest {
            if (!outcome) continue;
            if (outcome.status === "error") {
               const e = outcome.error;
+              if (e.status === 404 || e.code === "FORBIDDEN") {
+                 // Collapsed (H10): generic row-authorize/scope failures
+                 // answer like the pre-classified conflict above, not as
+                 // a distinguishable existence signal. Specific policy
+                 // errors about the caller's own payload (tenant
+                 // mismatch, FLAC write rejection, workflow lock) keep
+                 // their codes — they reveal nothing about other rows.
+                 results.errors.push({
+                    index: i,
+                    code: "IMPORT_CONFLICT",
+                    message: "Row could not be imported.",
+                    error: "Row could not be imported.",
+                 });
+                 continue;
+              }
               results.errors.push({
                  index: i,
                  code: e.code || "IMPORT_ROW_FAILED",
@@ -449,13 +503,16 @@ export interface ImportRequest {
               });
            } else if (outcome.status === "unchanged") {
               results.unchanged++;
-              results.unchangedRows.push(outcome.unit.data);
+              results.unchangedRows.push(await projectRow(outcome.unit.data, tenancy, "caller"));
+              eventRows.unchangedRows.push(await projectRow(outcome.unit.data, tenancy, "system"));
            } else if (outcome.unit.kind === "create") {
               results.created++;
-              results.creates.push(outcome.unit.data);
+              results.creates.push(await projectRow(outcome.unit.data, tenancy, "caller"));
+              eventRows.creates.push(await projectRow(outcome.unit.data, tenancy, "system"));
            } else {
               results.updated++;
-              results.updates.push(outcome.unit.data);
+              results.updates.push(await projectRow(outcome.unit.data, tenancy, "caller"));
+              eventRows.updates.push(await projectRow(outcome.unit.data, tenancy, "system"));
            }
         }
 
@@ -465,7 +522,7 @@ export interface ImportRequest {
       })(adapter);
 
       if (!dryRun && (results.created > 0 || results.updated > 0)) {
-         await emitEvent(appContext, "import", results);
+         await emitEvent(appContext, "import", { ...results, ...eventRows });
          await invalidateCache();
       }
 

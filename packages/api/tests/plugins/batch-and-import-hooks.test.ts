@@ -192,8 +192,11 @@ describe("Batch and Import Lifecycle Hooks", () => {
 
     // Verify errors
     expect(results.errors.length).toBe(3);
-    expect(results.errors[0].error).toContain("outside the caller's scope");
-    expect(results.errors[1].error).toContain("soft-deleted record");
+    // Collapsed errors (H10): out-of-scope and trashed matches are
+    // indistinguishable — no existence/trashed-state oracle.
+    expect(results.errors[0].code).toBe("IMPORT_CONFLICT");
+    expect(results.errors[1].code).toBe("IMPORT_CONFLICT");
+    expect(results.errors[0].error).toBe(results.errors[1].error);
     expect(results.errors[2].error).toBeDefined();
 
     // Verify unchanged

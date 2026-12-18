@@ -1,5 +1,11 @@
 import { ApiError } from "../utils/errors.js";
 import { evaluateFieldRule } from "../policy/access/field.js";
+import { projectSystemRecord, systemRestrictedFields } from "./project-system.js";
+
+/** Hard bounds so one request cannot fan out unbounded (H9). */
+const MAX_TARGET_TENANTS = 100;
+const MAX_RECORD_IDS = 1000;
+const MAX_SYNC_UNITS = 1000;
 
 /**
  * Synchronizes master data from a parent tenant to its subsidiary
@@ -7,9 +13,12 @@ import { evaluateFieldRule } from "../policy/access/field.js";
  * create/update unit with a tenant override, so FLAC, workflow locks,
  * tenant stamping, audit (metadata.source = "sync"), outbox, search and
  * cache invalidation apply exactly as on any other write. Source rows
- * are read-projected (FLAC read rules) and individually authorized
- * before copying; workflow status, version and soft-delete state are
- * never copied across tenants.
+ * are individually authorized, caller-FLAC-filtered, then projected
+ * through the system projector (H9) before copying: hidden fields never
+ * cross tenants, FLAC-restricted fields are dropped (never copied as
+ * their mask value), and workflow status, version and soft-delete
+ * state are never copied. The payload tenant is always the validated
+ * subsidiary target, never the source tenant.
  */
 export async function syncDownstreamResource(deps: any, c: any) {
   const { config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess,
@@ -18,7 +27,11 @@ export async function syncDownstreamResource(deps: any, c: any) {
   const adapter = getAdapter(c);
   const appContext = await getContext(c);
   await checkRateLimit(c, appContext);
+  // Units may create in the subsidiary as well as update existing rows,
+  // so both operations are authorized up front (H9) — previously only
+  // "update" was checked even when every unit created.
   await checkAccess(appContext, "update");
+  await checkAccess(appContext, "create");
 
   const tenancy = await resolveTenancyContext(c, appContext, adapter);
   if (!tenancy.isTenancyActive || !tenancy.tenantVal || Array.isArray(tenancy.tenantVal)) {
@@ -28,18 +41,38 @@ export async function syncDownstreamResource(deps: any, c: any) {
   const body = await c.req.json().catch(() => ({}));
   const {
     recordIds,
-    targetTenantIds,
     strategy = "overwrite",
-    matchField = "code",
+    matchField: requestedMatchField,
   } = body as {
     recordIds?: (string | number)[];
     targetTenantIds: (string | number)[];
     strategy?: "overwrite" | "skip" | "clone";
     matchField?: string;
   };
+  // Dedupe targets (a repeated subsidiary would double-write) while
+  // preserving the caller's id representation for tenant stamping.
+  const rawTargets = (body as any).targetTenantIds;
+  const targetTenantIds: (string | number)[] = Array.isArray(rawTargets)
+    ? [...new Map(rawTargets.map((t: any) => [String(t), t])).values()]
+    : rawTargets;
 
   if (!targetTenantIds || !Array.isArray(targetTenantIds) || targetTenantIds.length === 0) {
     throw new ApiError(400, "VALIDATION_ERROR", "Field 'targetTenantIds' array is required.");
+  }
+  if (targetTenantIds.length > MAX_TARGET_TENANTS) {
+    throw new ApiError(400, "VALIDATION_ERROR",
+      `Field 'targetTenantIds' exceeds the limit of ${MAX_TARGET_TENANTS} target tenants per sync.`);
+  }
+  if (recordIds !== undefined && !Array.isArray(recordIds)) {
+    throw new ApiError(400, "VALIDATION_ERROR", "Field 'recordIds' must be an array when provided.");
+  }
+  if (recordIds && recordIds.length > MAX_RECORD_IDS) {
+    throw new ApiError(400, "VALIDATION_ERROR",
+      `Field 'recordIds' exceeds the limit of ${MAX_RECORD_IDS} records per sync. Chunk the request.`);
+  }
+  if (!["overwrite", "skip", "clone"].includes(strategy)) {
+    throw new ApiError(400, "VALIDATION_ERROR",
+      `Field 'strategy' must be one of: overwrite, skip, clone.`);
   }
 
   if (!globalConfig?.tenancy?.hierarchy?.getSubsidiaryIds) {
@@ -88,20 +121,62 @@ export async function syncDownstreamResource(deps: any, c: any) {
   if (sourceRecords.length === 0) {
     return c.json({ success: true, total: 0, created: 0, updated: 0, skipped: 0, targetTenantIds });
   }
+  if (sourceRecords.length * targetTenantIds.length > MAX_SYNC_UNITS) {
+    throw new ApiError(400, "VALIDATION_ERROR",
+      `Sync of ${sourceRecords.length} records to ${targetTenantIds.length} tenants exceeds the limit of ${MAX_SYNC_UNITS} record/tenant units. Chunk via 'recordIds'.`);
+  }
 
-  const matchCol = cols[matchField] ? matchField : (cols.name ? "name" : (cols.slug ? "slug" : "id"));
+  // Match field (H9): request-chosen, so it is allowlisted. It must be a
+  // real, caller-visible business column — never hidden, FLAC-restricted,
+  // the tenant field, or a system field. Matching on a secret would let
+  // the caller target/overwrite subsidiary rows by secret equality, and
+  // matching on the tenant field can never match (source != target).
+  const restricted = systemRestrictedFields(config);
+  const forbiddenMatchFields = new Set<string>([
+    "id", "createdAt", "updatedAt", tenancy.tenantField,
+    ...((config.hidden as string[] | undefined) ?? []),
+    ...Object.entries((config.fields ?? {}) as Record<string, any>)
+      .filter(([, rule]) => rule?.read !== undefined && rule.read !== true)
+      .map(([fieldName]) => fieldName),
+    ...(config.softDelete ? [config.softDelete] : []),
+    ...(versionControl ? [versionControl.field] : []),
+    ...(config.workflow ? [config.workflow.field ?? "status"] : []),
+  ]);
+  let matchCol: string;
+  if (requestedMatchField !== undefined) {
+    if (typeof requestedMatchField !== "string" || !cols[requestedMatchField] ||
+        forbiddenMatchFields.has(requestedMatchField)) {
+      throw new ApiError(400, "VALIDATION_ERROR",
+        `Field 'matchField' must name a visible business column of '${config.name}'.`);
+    }
+    matchCol = requestedMatchField;
+  } else {
+    matchCol = ["code", "name", "slug"].find(
+      (f) => cols[f] && !forbiddenMatchFields.has(f)
+    ) ?? "id";
+  }
   const units: any[] = [];
   let skippedCount = 0;
 
   for (const targetId of targetTenantIds) {
     for (const src of sourceRecords) {
       let existing: any = null;
-      if (cols[matchCol] && src[matchCol] !== undefined && src[matchCol] !== null) {
+      if (matchCol !== "id" && cols[matchCol] && src[matchCol] !== undefined && src[matchCol] !== null) {
+        const conditions: any[] = [
+          ops.eq(tenantCol, targetId),
+          ops.eq(cols[matchCol], src[matchCol]),
+        ];
+        // A trashed or out-of-scope subsidiary row is not a match:
+        // overwriting it would resurrect/write rows the caller cannot see.
+        if (config.softDelete && cols[config.softDelete]) {
+          conditions.push(ops.isNull(cols[config.softDelete]));
+        }
+        if (config.scope) {
+          const scoped = config.scope(cols, ops, appContext);
+          if (scoped) conditions.push(scoped);
+        }
         existing = await adapter.findFirst(config.table, {
-          where: () => ops.and(
-            ops.eq(tenantCol, targetId),
-            ops.eq(cols[matchCol], src[matchCol])
-          ),
+          where: () => ops.and(...conditions),
         });
       }
       if (existing && strategy === "skip") {
@@ -109,7 +184,11 @@ export async function syncDownstreamResource(deps: any, c: any) {
         continue;
       }
 
-      const payload: Record<string, any> = { ...src };
+      // System projection (H9): hidden stripped; FLAC-restricted fields
+      // dropped outright — a mask is a display value, never data to
+      // persist into the subsidiary row.
+      const payload: Record<string, any> = projectSystemRecord(config, src);
+      for (const fieldName of restricted.keys()) delete payload[fieldName];
       delete payload.id;
       delete payload.createdAt;
       delete payload.updatedAt;

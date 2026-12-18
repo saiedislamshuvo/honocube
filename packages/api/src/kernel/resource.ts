@@ -507,7 +507,7 @@ export function defineResourceRouter<
   if (methods.has("detail")) {
     app.get("/:id", async (c) => detailResource({
       config, globalConfig, getAdapter, getContext,
-      checkRateLimit, checkAccess, resolveTenancyContext, getCacheKey, resolveWith, finalize, versionControl,
+      checkRateLimit, checkAccess, resolveTenancyContext, resolveWith, finalize, versionControl,
     }, c, c.req.param("id")!));
   }
 
@@ -515,7 +515,7 @@ export function defineResourceRouter<
     for (const slugField of config.slugs) {
       app.get(`/${slugField}/:value`, async (c) => slugResource({
         config, globalConfig, getAdapter, getContext,
-        checkRateLimit, checkAccess, resolveTenancyContext, getCacheKey, resolveWith, finalize, versionControl,
+        checkRateLimit, checkAccess, resolveTenancyContext, resolveWith, finalize, versionControl,
       }, c, slugField, c.req.param("value")));
     }
   }
@@ -550,7 +550,7 @@ export function defineResourceRouter<
   mountImportRoutes(app, {
     config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess,
     resolveTenancyContext, buildConstraintConditions, writePipeline,
-    emitEvent, invalidateCache, versionControl, methods,
+    emitEvent, invalidateCache, versionControl, methods, finalize,
   });
   // Custom Actions
   mountCustomActions(app, { config, globalConfig, getAdapter, checkRateLimit, checkAccess });

@@ -1,5 +1,6 @@
 import { parseBatchDeleteBody } from "../core/validation.js";
 import { loadBatchRows } from "./batch-shared.js";
+import { checkRowAccess } from "../policy/access/permission.js";
 
 /**
  * Batch delete through the shared write pipeline: one unit per record,
@@ -28,6 +29,12 @@ export async function batchDeleteResources(deps: any, c: any) {
       { config, adapter, appContext, tenancy, buildConstraintConditions },
       ids
     );
+    // Row authorization before the pipeline: a row the caller may not
+    // delete answers 404 like a missing/out-of-scope id (H18), not a
+    // 403 existence oracle. Mirrors batch-update.
+    for (const row of rows) {
+      await checkRowAccess(checkAccess, appContext, "delete", row);
+    }
     const uniqueIds = [...new Set(ids.map(String))].map((s) => ids.find((i) => String(i) === s)!);
     return uniqueIds.map((id, i) => ({
       kind: "delete",

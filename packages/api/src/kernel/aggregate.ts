@@ -27,7 +27,7 @@ export async function aggregateResources(deps: any, c: any) {
   const tenancy = await resolveTenancyContext(c, appContext, adapter);
 
   // Cache Check
-  const cacheKey = getCacheKey(c, "aggregate", undefined, appContext, tenancy.tenantVal, tenancy.isBypassed);
+  const cacheKey = await getCacheKey(c, "aggregate", undefined, appContext, tenancy.tenantVal, tenancy.isBypassed);
   if (cacheKey) {
     const cached = await globalConfig!.cache!.get(cacheKey);
     if (cached) return c.json(cached);

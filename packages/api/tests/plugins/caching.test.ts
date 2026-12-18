@@ -114,7 +114,7 @@ describe("Caching Engine & Scoping", () => {
     expect(cache.store.size).toBe(0);
   });
 
-  it("caches detail and slug endpoints and handles missing keyBy", async () => {
+  it("does not cache detail/slug endpoints (H11) and handles missing keyBy", async () => {
     const { adapter } = await createTestDb();
     const cache = new MockCache();
 
@@ -135,7 +135,7 @@ describe("Caching Engine & Scoping", () => {
     await noKeyResource.request(`/${p.id}`, { method: "GET" });
     expect(cache.store.size).toBe(0);
 
-    // 2. Resource with detail and slug cache
+    // 2. Resource with cache enabled: detail/slug still bypass it
     const cachedResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       slugs: ["slug"],
@@ -147,22 +147,20 @@ describe("Caching Engine & Scoping", () => {
       validator: z.object({ title: z.string() }),
     });
 
-    // Detail: First call miss, second call hit
+    // Detail/slug are never response-cached (H11: the old detail cache
+    // was write-only). Both calls read current state; nothing is
+    // stored in or served from the cache.
     const detailRes1 = await cachedResource.request(`/${p.id}`, { method: "GET" });
     expect(detailRes1.status).toBe(200);
-    const detailHitsBefore = cache.hitCount;
-
     const detailRes2 = await cachedResource.request(`/${p.id}`, { method: "GET" });
     expect(detailRes2.status).toBe(200);
-    expect(cache.hitCount).toBe(detailHitsBefore + 1);
 
-    // Slug: First call miss, second call hit
     const slugRes1 = await cachedResource.request(`/slug/cached-slug`, { method: "GET" });
     expect(slugRes1.status).toBe(200);
-    const slugHitsBefore = cache.hitCount;
-
     const slugRes2 = await cachedResource.request(`/slug/cached-slug`, { method: "GET" });
     expect(slugRes2.status).toBe(200);
-    expect(cache.hitCount).toBe(slugHitsBefore + 1);
+
+    expect(cache.store.size).toBe(0);
+    expect(cache.hitCount).toBe(0);
   });
 });

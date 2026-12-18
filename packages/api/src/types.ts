@@ -1609,6 +1609,12 @@ export interface ResourceConfig<
      * every time and nothing is read from or written to the cache. A
      * resource whose response is the same for everybody can say so
      * explicitly with `keyBy: () => 'shared'`.
+     *
+     * List/aggregate keys additionally carry a caller policy fingerprint
+     * (roles, FLAC denials, permission outcomes), so a role change misses
+     * entries cached under the old policy; `keyBy` must still capture
+     * scope/transform dimensions. Detail/slug responses are never
+     * response-cached.
      */
     keyBy?: (appContext: AppContext, query: Record<string, string>) => string | undefined;
   };

@@ -4,6 +4,22 @@ import type { TenancyValue } from "../types.js";
 import { assertStoreChoice, tagMemoryStore } from "@honocube/contracts";
 import { createMemoryRateLimitStore, parseWindow } from "../utils/rate-limit.js";
 import { getClientIp, isTrustProxy } from "../http/request-info.js";
+import { getUserRoles } from "../policy/roles.js";
+import { deniedReadFields } from "../policy/access/field.js";
+
+/** cyrb53 — small deterministic hash; cache keys need no crypto strength. */
+function hashPolicy(material: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < material.length; i++) {
+    const ch = material.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, "0") + (h1 >>> 0).toString(16).padStart(8, "0");
+}
 
 /**
  * One shared implicit rate-limit fallback per app config (P0.6 hoist):
@@ -18,14 +34,28 @@ const sharedFallbackStores = new WeakMap<object, any>();
  * configured store. Generic service concerns — no resource business logic.
  */
 export function createServicePolicies(globalConfig: any, config: any) {
-  const getCacheKey = (
+  /**
+   * Cache key derivation (H11). The cached body was projected under the
+   * caller's policy at write time, so the key must change when that
+   * policy does: a policy fingerprint (roles, record-independent FLAC
+   * denials, declarative permission outcomes) is hashed into every key.
+   * A demoted caller therefore misses entries cached while privileged
+   * instead of being served the old projection. `cache.keyBy` remains
+   * the caller dimension and must still capture anything else the
+   * projection depends on (e.g. a `scope` closure over appContext).
+   *
+   * When tenancy is configured for the resource but no tenant resolved
+   * (and the caller is not an explicit bypass), caching is refused:
+   * an empty tenant segment would be shared across tenants.
+   */
+  const getCacheKey = async (
     c: Context,
     type: string,
     id: string | number | undefined,
     appContext: any,
     tenantVal?: TenancyValue,
     isBypassed?: boolean
-  ): string | null => {
+  ): Promise<string | null> => {
     if (!config.cache?.enabled || !globalConfig?.cache) return null;
 
     const keyBy = config.cache.keyBy;
@@ -40,12 +70,33 @@ export function createServicePolicies(globalConfig: any, config: any) {
     if (globalConfig?.tenancy && !isSkipped) {
       if (isBypassed) {
         tenantSegment = ":tenant:bypass";
-      } else if (tenantVal !== undefined && tenantVal !== null) {
+      } else if (tenantVal !== undefined && tenantVal !== null && tenantVal !== "") {
         const valStr = Array.isArray(tenantVal) ? [...tenantVal].map(String).sort().join(",") : String(tenantVal);
         tenantSegment = `:tenant:${valStr}`;
+      } else {
+        return null;
       }
     }
-    return `res:${config.name}:${type}${id ? `:${id}` : ""}${tenantSegment}:${caller}:${queryStr}`;
+
+    const roles = [...(await getUserRoles(globalConfig, appContext))].sort();
+    const denied = [...(await deniedReadFields(config, globalConfig, appContext))].sort();
+    const permissions: string[] = [];
+    if (globalConfig?.auth?.can && config.permissions) {
+      for (const [action, permission] of Object.entries(config.permissions as Record<string, any>)) {
+        if (typeof permission !== "string") continue;
+        let granted = false;
+        try {
+          granted = Boolean(await globalConfig.auth.can(appContext, permission, undefined));
+        } catch {
+          granted = false;
+        }
+        permissions.push(`${action}=${granted ? 1 : 0}`);
+      }
+      permissions.sort();
+    }
+    const policyHash = hashPolicy(JSON.stringify({ roles, denied, permissions }));
+
+    return `res:${config.name}:${type}${id ? `:${id}` : ""}${tenantSegment}:policy:${policyHash}:${caller}:${queryStr}`;
   };
 
   const invalidateCache = async () => {
