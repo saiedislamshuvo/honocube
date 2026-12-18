@@ -33,6 +33,13 @@ export interface OutboxStore {
    * backing adapter is Drizzle. Other ports do not require this optional seam.
    */
   inTransaction?(tx: any): OutboxStore;
+  /**
+   * Builds (does not execute) the insert statement for an entry, bound
+   * to the mutation's db, so the kernel can enlist it in the same
+   * atomic driver batch (P0.2 / H23). Stores without this (memory) are
+   * deferred to after-commit by the plugin.
+   */
+  enlistStatement?(entry: OutboxRecord, tx: any): any;
   /** Pending entries whose nextRetryAt is due (or never set). System/dispatch path. */
   listDue?(limit?: number): OutboxRecord[] | Promise<OutboxRecord[]>;
   updateStatus?(

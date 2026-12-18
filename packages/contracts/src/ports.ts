@@ -66,10 +66,36 @@ export interface IdempotencyRecord {
   fingerprint: string;
   response?: IdempotencyResponse;
   createdAt: number;
+  /** In-flight: lease expiry (reclaimable after). Completed: replay TTL expiry. */
   expiresAt: number;
+  /** Token proving ownership of an in-flight claim (claim/complete/release). */
+  claimToken?: string;
 }
 
+export interface IdempotencyClaimResult {
+  /** True when the caller now owns the in-flight claim. */
+  acquired: boolean;
+  /** The pre-existing record when the claim was not acquired. */
+  existing?: IdempotencyRecord | null;
+}
+
+/**
+ * Idempotency storage port (P0.2 / H5). The claim must be ATOMIC
+ * (set-if-absent / CAS): a get-then-set port lets two concurrent
+ * requests both miss and both execute. Implementations:
+ * - `claim` inserts the in-flight record only if no unexpired record
+ *   exists; an expired in-flight lease or expired completed record may
+ *   be reclaimed atomically.
+ * - `complete`/`release` act only for the owning `claimToken`, so a
+ *   stale owner whose lease was reclaimed cannot overwrite or delete
+ *   the new owner's record. `complete` stores 2xx responses only.
+ * Storages implementing only the legacy get/set/delete shape are
+ * refused at startup unless the app explicitly allows legacy storage.
+ */
 export interface IdempotencyStorage {
+  claim(key: string, record: IdempotencyRecord): Promise<IdempotencyClaimResult> | IdempotencyClaimResult;
+  complete(key: string, claimToken: string, record: IdempotencyRecord): Promise<boolean> | boolean;
+  release(key: string, claimToken: string): Promise<boolean> | boolean;
   get(key: string): Promise<IdempotencyRecord | null | undefined> | IdempotencyRecord | null | undefined;
   set(key: string, record: IdempotencyRecord, ttlMs: number): Promise<void> | void;
   delete?(key: string): Promise<void> | void;

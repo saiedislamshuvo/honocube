@@ -1,6 +1,121 @@
 export type DatabaseStrategy = "transaction" | "batch" | "none";
 
 /**
+ * Normalized outcome of one write statement (P0.2 / H4).
+ *
+ * Every dialect reports writes differently — RETURNING rows
+ * (SQLite/D1/PostgreSQL), a MySQL result packet (`affectedRows` /
+ * `insertId`), a D1 `meta.changes`, a libSQL `rowsAffected`, a
+ * node-postgres `rowCount`. The kernel must never guess from truthiness:
+ * a MySQL packet is truthy even when 0 rows matched, which silently
+ * passed every compare-and-swap check. Adapters normalize to this shape
+ * and the write pipeline consumes only this shape.
+ *
+ * `record` is the written row when the dialect can return/re-read it,
+ * otherwise `null` (delete, or a CAS miss). `affectedRows === 0` on an
+ * update/delete/restore is a compare-and-swap miss, never a success.
+ */
+export interface WriteResult<TSelect = unknown> {
+  record: TSelect | null;
+  affectedRows: number;
+  insertId?: string | number;
+}
+
+/**
+ * What the underlying driver can actually guarantee (P0.2 / H4).
+ *
+ * `batch` drivers (D1, libSQL, neon-http) execute a statement list
+ * atomically but cannot read between statements. `interactiveTransaction`
+ * drivers can run imperative logic inside a real transaction. D1 and
+ * neon-http have batch without interactive transactions, so CAS-bearing
+ * writes there need the write-guard table (see `atomicity.writeGuard`)
+ * or are refused loudly before anything is prepared.
+ */
+export interface AdapterCapabilities {
+  dialect: "postgresql" | "mysql" | "sqlite";
+  /** Driver identity, e.g. "d1", "libsql", "neon-http", "mysql2". */
+  driver: string;
+  batch: boolean;
+  interactiveTransaction: boolean;
+  /** Whether INSERT/UPDATE ... RETURNING yields the written row. */
+  returning: boolean;
+}
+
+/** True for driver result packets that must never be treated as a record. */
+export function isWritePacket(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const r = raw as Record<string, unknown>;
+  return (
+    "affectedRows" in r || "insertId" in r || "rowsAffected" in r ||
+    "rowCount" in r || "changes" in r ||
+    (r.meta !== null && typeof r.meta === "object" &&
+      ("changes" in (r.meta as object) || "last_row_id" in (r.meta as object)))
+  );
+}
+
+/**
+ * Normalizes any dialect's raw write outcome to a WriteResult.
+ * Accepts RETURNING row arrays, MySQL `[packet, fields]` tuples and bare
+ * packets, D1 results (`meta.changes`), libSQL ResultSets
+ * (`rowsAffected`, optional `rows`), node-postgres results (`rowCount`,
+ * optional `rows`) and better-sqlite3 run results (`changes`).
+ */
+export function normalizeWriteResult<TSelect = any>(raw: unknown): WriteResult<TSelect> {
+  if (raw === null || raw === undefined) return { record: null, affectedRows: 0 };
+  if (Array.isArray(raw)) {
+    // MySQL driver tuple: [ResultSetHeader, FieldPacket[]]
+    if (raw.length > 0 && isWritePacket(raw[0])) return normalizeWriteResult(raw[0]);
+    return {
+      record: (raw[0] as TSelect) ?? null,
+      affectedRows: raw.length,
+    };
+  }
+  if (typeof raw === "object") {
+    const r = raw as Record<string, any>;
+    if (Array.isArray(r.rows) && r.rows.length > 0 && !isWritePacket(r)) {
+      return { record: r.rows[0], affectedRows: r.rows.length };
+    }
+    if (isWritePacket(r) || Array.isArray(r.rows) || r.results !== undefined) {
+      const affectedRows = Number(
+        r.affectedRows ?? r.rowsAffected ?? r.rowCount ?? r.changes ??
+        r.meta?.changes ?? (Array.isArray(r.results) ? r.results.length : 0)
+      );
+      const insertId = r.insertId ?? r.meta?.last_row_id ?? r.lastInsertRowid;
+      const record = Array.isArray(r.rows) && r.rows.length > 0 ? r.rows[0] : null;
+      return {
+        record,
+        affectedRows: Number.isFinite(affectedRows) ? affectedRows : 0,
+        ...(insertId !== undefined && insertId !== null && insertId !== 0
+          ? { insertId: typeof insertId === "bigint" ? Number(insertId) : insertId }
+          : {}),
+      };
+    }
+    // A bare record object (custom adapters / RETURNING single row).
+    return { record: raw as TSelect, affectedRows: 1 };
+  }
+  return { record: null, affectedRows: 0 };
+}
+
+/**
+ * Capabilities assumed for a custom adapter that does not implement
+ * `capabilities()` (pre-P0.2 adapters): it implements `transaction()`
+ * and `batch()` per this interface, so both are assumed real. Batch-only
+ * custom adapters MUST implement `capabilities()` declaring
+ * `interactiveTransaction: false`, or CAS writes will be routed into
+ * their `transaction()` implementation.
+ */
+export function assumedCapabilities(adapter: any): AdapterCapabilities {
+  if (typeof adapter?.capabilities === "function") return adapter.capabilities();
+  return {
+    dialect: adapter?.getDialect?.() ?? "sqlite",
+    driver: "custom",
+    batch: typeof adapter?.supportsBatch === "function" ? adapter.supportsBatch() : true,
+    interactiveTransaction: true,
+    returning: true,
+  };
+}
+
+/**
  * The condition operators the framework builds predicates with.
  *
  * The operators are specific to the ORM the adapter speaks — they are the
@@ -52,6 +167,43 @@ export interface DatabaseAdapter<TTable = unknown, TSelect = unknown, TInsert = 
   insert(table: TTable, data: TInsert): Promise<TSelect>;
 
   /**
+   * WriteResult-returning writes (P0.2). Required for new adapters:
+   * `affectedRows === 0` must be reported honestly so CAS misses are
+   * detected. The record-returning `insert`/`update`/`delete` above are
+   * kept for compatibility and delegate to these in the Drizzle adapter.
+   */
+  insertResult(table: TTable, data: TInsert): Promise<WriteResult<TSelect>>;
+  updateResult(table: TTable, id: string | number, data: Partial<TInsert>, where?: unknown): Promise<WriteResult<TSelect>>;
+  deleteResult(table: TTable, id: string | number, permanent?: boolean, where?: unknown): Promise<WriteResult<TSelect>>;
+
+  /** Driver guarantees; see AdapterCapabilities. */
+  capabilities(): AdapterCapabilities;
+
+  /**
+   * Runs a raw SQL statement and returns result rows as plain objects
+   * (used by the atomic naming counter). Throws when the driver cannot.
+   */
+  queryRaw(query: unknown): Promise<any[]>;
+
+  /**
+   * Builds the batch CAS guard statement (P0.2 / H4): inserting into the
+   * guard table with `ok` computed from whether every CAS predicate
+   * still matches, so a mismatch violates `CHECK (ok = 1)` and the
+   * driver rolls back the whole batch. `checks` are
+   * `{ table, id, predicate }` per CAS-bearing unit; the adapter composes
+   * `id = ? AND predicate` itself. Optional: adapters without it cannot
+   * serve guard-configured batch CAS writes and the kernel refuses those
+   * loudly instead of writing non-atomically.
+   */
+  guardStatement?(
+    guardTable: string,
+    token: string,
+    checks: Array<{ table: TTable; id: string | number; predicate?: unknown }>
+  ): any;
+  /** Removes the guard row inserted by `guardStatement` (same batch). */
+  guardCleanupStatement?(guardTable: string, token: string): any;
+
+  /**
    * Updates a single row.
    *
    * `where` is an optional additional predicate that is combined with the
@@ -67,7 +219,7 @@ export interface DatabaseAdapter<TTable = unknown, TSelect = unknown, TInsert = 
    * `where` is an optional additional predicate that is combined with the
    * row's id, with the same meaning as in `update`.
    */
-  delete(table: TTable, id: string | number, permanent?: boolean, where?: unknown): Promise<void>;
+  delete(table: TTable, id: string | number, permanent?: boolean, where?: unknown): Promise<WriteResult<TSelect>>;
   count(table: TTable, where?: unknown): Promise<number>;
   
   // Transaction support is vital for pivot tables
@@ -114,10 +266,14 @@ export interface DatabaseAdapter<TTable = unknown, TSelect = unknown, TInsert = 
    */
   parentIdExpression?(parentTable: unknown, parentIdColumn?: string): unknown;
 
-  // Statement builders for batching
+  // Statement builders for batching. `where` is an additional predicate
+  // the adapter COMPOSES with the id predicate (`and(eq(id), where)`)
+  // inside the statement — callers must never call `.where(...)` on the
+  // returned statement, which in Drizzle replaces the id predicate
+  // instead of adding to it (H4).
   insertStmt(table: TTable, data: TInsert): any;
-  updateStmt(table: TTable, id: string | number, data: Partial<TInsert>): any;
-  deleteStmt(table: TTable, id: string | number): any;
+  updateStmt(table: TTable, id: string | number, data: Partial<TInsert>, where?: unknown): any;
+  deleteStmt(table: TTable, id: string | number, where?: unknown): any;
 
   // Helper to get columns for validation/filtering
   getColumnNames(table: TTable): string[];

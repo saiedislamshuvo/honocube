@@ -209,7 +209,8 @@ describe("createDrizzleAdapter", () => {
       }),
       update: () => ({
         set: () => ({
-          where: async () => {},
+          // MySQL result packet (P0.2): affectedRows drives CAS truth.
+          where: async () => [{ affectedRows: 1, insertId: 0 }, []],
         }),
       }),
       select: () => ({
@@ -233,12 +234,13 @@ describe("createDrizzleAdapter", () => {
     const mysqlUpdateStmt = mockMysqlAdapter.updateStmt?.(users, 888, { name: "Test" });
     expect(mysqlUpdateStmt).toBeDefined();
 
-    // MySQL insert with no insertId returns null
+    // MySQL insert with unreadable generated id fails loudly (P0.2),
+    // never a null record downstream.
     const mockMysqlDbNoInsertId: any = {
-      insert: () => ({ values: async () => [] }),
+      insert: () => ({ values: async () => [{ affectedRows: 1, insertId: 0 }, []] }),
     };
     const mockMysqlNoIdAdapter = createDrizzleAdapter(mockMysqlDbNoInsertId, { dialect: "mysql" });
-    const nullInserted = await mockMysqlNoIdAdapter.insert(users, { name: "No ID" });
-    expect(nullInserted).toBeNull();
+    await expect(mockMysqlNoIdAdapter.insert(users, { name: "No ID" }))
+      .rejects.toThrow(/generated id|client-generated/i);
   });
 });

@@ -136,10 +136,14 @@ export const syncRelations = async (
     for (const child of preparedChildren) {
       const existing = findExisting(child);
       if (existing) {
-        let updateStmt: any = tx.getDb().update(relConfig.table).set(child);
+        let updateStmt: any;
         if (cCols.id) {
-           updateStmt = updateStmt.where(ops.eq(cCols.id, existing.id));
+           // Adapter composes id + foreign-key predicates; never replace
+           // the id predicate with .where(...) (H4).
+           updateStmt = tx.updateStmt(relConfig.table, existing.id, child,
+             ops.eq(cCols[relConfig.foreignKey], parentId));
         } else {
+           updateStmt = tx.getDb().update(relConfig.table).set(child);
            if (typeof lookupBy === 'string') updateStmt = updateStmt.where(ops.and(ops.eq(cCols[relConfig.foreignKey], parentId), ops.eq(cCols[lookupBy], existing[lookupBy])));
            else if (Array.isArray(lookupBy) && typeof lookupBy[0] === 'string') {
               updateStmt = updateStmt.where(ops.and(ops.eq(cCols[relConfig.foreignKey], parentId), ...((lookupBy as string[]).map(k => ops.eq(cCols[k], existing[k])))));

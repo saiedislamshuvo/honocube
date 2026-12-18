@@ -34,7 +34,11 @@ export function createApp<Env extends Record<string, unknown> = Record<string, u
     };
   }
 
-  if (appConfig.idempotency && !appConfig.idempotency.storage) {
+  // One shared app-level idempotency storage (P0.2): resources that
+  // enable idempotency without their own storage share this key space
+  // instead of each silently getting a private memory map. Enabling is
+  // still opt-in per app/resource; this only supplies the storage.
+  if (!appConfig.idempotency?.storage) {
     appConfig.idempotency = {
       ...appConfig.idempotency,
       storage: createMemoryIdempotencyStorage(),

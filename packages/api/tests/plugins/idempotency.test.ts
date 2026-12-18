@@ -43,6 +43,32 @@ class CustomTestStorage implements IdempotencyStorage {
     this.deleteCount++;
     this.store.delete(key);
   }
+
+  // P0.2 atomic claim port, built on this store's own get/set/delete.
+  async claim(key: string, record: IdempotencyRecord) {
+    const existing = await this.get(key);
+    if (existing) return { acquired: false, existing };
+    await this.set(key, record, Math.max(0, record.expiresAt - Date.now()));
+    return { acquired: true };
+  }
+
+  async complete(key: string, claimToken: string, record: IdempotencyRecord) {
+    const existing = await this.get(key);
+    if (!existing || existing.claimToken !== claimToken) return false;
+    if (!record.response || record.response.status < 200 || record.response.status >= 300) {
+      await this.delete(key);
+      return false;
+    }
+    await this.set(key, { ...record, status: "completed" }, Math.max(0, record.expiresAt - Date.now()));
+    return true;
+  }
+
+  async release(key: string, claimToken: string) {
+    const existing = await this.get(key);
+    if (!existing || existing.claimToken !== claimToken) return false;
+    await this.delete(key);
+    return true;
+  }
 }
 
 describe("Mutation Idempotency Key Engine", () => {
@@ -349,13 +375,16 @@ describe("Mutation Idempotency Key Engine", () => {
     expect(res1.status).toBe(201);
     expect(insertCount).toBe(1);
 
-    expect(storage.store.get(idempotencyKey)).toMatchObject({
+    // Keys are actor/tenant-scoped internally (P0.2); find by suffix.
+    const storedKey = [...storage.store.keys()].find((k) => k.endsWith(`:${idempotencyKey}`))!;
+    expect(storedKey).toBeDefined();
+    expect(storage.store.get(storedKey)).toMatchObject({
       status: "completed",
       expiresAt: expect.any(Number),
     });
 
     // 2. The deterministic clock says this record remains live during replay.
-    const configuredExpiresAt = storage.store.get(idempotencyKey)!.expiresAt;
+    const configuredExpiresAt = storage.store.get(storedKey)!.expiresAt;
     const res2 = await postsResource.request("/", {
       method: "POST",
       headers: {
@@ -370,7 +399,7 @@ describe("Mutation Idempotency Key Engine", () => {
 
     // 3. Restore the configured lifetime, then expire it explicitly.
     expect(configuredExpiresAt - Date.now()).toBeLessThanOrEqual(50);
-    expiredKeys.add(idempotencyKey);
+    expiredKeys.add(storedKey);
 
     // 4. Request after expiration: Executed afresh (insertCount incremented)
     const res3 = await postsResource.request("/", {
@@ -413,7 +442,7 @@ describe("Mutation Idempotency Key Engine", () => {
 
     expect(res1.status).toBe(201);
     expect(customStorage.setCount).toBeGreaterThanOrEqual(1);
-    expect(customStorage.store.has(key)).toBe(true);
+    expect([...customStorage.store.keys()].some((k) => k.endsWith(`:${key}`))).toBe(true);
 
     const res2 = await postsResource.request("/", {
       method: "POST",

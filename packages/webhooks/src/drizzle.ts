@@ -85,6 +85,12 @@ export function createDrizzleOutboxStore(options: { db: any; table: any }): Outb
     inTransaction(tx) {
       return createDrizzleOutboxStore({ db: tx.getDb(), table });
     },
+    enlistStatement(entry, tx) {
+      // Statement built from the mutation's own db instance so the
+      // driver batch executes it atomically with the write.
+      const batchDb = typeof tx?.getDb === "function" ? tx.getDb() : db;
+      return batchDb.insert(table).values(toRow(entry));
+    },
     async record(entry) {
       await db.insert(table).values(toRow(entry));
       return entry;

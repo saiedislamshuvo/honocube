@@ -1,6 +1,7 @@
 import { Hono, Context } from "hono";
 import { ApiError, errorBody, ValidationError } from "../utils/errors.js";
-import { createMemoryIdempotencyStorage, computeFingerprint } from "../utils/idempotency.js";
+import { hasAtomicClaim, wrapLegacyIdempotencyStorage } from "../utils/idempotency.js";
+import { createIdempotencyMiddleware } from "../kernel/idempotency-middleware.js";
 import { createAdapterResolver, createStrategyResolver, createTransactionRunner } from "../data/execution.js";
 import { createAuditSeams } from "../extensions/audit.js";
 import { createPolicyEnforcer } from "../policy/index.js";
@@ -85,7 +86,7 @@ export function defineResourceRouter<
     shouldAuditAction, auditConfigObj, auditExcludeFields,
     auditMaskFields, auditMaskString, resolveActorId, dispatchAudit,
     runWriteValidation,
-    shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry,
+    shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry, assertBatchOutboxEnlistment,
   } = createAuditSeams(globalConfig, config);
 
   // Register parent lock relations if defined
@@ -205,7 +206,8 @@ export function defineResourceRouter<
     app.use(...config.middleware);
   }
 
-  // Idempotency Engine
+  // Idempotency Engine (P0.2 / H5): atomic claim, authorize before
+  // replay, cache 2xx only. See kernel/idempotency-middleware.ts.
   const isIdempotencyEnabled =
     config.idempotency?.enabled !== undefined
       ? config.idempotency.enabled
@@ -213,24 +215,59 @@ export function defineResourceRouter<
       ? globalConfig.idempotency.enabled
       : Boolean(config.idempotency || globalConfig?.idempotency);
 
-  const idempotencyStorage: IdempotencyStorage =
-    config.idempotency?.storage ??
-    globalConfig?.idempotency?.storage ??
-    createMemoryIdempotencyStorage();
-
   const idempotencyTtlMs: number =
     config.idempotency?.ttlMs ??
     globalConfig?.idempotency?.ttlMs ??
     86400000; // 24 hours
+  const idempotencyLeaseMs: number =
+    config.idempotency?.leaseMs ??
+    globalConfig?.idempotency?.leaseMs ??
+    Math.min(idempotencyTtlMs, 60000);
 
-  // A cached response may only be replayed to its owning caller. The storage
-  // port stays unchanged: caller-supplied keys are namespaced inside the
-  // framework, never used to look up data belonging to another tenant/actor.
-  // No tenancy is intentionally the legacy single-tenant raw-key behavior.
+  // No per-resource memory fallback: storage is app-level (createApp
+  // supplies a shared memory default) or explicitly configured, so two
+  // resources never silently split the key space.
+  const resolveIdempotencyStorage = (): IdempotencyStorage => {
+    const configured = config.idempotency?.storage ?? globalConfig?.idempotency?.storage;
+    if (!configured) {
+      throw new Error(
+        `Idempotency is enabled for resource "${config.name}" but no storage is configured. ` +
+        `Pass idempotency.storage (app or resource level); there is no per-resource memory fallback.`
+      );
+    }
+    if (hasAtomicClaim(configured)) return configured;
+    const allowLegacy =
+      config.idempotency?.allowLegacyStorage ?? globalConfig?.idempotency?.allowLegacyStorage;
+    if (!allowLegacy) {
+      throw new Error(
+        `Idempotency storage for resource "${config.name}" does not implement the atomic ` +
+        `claim/complete/release port (legacy get/set only): two concurrent requests could ` +
+        `both execute. Implement claim/complete/release, or set ` +
+        `idempotency.allowLegacyStorage: true to accept the non-atomic legacy behaviour.`
+      );
+    }
+    globalConfig?.logger?.warn?.(
+      `[HonoCube] Legacy idempotency storage for resource "${config.name}": claim is not atomic.`
+    );
+    return wrapLegacyIdempotencyStorage(configured);
+  };
+  const idempotencyStorage: IdempotencyStorage | undefined =
+    isIdempotencyEnabled ? resolveIdempotencyStorage() : undefined;
+
+  // A cached response may only be replayed to its owning caller: keys are
+  // namespaced by tenant (when tenancy applies) AND actor — including
+  // deployments without tenancy, where the raw key was previously shared
+  // across actors (H5).
   const scopedIdempotencyKey = async (c: Context<{ Bindings: Env }>, rawKey: string): Promise<string> => {
-    if (!globalConfig?.tenancy) return rawKey;
-
     const appContext = (globalConfig.getContext ? await globalConfig.getContext(c) : {}) as AppContext;
+    const actorId = await resolveActorId(c, appContext);
+    const actorScope = actorId != null && actorId !== "" ? String(actorId) : "anonymous";
+    const resourceSkipsTenancy =
+      config.tenancy === false ||
+      (typeof config.tenancy === "object" && (config.tenancy as any).skip === true);
+    if (!globalConfig?.tenancy || resourceSkipsTenancy) {
+      return `idemp:v2:${JSON.stringify({ actor: actorScope })}:${rawKey}`;
+    }
     const tenancy = await resolveTenancyContext(c, appContext, getAdapter(c));
     const tenantVal = tenancy.tenantVal;
     const isEmpty =
@@ -243,167 +280,51 @@ export function defineResourceRouter<
         "Idempotency requires a resolvable tenant identifier for this resource."
       );
     }
-
-    // Reuse the existing appContext/auth actor convention. Tenant-only apps
-    // stay supported; an anonymous system tenant still owns one cache scope.
-    const actorId = await resolveActorId(c, appContext);
     const tenantIds = (tenancy.isBypassed
       ? []
       : (Array.isArray(tenantVal) ? tenantVal : [tenantVal]))
       .map(String)
       .sort();
-    return `idemp:v1:${JSON.stringify({ ...(tenancy.isBypassed ? { bypass: true } : { tenants: tenantIds }), ...(actorId != null && actorId !== "" ? { actor: String(actorId) } : {}) })}:${rawKey}`;
+    return `idemp:v2:${JSON.stringify({ ...(tenancy.isBypassed ? { bypass: true } : { tenants: tenantIds }), actor: actorScope })}:${rawKey}`;
   };
-
-  if (isIdempotencyEnabled) {
-    app.use("*", async (c, next) => {
-      const method = c.req.method.toUpperCase();
-      if (!["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
-        return await next();
-      }
-
-      const idempotencyKey =
-        c.req.header("idempotency-key") || c.req.header("x-idempotency-key");
-      if (!idempotencyKey || !idempotencyKey.trim()) {
-        return await next();
-      }
-
-      const trimmedKey = idempotencyKey.trim();
-      const storageKey = await scopedIdempotencyKey(c, trimmedKey);
-
-      // Read raw body without consuming the request stream
-      const rawBody = c.req.raw ? await c.req.raw.clone().text() : "";
-
-      let reqPath = c.req.path;
-      try {
-        const url = new URL(c.req.url);
-        if (url.search) reqPath += url.search;
-      } catch {
-        // fallback to c.req.path
-      }
-
-      const fingerprint = await computeFingerprint(method, reqPath, rawBody);
-
-      // Check existing idempotency record
-      const existing = await idempotencyStorage.get(storageKey);
-      if (existing) {
-        if (existing.fingerprint !== fingerprint) {
-          throw new ApiError(
-            422,
-            "IDEMPOTENCY_KEY_MISMATCH",
-            `Idempotency key '${trimmedKey}' was previously used with a different request payload.`
-          );
-        }
-
-        if (existing.status === "in_flight") {
-          c.header("Retry-After", "1");
-          throw new ApiError(
-            409,
-            "IDEMPOTENCY_KEY_LOCKED",
-            `A request with idempotency key '${trimmedKey}' is currently being processed.`,
-            undefined,
-            { "Retry-After": "1" }
-          );
-        }
-
-        if (existing.status === "completed" && existing.response) {
-          c.header("Idempotent-Replayed", "true");
-          if (existing.response.headers) {
-            for (const [k, v] of Object.entries(existing.response.headers)) {
-              if (k.toLowerCase() !== "content-length") {
-                c.header(k, v);
-              }
-            }
-          }
-          if (
-            existing.response.body === null ||
-            existing.response.body === undefined ||
-            existing.response.body === ""
-          ) {
-            return c.body(null, existing.response.status as any);
-          }
-          return c.json(existing.response.body, existing.response.status as any);
-        }
-      }
-
-      // Mark in_flight
-      await idempotencyStorage.set(
-        storageKey,
-        {
-          status: "in_flight",
-          fingerprint,
-          createdAt: Date.now(),
-          expiresAt: Date.now() + idempotencyTtlMs,
-        },
-        idempotencyTtlMs
-      );
-
-      let nextThrew = false;
-      try {
-        await next();
-      } catch (err) {
-        nextThrew = true;
-        await idempotencyStorage.delete?.(storageKey);
-        throw err;
-      }
-
-      // If handler resulted in a 5xx error, release the lock so caller can retry
-      if (c.res && c.res.status >= 500) {
-        await idempotencyStorage.delete?.(storageKey);
-        return;
-      }
-
-      // Cache successful or 4xx responses
-      if (c.res && !nextThrew) {
-        try {
-          const resClone = c.res.clone();
-          const resText = await resClone.text();
-          let body: any;
-          try {
-            body = JSON.parse(resText);
-          } catch {
-            body = resText;
-          }
-
-          const headers: Record<string, string> = {};
-          resClone.headers.forEach((val, key) => {
-            if (
-              !["content-length", "idempotent-replayed"].includes(
-                key.toLowerCase()
-              )
-            ) {
-              headers[key] = val;
-            }
-          });
-
-          await idempotencyStorage.set(
-            storageKey,
-            {
-              status: "completed",
-              fingerprint,
-              response: {
-                status: c.res.status,
-                headers,
-                body,
-              },
-              createdAt: Date.now(),
-              expiresAt: Date.now() + idempotencyTtlMs,
-            },
-            idempotencyTtlMs
-          );
-        } catch (saveErr) {
-          globalConfig?.logger?.error?.(
-            "Failed to cache idempotent response:",
-            saveErr
-          );
-        }
-      }
-    });
-  }
-
 
   const { evaluateFieldRule, sanitizeWritePayload, checkAccess, enforceWorkflowMutation } =
     createPolicyEnforcer(globalConfig, config);
+
+  if (isIdempotencyEnabled && idempotencyStorage) {
+    const replayAction = (c: any): string => {
+      const path = c.req.path as string;
+      const method = c.req.method.toUpperCase();
+      if (path.includes("/batch-create")) return "batch-create";
+      if (path.includes("/batch-update")) return "batch-update";
+      if (path.includes("/batch-delete")) return "batch-delete";
+      if (path.includes("/batch-transition")) return "batch-transition";
+      if (path.endsWith("/transition")) return "transition";
+      if (path.endsWith("/restore")) return "restore";
+      if (path.endsWith("/import")) return "import";
+      if (method === "DELETE") return "delete";
+      if (method === "PATCH" || method === "PUT") return "update";
+      return "create";
+    };
+    app.use("*", createIdempotencyMiddleware({
+      storage: idempotencyStorage,
+      ttlMs: idempotencyTtlMs,
+      leaseMs: idempotencyLeaseMs,
+      scopedKey: scopedIdempotencyKey,
+      authorizeReplay: async (c: any) => {
+        const appContext = await getContext(c);
+        try {
+          await checkAccess(appContext, replayAction(c) as any, undefined);
+        } catch (err) {
+          if (err instanceof ApiError) throw err;
+          // A record-dependent authorize callback cannot be evaluated
+          // for a cached body; deny the replay rather than leak it.
+          throw ApiError.forbidden();
+        }
+      },
+      logger: globalConfig?.logger,
+    }));
+  }
   const generateSeriesNumber = (
     data: any, appContext: any, tenancy: any, tx: any, localSeriesTracker?: Map<string, number>
   ): Promise<string> =>
@@ -471,7 +392,7 @@ export function defineResourceRouter<
     enforceWorkflowMutation, sanitizeWritePayload, evaluateFieldRule, runWriteValidation,
     generateSeriesNumber, getTimestampFields, resolveStrategy,
     runTransaction, versionControl,
-    shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry,
+    shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry, assertBatchOutboxEnlistment,
     shouldAuditAction, resolveActorId, dispatchAudit, auditConfigObj,
     auditExcludeFields, auditMaskFields, auditMaskString,
     emitEvent, invalidateCache,

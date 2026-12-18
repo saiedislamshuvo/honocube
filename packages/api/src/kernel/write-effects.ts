@@ -125,7 +125,7 @@ export function createWriteEffects(deps: any) {
 
   /** Audit entries for every written unit, dispatched after commit. */
   const dispatchUnitAudits = async (ctx: any, written: Array<{ unit: any; record: any }>) => {
-    const auditable = written.filter(({ unit }) => shouldAuditUnit(unit));
+    const auditable = written.filter(({ unit }) => !unit.noop && shouldAuditUnit(unit));
     if (auditable.length === 0) return;
     const actorId = await resolveActorId(ctx.c, ctx.appContext);
     for (const { unit, record } of auditable) {
@@ -178,6 +178,8 @@ export function createWriteEffects(deps: any) {
     written: Array<{ unit: any; record: any }>,
     options: any = {}
   ) => {
+    // Empty-data updates (noop) emit no effects at all (H22).
+    written = written.filter(({ unit }) => !unit.noop);
     for (const { unit, record } of written) {
       await syncUnitSearch(ctx, unit, record);
     }

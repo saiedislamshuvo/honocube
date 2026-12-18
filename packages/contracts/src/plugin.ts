@@ -102,6 +102,24 @@ export interface PluginTransaction {
   readonly __honocubePluginTransaction?: unique symbol;
 }
 
+/**
+ * Outbox enlistment context (P0.2 / H23), passed as the 5th argument to
+ * `outboxSink`. In batch mode the mutation runs as one driver batch with
+ * no interactive transaction: an enlisting sink puts its insert in that
+ * batch via `enlist`, so it commits/rolls back with the mutation. A
+ * sink that cannot enlist (e.g. a memory store) must `defer` its write
+ * to after-commit instead of persisting during batch assembly, which
+ * would leave orphan rows for mutations that never happened.
+ */
+export interface OutboxEnlistmentContext {
+  /** True when the write runs as a driver batch (no real transaction). */
+  batch: boolean;
+  /** Enlist a statement in the same atomic batch. */
+  enlist(stmt: unknown): void;
+  /** Run after this request's write commits; discarded on failure. */
+  defer(task: () => void | Promise<void>): void;
+}
+
 /** Context supplied to a plugin once, at app assembly. */
 export interface PluginContext<AppContext = unknown> {
   /** Guarded app the plugin mounts its routes on. */
@@ -324,8 +342,16 @@ export interface Plugin<AppContext = unknown> {
     entry: OutboxRecord,
     tx: PluginTransaction,
     c: PluginRequestContext<AppContext>,
-    appContext: AppContext
+    appContext: AppContext,
+    enlistment?: OutboxEnlistmentContext
   ): void | Promise<void>;
+  /**
+   * Declare that `outboxSink` enlists its insert in the write batch
+   * (or defers itself) via the enlistment context. Non-enlisting
+   * plugins are deferred to after-commit in batch mode, or refused
+   * under `atomicity.strictOutboxEnlistment`.
+   */
+  outboxSinkEnlists?: boolean;
   /** Mutation commit phase: runs after the resource transaction commits. */
   afterCommit?(
     entry: OutboxRecord,

@@ -17,36 +17,85 @@ import {
   isNull,
   isNotNull
 } from "drizzle-orm";
-import { DatabaseAdapter, DatabaseOperators, FindManyOptions, FindFirstOptions } from "./base.js";
+import {
+  DatabaseAdapter, DatabaseOperators, FindManyOptions, FindFirstOptions,
+  WriteResult, AdapterCapabilities, normalizeWriteResult,
+} from "./base.js";
 
 export type DrizzleDialect = "postgresql" | "mysql" | "sqlite";
 
 export interface DrizzleAdapterOptions {
   dialect: DrizzleDialect;
   schema?: Record<string, any>;
+  /**
+   * Driver identity when it cannot be inferred from the db object
+   * ("d1" | "libsql" | "better-sqlite3" | "neon-http" | "postgres-js" |
+   * "node-postgres" | "mysql2"). Drives capabilities(): D1 and neon-http
+   * batch atomically but have no interactive transactions.
+   */
+  driver?: string;
+  /** Internal: resolved dialect/driver carried into transaction adapters. */
+  _resolved?: { dialect: DrizzleDialect; driver: string };
 }
+
+const BATCH_ONLY_DRIVERS = new Set(["d1", "neon-http", "sqlite-proxy"]);
 
 export function createDrizzleAdapter(
   db: any,
   options: DrizzleAdapterOptions
 ): DatabaseAdapter<unknown, unknown, unknown> {
-  const dialect = options.dialect;
   const globalSchema = options.schema;
 
   /**
-   * Resolves the dialect actually in use.
-   *
-   * The dialect passed to the constructor is used, but the live instance is
-   * preferred when it exposes one — a mismatch between the two would
-   * otherwise produce dialect-specific SQL against the wrong database.
+   * Dialect is resolved ONCE at construction (P0.2). When the live db
+   * object exposes a dialect that contradicts the configured one, that
+   * is a startup error — silently preferring either side produces
+   * dialect-specific SQL (RETURNING, packets, FTS) against the wrong
+   * database. Unknown driver shapes fall back to the configured dialect.
    */
-  const resolveDialect = (): DrizzleDialect => {
+  const detectDialect = (): DrizzleDialect | undefined => {
     const name = db?.dialect?.constructor?.name ?? "";
     if (name.includes("Postgres") || name.includes("Pg")) return "postgresql";
     if (name.includes("MySql") || name.includes("Mysql")) return "mysql";
     if (name.includes("SQLite") || name.includes("LibSQL")) return "sqlite";
-    return dialect;
+    return undefined;
   };
+  const detected = options._resolved?.dialect ?? detectDialect();
+  if (detected && detected !== options.dialect) {
+    throw new Error(
+      `Honocube dialect mismatch: adapter configured for "${options.dialect}" ` +
+      `but the database driver reports "${detected}". Fix the dialect option ` +
+      `passed to createDrizzleAdapter; refusing to guess.`
+    );
+  }
+  const dialect: DrizzleDialect = detected ?? options.dialect;
+  const resolveDialect = (): DrizzleDialect => dialect;
+
+  const driver: string =
+    options.driver ?? options._resolved?.driver ?? (() => {
+      const names = [
+        db?.constructor?.name ?? "",
+        db?.session?.constructor?.name ?? "",
+        db?.dialect?.constructor?.name ?? "",
+      ].join(" ");
+      if (/D1/.test(names)) return "d1";
+      if (/LibSQL/.test(names)) return "libsql";
+      if (/BetterSQLite/.test(names)) return "better-sqlite3";
+      if (/NeonHttp/.test(names)) return "neon-http";
+      if (/PostgresJs/.test(names)) return "postgres-js";
+      if (/NodePg/.test(names)) return "node-postgres";
+      if (/MySql2/.test(names)) return "mysql2";
+      if (/SQLiteProxy/.test(names)) return "sqlite-proxy";
+      return dialect === "mysql" ? "mysql2" : dialect === "postgresql" ? "postgres" : "sqlite";
+    })();
+
+  const capabilities = (): AdapterCapabilities => ({
+    dialect,
+    driver,
+    batch: typeof db?.batch === "function",
+    interactiveTransaction: !BATCH_ONLY_DRIVERS.has(driver),
+    returning: dialect !== "mysql",
+  });
 
   /**
    * The Drizzle operators the framework builds predicates with.
@@ -176,44 +225,81 @@ export function createDrizzleAdapter(
     return results[0] || null;
   };
 
-  const insert = async (table: any, data: unknown): Promise<unknown> => {
+  const idColumn = (table: any, op: string) => {
+    const idCol = (getTableColumns(table) as any).id;
+    if (!idCol) throw new Error(`Table must have an 'id' column for ${op}`);
+    return idCol;
+  };
+
+  /** `id = ? AND predicate` — composed here, never replaced by callers. */
+  const composedWhere = (table: any, id: string | number, where?: unknown, op = "updates") => {
+    const idCol = idColumn(table, op);
+    return where ? and(eq(idCol, id as any), where as any) : eq(idCol, id as any);
+  };
+
+  const insertResult = async (table: any, data: unknown): Promise<WriteResult> => {
     if (dialect === "mysql") {
-      const result = await db.insert(table).values(data);
-      const insertId = result[0]?.insertId;
-      if (!insertId) return null;
-      
-      return findFirst(table, {
-        where: (cols: any, { eq: eqOp }: any) => eqOp(cols.id, insertId)
+      const raw = await db.insert(table).values(data);
+      const packet = normalizeWriteResult(raw);
+      // Re-select by id only: client-generated ids (UUIDs) work even
+      // though insertId is 0; a generated id we cannot read is a loud
+      // error, never a null record downstream (H4).
+      const clientId = (data as any)?.id;
+      const lookupId = clientId ?? packet.insertId;
+      if (lookupId === undefined || lookupId === null || lookupId === 0) {
+        throw new Error(
+          "MySQL insert succeeded but its generated id could not be read " +
+          "(insertId was empty and no client id was supplied). Supply a " +
+          "client-generated id (e.g. a UUID) for this table, or use an " +
+          "auto-increment primary key."
+        );
+      }
+      const record = await findFirst(table, {
+        where: (cols: any, { eq: eqOp }: any) => eqOp(cols.id, lookupId),
       });
+      return { record, affectedRows: packet.affectedRows || 1, insertId: lookupId };
     }
-
-    const result = await db.insert(table).values(data).returning();
-    return result[0];
+    const raw = await db.insert(table).values(data).returning();
+    return normalizeWriteResult(raw);
   };
 
-  const update = async (table: any, id: string | number, data: any, where?: unknown): Promise<unknown> => {
-    const columns = getTableColumns(table);
-    const idCol = (columns as any).id;
-    if (!idCol) throw new Error("Table must have an 'id' column for updates");
+  const insert = async (table: any, data: unknown): Promise<unknown> =>
+    (await insertResult(table, data)).record;
 
-    const condition = where ? and(eq(idCol, id as any), where as any) : eq(idCol, id as any);
-
+  const updateResult = async (table: any, id: string | number, data: any, where?: unknown): Promise<WriteResult> => {
+    const condition = composedWhere(table, id, where);
     if (dialect === "mysql") {
-      await db.update(table).set(data).where(condition);
-      return findFirst(table, { where: condition });
+      const raw = await db.update(table).set(data).where(condition);
+      const packet = normalizeWriteResult(raw);
+      if (packet.affectedRows === 0) {
+        // CAS miss. The packet is truthy; treating it as the record
+        // silently passed OCC/workflow checks (H4).
+        return { record: null, affectedRows: 0 };
+      }
+      // Re-select by id only (not the CAS predicate, which the update
+      // itself may have just invalidated, e.g. version bump).
+      const record = await findFirst(table, {
+        where: (cols: any, { eq: eqOp }: any) => eqOp(cols.id, id),
+      });
+      return { record, affectedRows: packet.affectedRows };
     }
-
-    const result = await db.update(table).set(data).where(condition).returning();
-    return result[0];
+    const raw = await db.update(table).set(data).where(condition).returning();
+    return normalizeWriteResult(raw);
   };
 
-  const deleteFn = async (table: any, id: string | number, _permanent = false, where?: unknown): Promise<void> => {
-    const columns = getTableColumns(table);
-    const idCol = (columns as any).id;
-    if (!idCol) throw new Error("Table must have an 'id' column for deletion");
-    const condition = where ? and(eq(idCol, id as any), where as any) : eq(idCol, id as any);
-    await db.delete(table).where(condition);
+  const update = async (table: any, id: string | number, data: any, where?: unknown): Promise<unknown> =>
+    (await updateResult(table, id, data, where)).record;
+
+  const deleteResult = async (table: any, id: string | number, _permanent = false, where?: unknown): Promise<WriteResult> => {
+    const condition = composedWhere(table, id, where, "deletion");
+    const raw = dialect === "mysql"
+      ? await db.delete(table).where(condition)
+      : await db.delete(table).where(condition).returning();
+    return normalizeWriteResult(raw);
   };
+
+  const deleteFn = async (table: any, id: string | number, permanent = false, where?: unknown): Promise<WriteResult> =>
+    deleteResult(table, id, permanent, where);
 
   const count = async (table: any, where?: unknown): Promise<number> => {
     const query = db.select({ value: drizzleCount() }).from(table).$dynamic();
@@ -233,7 +319,7 @@ export function createDrizzleAdapter(
 
   const transaction = async <T>(cb: (tx: DatabaseAdapter<unknown, unknown, unknown>) => Promise<T>): Promise<T> => {
     return await db.transaction(async (tx: any) => {
-      const txAdapter = createDrizzleAdapter(tx, { dialect, schema: globalSchema });
+      const txAdapter = createDrizzleAdapter(tx, { dialect, schema: globalSchema, _resolved: { dialect, driver } });
       return await cb(txAdapter);
     });
   };
@@ -261,22 +347,63 @@ export function createDrizzleAdapter(
     return db.insert(table).values(data).returning();
   };
 
-  const updateStmt = (table: any, id: string | number, data: any): any => {
-    const columns = getTableColumns(table);
-    const idCol = (columns as any).id;
-    if (!idCol) throw new Error("Table must have an 'id' column for updates");
-
+  const updateStmt = (table: any, id: string | number, data: any, where?: unknown): any => {
+    const condition = composedWhere(table, id, where);
     if (dialect === "mysql") {
-      return db.update(table).set(data).where(eq(idCol, id as any));
+      return db.update(table).set(data).where(condition);
     }
-    return db.update(table).set(data).where(eq(idCol, id as any)).returning();
+    return db.update(table).set(data).where(condition).returning();
   };
 
-  const deleteStmt = (table: any, id: string | number): any => {
-    const columns = getTableColumns(table);
-    const idCol = (columns as any).id;
-    if (!idCol) throw new Error("Table must have an 'id' column for deletion");
-    return db.delete(table).where(eq(idCol, id as any));
+  const deleteStmt = (table: any, id: string | number, where?: unknown): any => {
+    const condition = composedWhere(table, id, where, "deletion");
+    if (dialect === "mysql") return db.delete(table).where(condition);
+    return db.delete(table).where(condition).returning();
+  };
+
+  const rawStatement = (query: any): any => {
+    // A statement object usable inside db.batch() for this driver.
+    if (typeof db.run === "function") return db.run(query);
+    if (typeof db.execute === "function") return db.execute(query);
+    if (typeof db.all === "function") return db.all(query);
+    throw new Error("Underlying database does not support raw statements");
+  };
+
+  const assertIdentifier = (name: string) => {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+      throw new Error(`Invalid table name "${name}": expected a plain SQL identifier.`);
+    }
+    return name;
+  };
+
+  /**
+   * Batch CAS guard (H4): one statement, first in the batch, inserting
+   * ok=1 only if every CAS predicate still matches; otherwise ok=0
+   * violates CHECK (ok = 1) and the driver rolls back the whole batch.
+   */
+  const guardStatement = (
+    guardTable: string,
+    token: string,
+    checks: Array<{ table: any; id: string | number; predicate?: unknown }>
+  ): any => {
+    const tableName = assertIdentifier(guardTable);
+    const conditions = checks.map((check) => {
+      const condition = composedWhere(check.table, check.id, check.predicate);
+      return sql`exists (select 1 from ${check.table} where ${condition})`;
+    });
+    const allMatch = conditions.length > 0
+      ? sql.join(conditions, sql` and `)
+      : sql`1 = 1`;
+    return rawStatement(
+      sql`insert into ${sql.identifier(tableName)} (id, ok) select ${token}, case when ${allMatch} then 1 else 0 end`
+    );
+  };
+
+  const guardCleanupStatement = (guardTable: string, token: string): any => {
+    const tableName = assertIdentifier(guardTable);
+    return rawStatement(
+      sql`delete from ${sql.identifier(tableName)} where id = ${token}`
+    );
   };
 
   const getColumnNames = (table: any): string[] => {
@@ -299,6 +426,28 @@ export function createDrizzleAdapter(
     throw new Error("Underlying database does not support execute or run");
   };
 
+  /**
+   * Raw SQL returning plain row objects across drivers: better-sqlite3
+   * `all`, libSQL/D1 `run` (ResultSet/D1Result), PostgreSQL/MySQL
+   * `execute` (rows array / [rows, fields] / { rows }).
+   */
+  const queryRaw = async (query: any): Promise<any[]> => {
+    let raw: any;
+    if (typeof db.all === "function") raw = await db.all(query);
+    else if (typeof db.execute === "function" && dialect !== "sqlite") raw = await db.execute(query);
+    else if (typeof db.run === "function") raw = await db.run(query);
+    else if (typeof db.execute === "function") raw = await db.execute(query);
+    else throw new Error("Underlying database does not support raw queries (all/execute/run)");
+    if (Array.isArray(raw)) {
+      // MySQL tuple [rows, fields] vs a plain rows array.
+      if (raw.length === 2 && Array.isArray(raw[0]) && Array.isArray(raw[1])) return raw[0];
+      return raw;
+    }
+    if (Array.isArray(raw?.rows)) return raw.rows;
+    if (Array.isArray(raw?.results)) return raw.results;
+    return raw == null ? [] : [raw];
+  };
+
   return {
     getOperators,
     getColumns,
@@ -306,8 +455,15 @@ export function createDrizzleAdapter(
     findMany,
     findFirst,
     insert,
+    insertResult,
     update,
+    updateResult,
     delete: deleteFn,
+    deleteResult,
+    capabilities,
+    queryRaw,
+    guardStatement,
+    guardCleanupStatement,
     count,
     transaction,
     batch,

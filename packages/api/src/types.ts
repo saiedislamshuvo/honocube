@@ -20,6 +20,7 @@ import type {
   IdempotencyResponse,
   IdempotencyRecord,
   IdempotencyStorage,
+  IdempotencyClaimResult,
   NamingSeriesCounter,
   AuditFieldDiff,
   AuditAction,
@@ -58,6 +59,7 @@ export type {
   IdempotencyResponse,
   IdempotencyRecord,
   IdempotencyStorage,
+  IdempotencyClaimResult,
   NamingSeriesCounter,
   AuditFieldDiff,
   AuditAction,
@@ -322,6 +324,12 @@ export interface TenancyConfig<
   domainManager?: DomainManager;
 
   /**
+   * Tenant timezone (IANA name) for date-sensitive generation such as
+   * naming-series date tokens. A string, or a resolver receiving the
+   * app context and tenant value. Falls back to UTC when unset.
+   */
+  timezone?: string | ((appContext: AppContext, tenantId?: string | number | null) => string | undefined | Promise<string | undefined>);
+  /**
    * Trust forwarded headers (`x-forwarded-host` for host-based tenant
    * selection, `x-forwarded-for` / `cf-connecting-ip` / `x-real-ip`
    * for rate-limit keys and audit IPs). Default false. Enable only
@@ -455,6 +463,44 @@ export interface IdempotencyConfig {
   enabled?: boolean;
   ttlMs?: number; // default 24h (86400000ms)
   storage?: IdempotencyStorage;
+  /**
+   * In-flight claim lease: a crashed request's claim can be reclaimed
+   * after this long instead of locking the key for the full TTL.
+   * Default: min(ttlMs, 60s).
+   */
+  leaseMs?: number;
+  /**
+   * Explicit opt-in for a pre-P0.2 storage implementing only get/set
+   * (non-atomic claim). Without it, such a storage throws at startup:
+   * two concurrent requests could both execute. Default false.
+   */
+  allowLegacyStorage?: boolean;
+}
+
+/**
+ * Atomicity configuration (P0.2). CAS-bearing writes (update/delete/
+ * restore with a version, workflow-state or scope predicate) are either
+ * executed inside a real interactive transaction, guarded inside the
+ * driver batch, or refused loudly before anything is prepared.
+ */
+export interface AtomicityConfig {
+  /**
+   * Declare that the `honocube_write_guard` table exists (see the
+   * schema factories / README DDL) so CAS writes may run on batch
+   * drivers without interactive transactions (D1, neon-http). A guard
+   * statement aborts the whole batch on a CAS mismatch. `true` uses the
+   * default table name. Without it, such drivers refuse CAS writes
+   * with ATOMIC_BATCH_GUARD_REQUIRED.
+   */
+  writeGuard?: boolean | { table?: string };
+  /**
+   * Throw instead of warn+defer when an outbox sink cannot enlist its
+   * insert in the write batch (batch strategy). Default false: the sink
+   * is deferred to after-commit so a failed batch persists no orphan.
+   */
+  strictOutboxEnlistment?: boolean;
+  /** Naming counter table name. Default "honocube_naming_counter". */
+  namingCounterTable?: string;
 }
 
 export interface OpenApiDocsConfig {
@@ -870,9 +916,25 @@ export interface NamingSeriesConfig<AppContext = any, _TRecord = any> {
 
   /**
    * Optional custom sequence provider or counter store.
-   * If omitted, Honocube manages the sequence automatically.
+   * If omitted, Honocube allocates from the atomic counter table
+   * (`honocube_naming_counter`, see schema factories) — that table must
+   * exist or allocation fails loudly. There is no silent fallback.
    */
   counter?: NamingSeriesCounter;
+  /** Counter table name override. Default "honocube_naming_counter". */
+  counterTable?: string;
+  /**
+   * Explicit legacy opt-in: derive the next number by scanning existing
+   * codes (LIKE prefix, numeric max including trashed rows) instead of
+   * the atomic counter table. NOT safe under concurrency — duplicates
+   * are possible — and logs a warning. Migration aid only.
+   */
+  legacyScan?: boolean;
+  /**
+   * IANA timezone for date tokens ({YYYY}/{MM}/{DD}). Resolution order:
+   * this, tenancy timezone, appContext tenantTimezone/timezone, UTC.
+   */
+  timezone?: string;
 }
 
 export interface WorkflowStateConfig {
@@ -1225,12 +1287,28 @@ export interface AppOutboxConfig<
    * Invoked within the active transaction adapter. (RFC 0002 §3.4 — the
    * kernel ships no outbox table; persistence lives in @honocube/webhooks.)
    */
-  sink?: (
+  sink?: ((
     record: OutboxRecord,
     tx: DatabaseAdapter<any, any, any>,
     c: Context<{ Bindings: Env }>,
-    appContext: AppContext
-  ) => Promise<void> | void;
+    appContext: AppContext,
+    enlistment?: {
+      /** True when the write runs as a driver batch (no real tx). */
+      batch: boolean;
+      /** Enlist a statement in the same atomic batch. */
+      enlist: (stmt: any) => void;
+      /** Run after this request's write commits (discarded on failure). */
+      defer: (task: () => void | Promise<void>) => void;
+    }
+  ) => Promise<void> | void) & {
+    /**
+     * Declare that this sink enlists its insert in the write batch via
+     * the enlistment context. Non-enlisting sinks are deferred to
+     * after-commit in batch mode so a failed batch leaves no orphan
+     * outbox row (or refused under atomicity.strictOutboxEnlistment).
+     */
+    enlists?: boolean;
+  };
 
   /**
    * Whether outbox recording is enabled by default for all resources when an
@@ -1280,7 +1358,12 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
   };
   namingSeries?: {
     counter?: NamingSeriesCounter;
+    counterTable?: string;
+    legacyScan?: boolean;
+    timezone?: string;
   };
+  /** Atomicity truth configuration (P0.2): write guard, outbox enlistment. */
+  atomicity?: AtomicityConfig;
   idempotency?: IdempotencyConfig;
   audit?: AppAuditConfig<Env, AppContext>;
   outbox?: AppOutboxConfig<Env, AppContext>;
@@ -1504,6 +1587,8 @@ export interface ResourceConfig<
   defaultSort?: { field: string; direction: "asc" | "desc" } | { field: string; direction: "asc" | "desc" }[];
   pagination?: ResourcePaginationConfig;
   idempotency?: IdempotencyConfig;
+  /** Per-resource atomicity override (merged over the app-level config). */
+  atomicity?: AtomicityConfig;
   
   // Relations
   relations?: {

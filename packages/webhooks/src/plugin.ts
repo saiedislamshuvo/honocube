@@ -153,7 +153,24 @@ export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin 
     permissions: ["webhooks:manage"],
     authorization,
 
-    async outboxSink(entry: OutboxRecord, tx: any, _c: any) {
+    // Enlists in the write batch (Drizzle store) or defers itself
+    // (memory store) via the kernel enlistment context (H23).
+    outboxSinkEnlists: true,
+
+    async outboxSink(entry: OutboxRecord, tx: any, _c: any, _appContext: any, enlistment?: any) {
+      if (enlistment?.batch && outboxStore.enlistStatement) {
+        // Same atomic batch as the mutation: commits/rolls back with it.
+        enlistment.enlist(outboxStore.enlistStatement(entry, tx));
+        return;
+      }
+      if (!outboxStore.inTransaction && enlistment?.defer) {
+        // Memory/custom store cannot join the transaction/batch:
+        // persist only after this request's write commits, so a failed
+        // write leaves no orphan outbox row. Delivery (afterCommit)
+        // is queued after this, preserving order.
+        enlistment.defer(async () => { await outboxStore.record(entry); });
+        return;
+      }
       // Persist only within the caller's transaction. Delivery begins after
       // its actual commit, not as a racing task during an open libSQL client.
       await (outboxStore.inTransaction?.(tx) ?? outboxStore).record(entry);

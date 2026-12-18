@@ -108,6 +108,64 @@ For guides, concepts, and recipes, visit [honocube.com](https://honocube.com) or
 
 ---
 
+## Atomicity (write guard + naming counter)
+
+Compare-and-swap writes (version/workflow/scope-predicated update, delete
+and restore) are atomic or loudly refused — never "409 after row 1
+already committed". On drivers with interactive transactions they run in
+a real transaction. On batch-only drivers (Cloudflare D1, neon-http)
+they need the write-guard table, declared with
+`atomicity: { writeGuard: true }` in `createApp`; without it those
+writes are refused with `ATOMIC_BATCH_GUARD_REQUIRED` before anything
+is prepared.
+
+Naming series allocate from an atomic counter table keyed by
+(tenant, series) — concurrent creates never duplicate a number (gaps
+after a failed write are possible; reuse is not). A missing table
+fails loudly; there is no silent scan fallback (the legacy scan is an
+explicit `legacyScan: true` opt-in and warns). Date tokens use the
+tenant timezone (`namingSeries.timezone` / tenancy `timezone`),
+falling back to UTC.
+
+Create both tables with the exported schema factories
+(`declareSqliteWriteGuardTable`, `declarePostgresNamingCounterTable`,
+`declareMysqlWriteGuardTable`, …) in your migrations, or equivalent DDL:
+
+```sql
+-- SQLite / D1 (PostgreSQL: same shapes, BIGINT counter value;
+-- MySQL: VARCHAR(191) keys, BIGINT value, same CHECK)
+CREATE TABLE honocube_write_guard (
+  id TEXT PRIMARY KEY,
+  ok INTEGER NOT NULL CHECK (ok = 1)
+);
+CREATE TABLE honocube_naming_counter (
+  tenant_id TEXT NOT NULL DEFAULT '',
+  series TEXT NOT NULL,
+  value INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (tenant_id, series)
+);
+```
+
+Before upgrading an existing series, seed the counter from the numeric
+maximum already issued — **including soft-deleted/trashed rows** — so
+numbers are never reused:
+
+```sql
+SELECT MAX(CAST(substr(code, 5) AS INTEGER)) FROM invoices; -- incl. trashed
+```
+
+then raise the floor with the seed helper (it never lowers a counter):
+
+```ts
+import { seedSqliteNamingCounter } from "@honocube/api";
+await seedSqliteNamingCounter(adapter, { tenantId: "", series: "INV-", value: 1041 });
+```
+
+Idempotency keys use an atomic claim (`claim`/`complete`/`release` on
+the storage port), re-authorize before replay, and cache 2xx responses
+only. A legacy get/set-only storage throws at startup unless
+`idempotency.allowLegacyStorage: true` is set explicitly.
+
 ## License
 
 MIT © [Saied Islam Shuvo](https://github.com/saiedislamshuvo)

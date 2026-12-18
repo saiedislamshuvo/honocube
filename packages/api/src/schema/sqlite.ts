@@ -1,0 +1,78 @@
+/**
+ * SQLite / Cloudflare D1 factories for Honocube's two opt-in atomicity tables (P0.2).
+ *
+ * The kernel owns no schema by default; these tables exist only when a
+ * deployment opts into the features that need them:
+ *
+ * - `honocube_write_guard` — required for CAS-bearing writes on batch
+ *   drivers without interactive transactions (D1, neon-http) when
+ *   `atomicity: { writeGuard: true }` is configured. One guard row is
+ *   inserted (and removed) inside each guarded batch; `CHECK (ok = 1)`
+ *   makes a CAS mismatch abort and roll back the whole batch.
+ * - `honocube_naming_counter` — required by naming series (unless a
+ *   custom counter port or the explicit legacy-scan opt-in is used).
+ *   Keyed by (tenant_id, series); allocation is a single atomic
+ *   INSERT ... ON CONFLICT/DUPLICATE KEY statement, so concurrent
+ *   creates can never receive the same number. Gaps after a failed
+ *   write are expected; duplicates/reuse are not.
+ *
+ * Create the tables with your migration tool using these factories (or
+ * the equivalent DDL in the README "Atomicity" section). Before
+ * upgrading an existing naming series, seed the counter from the
+ * numeric maximum already issued — including soft-deleted/trashed
+ * rows — e.g.:
+ *
+ *   SELECT MAX(CAST(substr(code, 5) AS INTEGER)) FROM invoices; -- incl. trashed
+ *
+ * then call the seed helper below (or run the equivalent upsert).
+ */
+import { sqliteTable, text, integer, primaryKey, check } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+
+export function declareSqliteWriteGuardTable(name = "honocube_write_guard") {
+  return sqliteTable(name, {
+    id: text("id").primaryKey(),
+    ok: integer("ok").notNull(),
+  }, (t) => [check("honocube_write_guard_ok", sql`${t.ok} = 1`)]);
+}
+
+export function declareSqliteNamingCounterTable(name = "honocube_naming_counter") {
+  return sqliteTable(name, {
+    tenantId: text("tenant_id").notNull().default(""),
+    series: text("series").notNull(),
+    value: integer("value").notNull().default(0),
+  }, (t) => [primaryKey({ columns: [t.tenantId, t.series] })]);
+}
+
+/**
+ * Seeds (raises) a naming counter floor. Never lowers an existing
+ * counter, so re-running a seed cannot cause number reuse. `executor`
+ * is a Honocube adapter (queryRaw/execute) or a Drizzle db
+ * (run/execute/all). `series` is the stored series key: the resolved
+ * pattern prefix (plus suffix when the pattern has one).
+ */
+export async function seedSqliteNamingCounter(
+  executor: any,
+  seed: { tenantId?: string; series: string; value: number; table?: string }
+): Promise<void> {
+  const table = seed.table ?? "honocube_naming_counter";
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) {
+    throw new Error(`Invalid table name "${table}": expected a plain SQL identifier.`);
+  }
+  // Values are bound through the sql template, never interpolated.
+  const bound = sql`insert into ${sql.identifier(table)} (tenant_id, series, value)
+    values (${seed.tenantId ?? ""}, ${seed.series}, ${seed.value})`;
+  const run = executor?.queryRaw ?? executor?.execute ?? executor?.run ?? executor?.all;
+  if (typeof run !== "function") {
+    throw new Error("Seed executor must be a Honocube adapter or Drizzle db (queryRaw/execute/run).");
+  }
+  try {
+    await run.call(executor, bound);
+  } catch (err: any) {
+    // Unique conflict: raise the floor with an UPDATE instead.
+    if (!/unique|duplicate|conflict|primary/i.test(String(err?.message ?? err))) throw err;
+    const update = sql`update ${sql.identifier(table)} set value = case when value < ${seed.value} then ${seed.value} else value end
+      where tenant_id = ${seed.tenantId ?? ""} and series = ${seed.series}`;
+    await run.call(executor, update);
+  }
+}

@@ -233,21 +233,91 @@ export function createAuditSeams(globalConfig: any, config: any) {
     };
   };
 
+  const strictEnlistment = () =>
+    Boolean(globalConfig?.atomicity?.strictOutboxEnlistment ?? config.atomicity?.strictOutboxEnlistment);
+
+  const warnedSinks = new Set<string>();
+  const warnNonEnlisting = (name: string) => {
+    if (warnedSinks.has(name)) return;
+    warnedSinks.add(name);
+    const message =
+      `[HonoCube] Outbox sink "${name}" does not enlist its insert in the ` +
+      `write batch; deferring it to after-commit so a failed batch leaves ` +
+      `no orphan outbox row. Declare enlists/outboxSinkEnlists and use the ` +
+      `enlistment context for transactional persistence, or set ` +
+      `atomicity.strictOutboxEnlistment to refuse instead.`;
+    if (globalConfig?.logger?.warn) globalConfig.logger.warn(message);
+    else console.warn(message);
+  };
+
+  /**
+   * Pre-prepare check (P0.2 / H23): under strict enlistment, a batch
+   * write whose outbox sink cannot enlist is refused before prepare —
+   * no naming numbers or hooks consumed.
+   */
+  const assertBatchOutboxEnlistment = () => {
+    if (!strictEnlistment() || !isOutboxEnabled) return;
+    const sink = globalConfig?.outbox?.sink;
+    if (sink && sink.enlists !== true) {
+      throw new ApiError(
+        500, "OUTBOX_ENLISTMENT_REQUIRED",
+        "Outbox sink does not enlist in the write batch and atomicity.strictOutboxEnlistment is set. " +
+        "Declare sink.enlists = true and enlist the insert statement, or disable strict enlistment."
+      );
+    }
+    for (const plugin of getOutboxPlugins()) {
+      if ((plugin as any).outboxSinkEnlists !== true) {
+        throw new ApiError(
+          500, "OUTBOX_ENLISTMENT_REQUIRED",
+          `Outbox plugin "${plugin.name}" does not enlist in the write batch and atomicity.strictOutboxEnlistment is set.`
+        );
+      }
+    }
+  };
+
   const persistOutboxEntry = async (
     outboxEntry: OutboxRecord,
     tx: DatabaseAdapter<any, any, any>,
     c: Context,
     appContext: any,
-    _stmts?: any[]
+    stmts?: any[]
   ) => {
     // The one seam (RFC 0002 §3.4): the kernel hands the record to the
-    // consumer sink and to plugins inside the transaction. Persistence and
-    // delivery are the plugin's concern (@honocube/webhooks).
-    if (globalConfig?.outbox?.sink) {
-      await globalConfig.outbox.sink(outboxEntry, tx, c as any, appContext);
+    // consumer sink and to plugins. Persistence and delivery are the
+    // plugin's concern (@honocube/webhooks).
+    //
+    // Enlistment (H23): in batch mode `stmts` is the atomic statement
+    // list. A sink that enlists puts its insert in that list, so it
+    // commits or rolls back with the mutation. A sink that cannot
+    // enlist is NOT called during batch assembly (that persisted orphan
+    // rows for mutations that never happened); it is deferred to this
+    // request's after-commit queue instead. In transaction mode the
+    // sink runs inside the real transaction via `tx`.
+    const batch = Array.isArray(stmts);
+    const enlistment = {
+      batch,
+      enlist: (stmt: any) => { if (batch) stmts!.push(stmt); },
+      defer: (task: () => void | Promise<void>) => registerAfterCommit(tx, task),
+    };
+
+    const sink = globalConfig?.outbox?.sink;
+    if (sink) {
+      if (batch && sink.enlists !== true) {
+        warnNonEnlisting("global outbox sink");
+        registerAfterCommit(tx, () => sink(outboxEntry, tx, c as any, appContext, enlistment));
+      } else {
+        await sink(outboxEntry, tx, c as any, appContext, enlistment);
+      }
     }
     for (const plugin of getOutboxPlugins()) {
-      await plugin.outboxSink!(outboxEntry, tx as any, c as any, appContext);
+      if (batch && (plugin as any).outboxSinkEnlists !== true) {
+        warnNonEnlisting(plugin.name);
+        registerAfterCommit(tx, () =>
+          plugin.outboxSink!(outboxEntry, tx as any, c as any, appContext, enlistment as any)
+        );
+      } else {
+        await plugin.outboxSink!(outboxEntry, tx as any, c as any, appContext, enlistment as any);
+      }
       if (plugin.afterCommit) {
         registerAfterCommit(tx, () => plugin.afterCommit!(outboxEntry, c as any, appContext));
       }
@@ -270,5 +340,6 @@ export function createAuditSeams(globalConfig: any, config: any) {
     shouldRecordOutboxEvent,
     createOutboxEntry,
     persistOutboxEntry,
+    assertBatchOutboxEnlistment,
   };
 }

@@ -11,6 +11,8 @@ import {
   nextVersionValue,
   occFailedError,
 } from "../utils/occ.js";
+import { assumedCapabilities, normalizeWriteResult } from "../adapters/base.js";
+import { createRequestContext, flushAfterCommit, discardAfterCommit } from "../data/post-commit.js";
 
 /**
  * The shared write pipeline (epic #384 phase 3).
@@ -46,13 +48,23 @@ import {
  * in its own transaction and collects per-unit errors. `dryRun` runs the
  * full prepare sequence (authorize, FLAC, workflow, validator) with no
  * writes, no naming-series consumption and no effects.
+ *
+ * Atomicity truth (P0.2 / H4, H22): CAS-bearing units (update/delete/
+ * restore — scope, version or workflow-state predicate) execute either
+ * inside a real interactive transaction, or in a driver batch preceded
+ * by a write-guard statement whose CHECK constraint aborts the whole
+ * batch on mismatch, or not at all: a batch driver with neither is
+ * refused with ATOMIC_BATCH_GUARD_REQUIRED before prepare, so no hooks
+ * or naming numbers are consumed. Write outcomes are consumed only as
+ * normalized WriteResults — affectedRows === 0 is a CAS miss, never a
+ * false success with phantom outbox/audit effects.
  */
 export function createWritePipeline(deps: any) {
   const {
     config, globalConfig, checkAccess, checkWorkflowParentLock,
     enforceWorkflowMutation, sanitizeWritePayload, evaluateFieldRule, runWriteValidation,
     generateSeriesNumber, getTimestampFields, resolveStrategy,
-    runTransaction, versionControl,
+    runTransaction, versionControl, assertBatchOutboxEnlistment,
   } = deps;
   const effects = createWriteEffects(deps);
 
@@ -175,7 +187,7 @@ export function createWritePipeline(deps: any) {
       await checkAccess(ctx.appContext, unit.authorizeAction ?? unit.kind, unit.existing);
     }
     if (unit.existing && checkWorkflowParentLock) {
-      await checkWorkflowParentLock(ctx.adapter, unit.existing);
+      await checkWorkflowParentLock(tx, unit.existing);
     }
 
     if (unit.kind === "delete") {
@@ -236,7 +248,7 @@ export function createWritePipeline(deps: any) {
       } else if (unit.allowWorkflowTransition) {
         const beforeKeys = new Set(Object.keys(data));
         const evaluation = await evaluateWorkflowUpdate(
-          globalConfig, config, unit.existing, data, ctx.appContext, ctx.adapter, ctx.c, undefined, unit.id,
+          globalConfig, config, unit.existing, data, ctx.appContext, tx, ctx.c, undefined, unit.id,
           { action: unit.transitionAction, reason: unit.transitionReason, expectedState: unit.expectedState }
         );
         unit.workflow = {
@@ -400,6 +412,83 @@ export function createWritePipeline(deps: any) {
     return predicate;
   };
 
+  /** The CAS predicate for a unit: scope + workflow state + version. */
+  const casPredicate = (ctx: any, unit: any, tx: any) =>
+    unit.kind === "delete" ? unit.predicate : updatePredicate(ctx, unit, tx);
+
+  /** Error for a CAS miss, per unit kind. Never embeds the record. */
+  const casMissError = (unit: any) => {
+    if (unit.kind === "restore") {
+      return new ApiError(409, "RESTORE_CONFLICT",
+        "Record was already restored or changed concurrently.");
+    }
+    if (unit.workflow?.isTransition) {
+      return new ApiError(409, "WORKFLOW_STATE_CHANGED",
+        `Document state changed concurrently; transition '${unit.workflow.action}' was not applied.`,
+        { action: unit.workflow.action, expectedState: unit.workflow.currentState });
+    }
+    if (versionControl && unit.kind === "update") {
+      return occFailedError({
+        currentVersion: unit.existing?.[versionControl.field],
+        expectedVersion: unit.expectedVersion,
+      });
+    }
+    return ApiError.notFound();
+  };
+
+  const isCasUnit = (unit: any) => unit.kind !== "create" && !unit.unchanged;
+
+  const guardTable = (): string | undefined => {
+    const guard = config.atomicity?.writeGuard ?? globalConfig?.atomicity?.writeGuard;
+    if (!guard) return undefined;
+    return typeof guard === "object" ? guard.table ?? "honocube_write_guard" : "honocube_write_guard";
+  };
+
+  /**
+   * Pre-prepare atomicity routing for CAS-bearing units on the batch
+   * strategy. Returns true when the call must run in a real transaction
+   * instead of a driver batch. Throws ATOMIC_BATCH_GUARD_REQUIRED when
+   * the driver can batch but cannot transact and no guard is configured
+   * — before prepare, so no hooks/naming numbers are consumed.
+   */
+  const casRoute = (ctx: any, units: any[]): boolean => {
+    if (resolveStrategy(ctx.adapter) !== "batch") return false;
+    if (!units.some(isCasUnit)) return false;
+    if (guardTable()) {
+      if (typeof ctx.adapter.guardStatement !== "function") {
+        throw new ApiError(500, "ATOMIC_BATCH_GUARD_UNSUPPORTED",
+          "atomicity.writeGuard is configured but this adapter cannot build a " +
+          "guard statement. Use the Drizzle adapter or a real transaction strategy.");
+      }
+      assertBatchOutboxEnlistment?.();
+      return false;
+    }
+    if (assumedCapabilities(ctx.adapter).interactiveTransaction) return true;
+    throw new ApiError(500, "ATOMIC_BATCH_GUARD_REQUIRED",
+      "This driver executes batches atomically but has no interactive " +
+      "transactions, so a compare-and-swap write cannot be made atomic " +
+      "without the write-guard table. Create honocube_write_guard (see " +
+      "schema factories / README) and set atomicity: { writeGuard: true }, " +
+      "or use a driver with interactive transactions. Nothing was written.");
+  };
+
+  /** WriteResult helpers with a legacy-adapter fallback. */
+  const insertResult = async (tx: any, data: any) =>
+    typeof tx.insertResult === "function"
+      ? tx.insertResult(config.table, data)
+      : normalizeWriteResult(await tx.insert(config.table, data));
+  const updateResult = async (tx: any, unit: any, data: any, predicate: any) =>
+    typeof tx.updateResult === "function"
+      ? tx.updateResult(config.table, unit.id, data, predicate)
+      : normalizeWriteResult(await tx.update(config.table, unit.id, data, predicate));
+  const deleteResult = async (tx: any, unit: any) =>
+    typeof tx.deleteResult === "function"
+      ? tx.deleteResult(config.table, unit.id, true, unit.predicate)
+      : normalizeWriteResult(await tx.delete(config.table, unit.id, true, unit.predicate));
+
+  const hasRelationData = (unit: any) =>
+    relationNames().some((n) => Array.isArray(unit.relationsData?.[n]));
+
   /** Imperative execution of prepared units inside a transaction. */
   const executeImperative = async (ctx: any, units: any[], tx: any) => {
     const written: Array<{ unit: any; record: any }> = [];
@@ -407,54 +496,41 @@ export function createWritePipeline(deps: any) {
       if (unit.unchanged) continue;
       let record: any;
       if (unit.kind === "create") {
-        record = await tx.insert(config.table, unit.data);
+        const result = await insertResult(tx, unit.data);
+        record = result.record;
+        if (!record) {
+          throw new ApiError(500, "WRITE_RESULT_MISSING",
+            "Insert did not return the written record; refusing to report success.");
+        }
         for (const stmt of await relationStmts(ctx, unit, tx, record.id)) await stmt;
       } else if (unit.kind === "update") {
         if (Object.keys(unit.data).length > 0) {
-          let query: any = tx.updateStmt(config.table, unit.id, unit.data);
-          const predicate = updatePredicate(ctx, unit, tx);
-          if (predicate) query = query.where(predicate);
-          const results = await query;
-          record = Array.isArray(results) ? results[0] : results;
-          if (!record) {
-            if (unit.workflow?.isTransition) {
-              throw new ApiError(409, "WORKFLOW_STATE_CHANGED",
-                `Document state changed concurrently; transition '${unit.workflow.action}' was not applied.`,
-                { action: unit.workflow.action, expectedState: unit.workflow.currentState });
-            }
-            if (versionControl) {
-              throw occFailedError({
-                currentVersion: unit.existing?.[versionControl.field],
-                expectedVersion: unit.expectedVersion,
-              });
-            }
-            throw ApiError.notFound();
-          }
+          const result = await updateResult(tx, unit, unit.data, updatePredicate(ctx, unit, tx));
+          if (result.affectedRows === 0 || !result.record) throw casMissError(unit);
+          record = result.record;
         } else {
+          // Empty-data update: no write, no outbox/audit/event effects.
+          unit.noop = !hasRelationData(unit) && !unit.workflow?.matchingTransition?.cascade?.length;
           record = unit.existing;
         }
         for (const stmt of await relationStmts(ctx, unit, tx, unit.id)) await stmt;
         for (const stmt of await cascadeStmts(ctx, unit, tx)) await stmt;
       } else if (unit.kind === "restore") {
-        let query: any = tx.updateStmt(config.table, unit.id, unit.data);
-        const predicate = updatePredicate(ctx, unit, tx);
-        if (predicate) query = query.where(predicate);
-        const results = await query;
-        record = Array.isArray(results) ? results[0] : results;
-        if (!record) {
-          throw new ApiError(409, "RESTORE_CONFLICT",
-            "Record was already restored or changed concurrently.");
-        }
+        const result = await updateResult(tx, unit, unit.data, updatePredicate(ctx, unit, tx));
+        if (result.affectedRows === 0 || !result.record) throw casMissError(unit);
+        record = result.record;
       } else {
-        // delete
-        if (config.softDelete) {
-          await tx.update(config.table, unit.id, { [config.softDelete]: new Date().toISOString() }, unit.predicate);
-        } else {
-          await tx.delete(config.table, unit.id, true, unit.predicate);
-        }
+        // delete (H22): affectedRows decides; 0 is not a success and
+        // emits no outbox/audit/event.
+        const result = config.softDelete
+          ? await updateResult(tx, unit, { [config.softDelete]: new Date().toISOString() }, unit.predicate)
+          : await deleteResult(tx, unit);
+        if (result.affectedRows === 0) throw casMissError(unit);
         record = unit.existing;
       }
-      unit.outboxEntry = await effects.persistUnitOutbox(ctx, unit, record, tx);
+      if (!unit.noop) {
+        unit.outboxEntry = await effects.persistUnitOutbox(ctx, unit, record, tx);
+      }
       if (unit.afterHook) await unit.afterHook(tx, record);
       written.push({ unit, record });
     }
@@ -466,10 +542,32 @@ export function createWritePipeline(deps: any) {
    * driver batch. Returns null when a unit cannot be batched (create
    * whose generated id is needed by relations/outbox but cannot be
    * referenced), so the caller falls back to the imperative path.
+   *
+   * CAS-bearing units are guarded: one guard statement first in the
+   * batch aborts (CHECK violation) and rolls back everything when any
+   * predicate no longer matches; the error is then mapped post-rollback
+   * to the existing 409 codes without embedding records. Callers route
+   * CAS writes to a real transaction, or refuse them, when no guard is
+   * configured (see casRoute) — this path never post-checks a committed
+   * batch and calls it atomic.
    */
   const executeBatch = async (ctx: any, units: any[], tx: any, hookStmts: any[]) => {
     const stmts: any[] = [...hookStmts];
     const slots: Array<{ unit: any; stmtIndex: number; outboxEntry?: any }> = [];
+
+    const casUnits = units.filter((u) => isCasUnit(u) &&
+      !(u.kind === "update" && Object.keys(u.data ?? {}).length === 0));
+    const guard = casUnits.length > 0 ? guardTable() : undefined;
+    let guardToken: string | undefined;
+    if (guard) {
+      guardToken = typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : Math.random().toString(36).slice(2) + Date.now().toString(36);
+      stmts.push(tx.guardStatement(guard, guardToken, casUnits.map((unit) => ({
+        table: config.table, id: unit.id, predicate: casPredicate(ctx, unit, tx),
+      }))));
+    }
+
     for (const unit of units) {
       if (unit.unchanged) continue;
       const needsParentId = unit.kind === "create" &&
@@ -484,77 +582,87 @@ export function createWritePipeline(deps: any) {
         stmts.push(...await relationStmts(ctx, unit, tx, batchParentId));
       } else if (unit.kind === "update") {
         if (Object.keys(unit.data).length > 0) {
-          let stmt: any = tx.updateStmt(config.table, unit.id, unit.data);
-          const predicate = updatePredicate(ctx, unit, tx);
-          if (predicate) stmt = stmt.where(predicate);
           stmtIndex = stmts.length;
-          stmts.push(stmt);
+          stmts.push(tx.updateStmt(config.table, unit.id, unit.data, updatePredicate(ctx, unit, tx)));
+        } else {
+          unit.noop = !hasRelationData(unit) && !unit.workflow?.matchingTransition?.cascade?.length;
         }
         stmts.push(...await relationStmts(ctx, unit, tx, unit.id));
         stmts.push(...await cascadeStmts(ctx, unit, tx));
       } else if (unit.kind === "restore") {
-        let stmt: any = tx.updateStmt(config.table, unit.id, unit.data);
-        const predicate = updatePredicate(ctx, unit, tx);
-        if (predicate) stmt = stmt.where(predicate);
         stmtIndex = stmts.length;
-        stmts.push(stmt);
+        stmts.push(tx.updateStmt(config.table, unit.id, unit.data, updatePredicate(ctx, unit, tx)));
       } else {
         stmtIndex = stmts.length;
         if (config.softDelete) {
-          let stmt: any = tx.updateStmt(config.table, unit.id, { [config.softDelete]: new Date().toISOString() });
-          if (unit.predicate) stmt = stmt.where(unit.predicate);
-          stmts.push(stmt);
+          stmts.push(tx.updateStmt(config.table, unit.id,
+            { [config.softDelete]: new Date().toISOString() }, unit.predicate));
         } else {
-          let stmt: any = tx.deleteStmt(config.table, unit.id);
-          if (unit.predicate) stmt = stmt.where(unit.predicate);
-          stmts.push(stmt);
+          stmts.push(tx.deleteStmt(config.table, unit.id, unit.predicate));
         }
       }
       const slot: any = { unit, stmtIndex };
-      // Outbox sinks may enlist a statement in this batch; entries are
-      // created for every unit before the batch runs, and only after all
-      // units prepared successfully.
-      slot.outboxEntry = await effects.persistUnitOutbox(
-        ctx, unit,
-        unit.kind === "create"
-          ? { ...unit.data, id: unit.data?.id ?? batchParentId }
-          : unit.kind === "update"
-            ? { ...unit.existing, ...unit.data, id: unit.id }
-            : unit.existing,
-        tx, stmts
-      );
+      if (!unit.noop) {
+        // Outbox sinks may enlist a statement in this batch (or defer to
+        // after-commit); entries are created only after every unit
+        // prepared successfully.
+        slot.outboxEntry = await effects.persistUnitOutbox(
+          ctx, unit,
+          unit.kind === "create"
+            ? { ...unit.data, id: unit.data?.id ?? batchParentId }
+            : unit.kind === "update"
+              ? { ...unit.existing, ...unit.data, id: unit.id }
+              : unit.existing,
+          tx, stmts
+        );
+      }
       slots.push(slot);
     }
 
-    const results = stmts.length > 0 ? await tx.batch(stmts) : [];
+    if (guard && guardToken && typeof tx.guardCleanupStatement === "function") {
+      stmts.push(tx.guardCleanupStatement(guard, guardToken));
+    }
+
+    let results: any[];
+    try {
+      results = stmts.length > 0 ? await tx.batch(stmts) : [];
+    } catch (error: any) {
+      if (guard) {
+        if (/honocube_write_guard|no such table|doesn't exist|does not exist/i.test(String(error?.message ?? error)) &&
+            /no such table|doesn't exist|does not exist|undefined table/i.test(String(error?.message ?? error))) {
+          throw new ApiError(500, "ATOMIC_BATCH_GUARD_TABLE_MISSING",
+            `atomicity.writeGuard is configured but the guard table "${guard}" does not exist. ` +
+            `Create it with the schema factories or the README DDL. Nothing was written.`);
+        }
+        // Post-rollback mapping: re-read each CAS predicate to name the
+        // conflict with the existing 409 codes, without records.
+        for (const unit of casUnits) {
+          const ops = tx.getOperators();
+          const idCol = ctx.adapter.getColumn(config.table as any, "id");
+          const predicate = casPredicate(ctx, unit, tx);
+          const condition = predicate ? ops.and(ops.eq(idCol, unit.id), predicate) : ops.eq(idCol, unit.id);
+          const stillMatches = await tx.findFirst(config.table, { where: condition });
+          if (!stillMatches) throw casMissError(unit);
+        }
+      }
+      throw error;
+    }
+
     const written: Array<{ unit: any; record: any }> = [];
     for (const slot of slots) {
       const { unit } = slot;
       let record: any;
-      if (unit.kind === "delete") {
-        record = unit.existing;
-      } else if (slot.stmtIndex >= 0) {
-        const raw = results[slot.stmtIndex];
-        record = Array.isArray(raw) ? raw[0] : raw;
-        if (!record && unit.kind === "restore") {
-          throw new ApiError(409, "RESTORE_CONFLICT",
-            "Record was already restored or changed concurrently.");
+      if (slot.stmtIndex >= 0) {
+        const result = normalizeWriteResult(results[slot.stmtIndex]);
+        if (unit.kind === "delete") {
+          if (result.affectedRows === 0) throw casMissError(unit);
+          record = unit.existing;
+        } else if (unit.kind === "create") {
+          record = result.record ?? unit.data;
+        } else {
+          if (result.affectedRows === 0 || !result.record) throw casMissError(unit);
+          record = result.record;
         }
-        if (!record && unit.kind === "update") {
-          if (unit.workflow?.isTransition) {
-            throw new ApiError(409, "WORKFLOW_STATE_CHANGED",
-              `Document state changed concurrently; transition '${unit.workflow.action}' was not applied.`,
-              { action: unit.workflow.action, expectedState: unit.workflow.currentState });
-          }
-          if (versionControl) {
-            throw occFailedError({
-              currentVersion: unit.existing?.[versionControl.field],
-              expectedVersion: unit.expectedVersion,
-            });
-          }
-          throw ApiError.notFound();
-        }
-        if (!record && unit.kind === "create") record = unit.data;
       } else {
         record = unit.existing;
       }
@@ -594,6 +702,9 @@ export function createWritePipeline(deps: any) {
    */
   const needsForcedTransaction = (ctx: any, units: any[]) => {
     if (resolveStrategy(ctx.adapter) !== "batch") return false;
+    // CAS writes route to a real transaction when the driver supports
+    // one and no guard is configured (throws when neither is available).
+    if (casRoute(ctx, units)) return true;
     return units.some((unit) =>
       unit.kind === "create" && unit.data?.id == null &&
       (relationNames().some((n) => Array.isArray(unit.relationsData?.[n])) || effects.shouldOutboxUnit(unit)) &&
@@ -624,21 +735,45 @@ export function createWritePipeline(deps: any) {
       const outcomes: any[] = [];
       for (const unit of units) {
         try {
-          const unitWritten = await runTransaction(ctx.c, async (tx: any) => {
+          const casForceTx = casRoute(ctx, [unit]);
+          let unitWritten: Array<{ unit: any; record: any }>;
+          if (casForceTx) {
+            // Batch-strategy CAS routed to a real transaction: prepare
+            // OUTSIDE the transaction (prepare reads through the adapter;
+            // single-connection drivers cannot serve those reads while a
+            // transaction is open), execute imperatively inside it. The
+            // CAS predicate makes the prepared write safe.
+            const prepContext = createRequestContext(ctx.adapter);
             const stmts: any[] = [];
-            await prepareUnit(ctx, unit, tx, stmts, options);
-            if (unit.unchanged) return [];
-            const strategy = resolveStrategy(tx);
-            if (strategy === "batch") {
-              const batched = await executeBatch(ctx, [unit], tx, stmts);
-              if (batched) return batched;
+            try {
+              await prepareUnit(ctx, unit, prepContext, stmts, options);
+              unitWritten = unit.unchanged ? [] : await runTransaction(ctx.c, async (tx: any) => {
+                for (const stmt of stmts) await stmt;
+                return executeImperative(ctx, [unit], tx);
+              }, true);
+            } catch (error) {
+              discardAfterCommit(prepContext);
+              throw error;
             }
-            return executeImperative(ctx, [unit], tx);
-          }, needsForcedTransaction(ctx, [unit]));
+            await flushAfterCommit(prepContext);
+          } else {
+            unitWritten = await runTransaction(ctx.c, async (tx: any) => {
+              const stmts: any[] = [];
+              await prepareUnit(ctx, unit, tx, stmts, options);
+              if (unit.unchanged) return [];
+              const strategy = resolveStrategy(tx);
+              if (strategy === "batch") {
+                const batched = await executeBatch(ctx, [unit], tx, stmts);
+                if (batched) return batched;
+              }
+              for (const stmt of stmts) await stmt;
+              return executeImperative(ctx, [unit], tx);
+            }, needsForcedTransaction(ctx, [unit]));
+          }
           written.push(...unitWritten);
           outcomes.push({
             unit,
-            status: unit.unchanged ? "unchanged" : "written",
+            status: unit.unchanged || unit.noop ? "unchanged" : "written",
             record: unitWritten[0]?.record,
           });
         } catch (error) {
@@ -650,30 +785,75 @@ export function createWritePipeline(deps: any) {
     }
 
     // Atomic: one transaction / one driver batch for the whole call.
-    const written = await runTransaction(ctx.c, async (tx: any) => {
+    // Routing is decided (and refused) BEFORE runTransaction/prepare.
+    const casForceTx = casRoute(ctx, units);
+    const forceTx = casForceTx || needsForcedTransaction(ctx, units);
+    let written: Array<{ unit: any; record: any }>;
+    if (casForceTx) {
+      // Prepare outside the transaction, execute inside it (see partial
+      // path). Hook statements collected during prepare run inside the
+      // transaction, before the unit writes.
+      const prepContext = createRequestContext(ctx.adapter);
       const stmts: any[] = [];
       let effectiveUnits = units;
-      if (options.beforeAll) {
-        const substituted = await options.beforeAll(tx, stmts, units);
-        if (substituted) effectiveUnits = substituted;
+      try {
+        if (options.beforeAll) {
+          const substituted = await options.beforeAll(prepContext, stmts, units);
+          if (substituted) effectiveUnits = substituted;
+        }
+        casRoute(ctx, effectiveUnits);
+        for (const unit of effectiveUnits) {
+          await prepareUnit(ctx, unit, prepContext, stmts, options);
+        }
+        written = await runTransaction(ctx.c, async (tx: any) => {
+          for (const stmt of stmts) await stmt;
+          const result = await executeImperative(ctx, effectiveUnits, tx);
+          if (options.afterAll) await options.afterAll(tx, result);
+          return result;
+        }, true);
+      } catch (error) {
+        discardAfterCommit(prepContext);
+        throw error;
       }
-      // Prepare every unit before writing any: a policy failure on unit N
-      // must not leave units 1..N-1 written (batch atomicity), and no
-      // outbox entry is persisted for a call that fails preparation.
-      for (const unit of effectiveUnits) {
-        await prepareUnit(ctx, unit, tx, stmts, options);
-      }
-      const strategy = resolveStrategy(tx);
-      let result: Array<{ unit: any; record: any }> | null = null;
-      if (strategy === "batch") {
-        result = await executeBatch(ctx, effectiveUnits, tx, stmts);
-      }
-      if (!result) {
-        result = await executeImperative(ctx, effectiveUnits, tx);
-      }
-      if (options.afterAll) await options.afterAll(tx, result);
-      return result;
-    }, needsForcedTransaction(ctx, units));
+      await flushAfterCommit(prepContext);
+    } else {
+      written = await runTransaction(ctx.c, async (tx: any) => {
+        const stmts: any[] = [];
+        let effectiveUnits = units;
+        if (options.beforeAll) {
+          const substituted = await options.beforeAll(tx, stmts, units);
+          if (substituted) effectiveUnits = substituted;
+        }
+        // Hook-substituted units re-check atomicity routing before prepare.
+        casRoute(ctx, effectiveUnits);
+        // Prepare every unit before writing any: a policy failure on unit N
+        // must not leave units 1..N-1 written (batch atomicity), and no
+        // outbox entry is persisted for a call that fails preparation.
+        for (const unit of effectiveUnits) {
+          await prepareUnit(ctx, unit, tx, stmts, options);
+        }
+        const strategy = resolveStrategy(tx);
+        let result: Array<{ unit: any; record: any }> | null = null;
+        if (strategy === "batch" && !forceTx) {
+          result = await executeBatch(ctx, effectiveUnits, tx, stmts);
+          if (!result && effectiveUnits.some(isCasUnit) && guardTable()) {
+            throw new ApiError(500, "ATOMIC_BATCH_UNSUPPORTED",
+              "This write mixes CAS units with creates whose generated ids are " +
+              "needed by relations/outbox, which cannot run atomically in one " +
+              "driver batch. Supply client-generated ids or split the call. " +
+              "Nothing was written.");
+          }
+        }
+        if (!result) {
+          // Hook statements collected during prepare run inside the same
+          // transaction (they were batch statements on the batch path).
+          for (const stmt of stmts) await stmt;
+          result = await executeImperative(ctx, effectiveUnits, tx);
+        }
+        if (options.afterAll) await options.afterAll(tx, result);
+        return result;
+      }, forceTx);
+    }
 
     await runAfterCommit(ctx, written, options);
     const writtenUnits = new Set(written.map(({ unit }: any) => unit));
@@ -681,7 +861,7 @@ export function createWritePipeline(deps: any) {
       written,
       outcomes: units.map((unit) => ({
         unit,
-        status: unit.unchanged ? "unchanged" : writtenUnits.has(unit) ? "written" : "unchanged",
+        status: unit.unchanged || unit.noop ? "unchanged" : writtenUnits.has(unit) ? "written" : "unchanged",
         record: written.find((w: any) => w.unit === unit)?.record,
       })),
     };

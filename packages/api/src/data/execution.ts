@@ -1,6 +1,6 @@
 import type { DatabaseAdapter, DatabaseStrategy } from "../adapters/base.js";
 import { ApiError } from "../utils/errors.js";
-import { flushAfterCommit } from "./post-commit.js";
+import { flushAfterCommit, discardAfterCommit, createRequestContext } from "./post-commit.js";
 
 /**
  * Default execution strategy when the app does not ask for one. Batch is
@@ -48,10 +48,17 @@ export function createStrategyResolver(globalConfig: any) {
 }
 
 /**
- * Runs a write callback through the resolved strategy. Batch leaves atomicity
- * to the driver's batch (so no transaction wrapper is added); imperative and
- * forced paths run inside a transaction. Nested writes force a transaction
- * because the generated parent id is only known after the parent insert.
+ * Runs a write callback through the resolved strategy. Batch leaves
+ * atomicity to the driver's batch (so no transaction wrapper is added);
+ * imperative and forced paths run inside a transaction. Nested writes
+ * force a transaction because the generated parent id is only known
+ * after the parent insert.
+ *
+ * Every call gets a PER-REQUEST context wrapping the adapter (H23):
+ * after-commit callbacks registered during this call belong to this
+ * call alone, flush only after this call's write commits, and are
+ * discarded if it fails — even when the underlying adapter is a shared
+ * singleton (batch/`none` strategy on D1/libSQL).
  */
 export function createTransactionRunner(
   getAdapter: (c: any) => DatabaseAdapter<any, any, any>,
@@ -66,23 +73,34 @@ export function createTransactionRunner(
     const strategy = resolveStrategy(adapter);
 
     if (strategy === "transaction" || forceTransaction) {
-      let transaction = adapter as DatabaseAdapter<any, any, any>;
-      const result = await adapter.transaction(async (tx) => {
-        transaction = tx;
-        return cb(tx);
-      });
-      // Drizzle must resolve its outer transaction callback before hooks run.
-      // A successful real commit has already returned at this point.
-      await flushAfterCommit(transaction);
+      let context: DatabaseAdapter<any, any, any> | undefined;
+      let result: T;
+      try {
+        result = await adapter.transaction(async (tx) => {
+          context = createRequestContext(tx);
+          return cb(context);
+        });
+      } catch (error) {
+        if (context) discardAfterCommit(context);
+        throw error;
+      }
+      // Drizzle must resolve its outer transaction callback before hooks
+      // run. A successful real commit has already returned at this point.
+      if (context) await flushAfterCommit(context);
       return result;
-    } else if (strategy === "none" || strategy === "batch") {
-      // For batch, we don't wrap in a transaction here because the inner logic
-      // will call tx.batch() which handles atomicity.
-      const result = await cb(adapter);
-      await flushAfterCommit(adapter);
-      return result;
-    } else {
-      return await adapter.transaction(cb);
     }
+
+    // Batch / none: no transaction wrapper — the driver's batch is the
+    // atomic unit — but still a per-request context for after-commit.
+    const context = createRequestContext(adapter);
+    let result: T;
+    try {
+      result = await cb(context);
+    } catch (error) {
+      discardAfterCommit(context);
+      throw error;
+    }
+    await flushAfterCommit(context);
+    return result;
   };
 }
