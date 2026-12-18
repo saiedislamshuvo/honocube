@@ -1,6 +1,7 @@
 import { getClientIp, getUserAgent } from "../http/request-info.js";
 import { computeFieldDiff, sanitizeAuditSnapshot } from "../extensions/audit-helpers.js";
 import { syncVirtualTableRecord } from "../search/engine.js";
+import { projectSystemRecord, systemDiffSets } from "./project-system.js";
 
 /**
  * Post-write effects for the shared write pipeline (epic #384 phase 3).
@@ -48,6 +49,12 @@ export function createWriteEffects(deps: any) {
     return false;
   };
 
+  // System projection (H2): outbox/audit payloads never carry hidden or
+  // FLAC-restricted values; audit exclude/mask config unions in additively.
+  const diffSets = () => systemDiffSets(config, auditExcludeFields, auditMaskFields);
+  const projectForSystem = (record: any) =>
+    record == null ? record : projectSystemRecord(config, record);
+
   const tenantValueFor = (ctx: any, unit: any) =>
     unit.tenantOverride !== undefined
       ? unit.tenantOverride
@@ -67,15 +74,16 @@ export function createWriteEffects(deps: any) {
     const tenantVal = tenantValueFor(ctx, unit);
     let payload: Record<string, any>;
     if (unit.kind === "create") {
-      payload = { id: recordId, data: record ?? unit.data, tenantId: tenantVal, source: unit.source };
+      payload = { id: recordId, data: projectForSystem(record ?? unit.data), tenantId: tenantVal, source: unit.source };
     } else if (unit.kind === "delete") {
-      payload = { id: recordId, previous: unit.existing, tenantId: tenantVal, source: unit.source };
+      payload = { id: recordId, previous: projectForSystem(unit.existing), tenantId: tenantVal, source: unit.source };
     } else {
+      const { exclude, mask } = diffSets();
       payload = {
         id: recordId,
-        data: record ?? unit.data,
-        previous: unit.existing,
-        diff: computeFieldDiff(unit.existing, record ?? unit.data, auditExcludeFields, auditMaskFields, auditMaskString),
+        data: projectForSystem(record ?? unit.data),
+        previous: projectForSystem(unit.existing),
+        diff: computeFieldDiff(unit.existing, record ?? unit.data, exclude, mask, auditMaskString),
         tenantId: tenantVal,
         source: unit.source,
       };
@@ -144,12 +152,12 @@ export function createWriteEffects(deps: any) {
         tenantId: tenantValueFor(ctx, unit) != null ? String(tenantValueFor(ctx, unit)) : null,
         diff: unit.kind === "delete"
           ? []
-          : computeFieldDiff(unit.existing ?? null, record ?? unit.data, auditExcludeFields, auditMaskFields, auditMaskString),
+          : computeFieldDiff(unit.existing ?? null, record ?? unit.data, diffSets().exclude, diffSets().mask, auditMaskString),
         oldData: auditConfigObj?.includeSnapshots && unit.existing
-          ? sanitizeAuditSnapshot(unit.existing, auditExcludeFields, auditMaskFields, auditMaskString)
+          ? sanitizeAuditSnapshot(projectForSystem(unit.existing), auditExcludeFields, auditMaskFields, auditMaskString)
           : null,
         newData: auditConfigObj?.includeSnapshots && record && unit.kind !== "delete"
-          ? sanitizeAuditSnapshot(record, auditExcludeFields, auditMaskFields, auditMaskString)
+          ? sanitizeAuditSnapshot(projectForSystem(record), auditExcludeFields, auditMaskFields, auditMaskString)
           : null,
         metadata,
         ip: getClientIp(ctx.c),

@@ -4,22 +4,25 @@ import type { EventBusSubscriptionFilter } from "../types.js";
 
 /**
  * Builds the HTTP event-stream policy for a resource. The returned callback
- * runs the resource's global + local middleware, then authorizes list access
- * and tenancy, and returns the server-derived stream filter. It is attached
- * to the resource app so the composed global stream uses the same policy.
+ * runs the resource's global + local middleware, then authorizes read
+ * access (list when enabled, otherwise detail — events are ids-only and
+ * clients refetch through detail) and tenancy, and returns the
+ * server-derived stream filter. It is attached to the resource app so the
+ * composed global stream uses the same policy.
  */
 export function createRealtimePolicy(
   globalConfig: any,
   config: any,
   checkRateLimit: (c: Context, appContext: any) => Promise<void>,
-  checkAccess: (appContext: any, action: "list") => Promise<void>,
+  checkAccess: (appContext: any, action: "list" | "detail") => Promise<void>,
   resolveTenancyContext: (c: Context, appContext: any, adapter: any) => Promise<any>,
-  getAdapter: (c: Context) => any
+  getAdapter: (c: Context) => any,
+  methods?: Set<string>
 ): (c: Context) => Promise<EventBusSubscriptionFilter | undefined> {
   const realtimeSubscription = async (c: Context) => {
     const appContext = (globalConfig?.getContext ? await globalConfig.getContext(c) : {});
     await checkRateLimit(c, appContext);
-    await checkAccess(appContext, "list");
+    await checkAccess(appContext, methods && !methods.has("list") && methods.has("detail") ? "detail" : "list");
 
     const tenancy = await resolveTenancyContext(c, appContext, getAdapter(c));
     if (tenancy.isTenancyActive && tenancy.isBypassed) {

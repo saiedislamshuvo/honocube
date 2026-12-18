@@ -1,5 +1,5 @@
 import { ApiError } from "../utils/errors.js";
-import { assertAccessPolicyConfigured } from "../policy/access/permission.js";
+import { checkAccessPreload, checkRowAccess } from "../policy/access/permission.js";
 import {
   parseIfMatchToken,
   versionsMatch,
@@ -14,14 +14,15 @@ import {
  */
 export async function deleteResource(deps: any, c: any) {
   const {
-    config, getAdapter, getContext, checkRateLimit,
+    config, getAdapter, getContext, checkRateLimit, checkAccess,
     resolveTenancyContext, buildRecordPredicate, writePipeline, versionControl,
   } = deps;
 
   const adapter = getAdapter(c);
   const appContext = await getContext(c);
   await checkRateLimit(c, appContext);
-  assertAccessPolicyConfigured(config, "delete");
+  // Authorization before load and before any OCC precondition (C2/H18).
+  await checkAccessPreload(checkAccess, appContext, "delete");
   const id = c.req.param("id")!;
   const tenancy = await resolveTenancyContext(c, appContext, adapter);
 
@@ -30,6 +31,7 @@ export async function deleteResource(deps: any, c: any) {
   );
   const existingRecord = await adapter.findFirst(config.table, { where: recordPredicate });
   if (!existingRecord) throw ApiError.notFound();
+  await checkRowAccess(checkAccess, appContext, "delete", existingRecord);
 
   if (versionControl) {
     const currentVersion = existingRecord[versionControl.field];
@@ -37,7 +39,7 @@ export async function deleteResource(deps: any, c: any) {
     if (ifMatchRaw) {
       const parsedIfMatch = parseIfMatchToken(ifMatchRaw, currentVersion);
       if (!versionsMatch(currentVersion, parsedIfMatch)) {
-        throw preconditionFailedError(currentVersion, parsedIfMatch, existingRecord);
+        throw preconditionFailedError(currentVersion, parsedIfMatch);
       }
     }
   }

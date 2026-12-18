@@ -78,7 +78,7 @@ describe("Realtime EventBus & Server-Sent Events Subsystem", () => {
     expect((await app.defineApi({ posts: resource }).request("/events?resources=posts", { headers: { "x-tenant": "tenant-A" } })).status).toBe(403);
   });
 
-  it("delivers only tenant-owned, response-sanitized mutation events", async () => {
+  it("delivers only tenant-owned, ids-only mutation events (P0.3/C5)", async () => {
     const { adapter } = await createTestDb();
     const app = createApp({ adapter, ...tenantOptions() });
     const resource = app.defineResource({ public: true, name: "posts", table: posts, validator: schema,
@@ -97,8 +97,11 @@ describe("Realtime EventBus & Server-Sent Events Subsystem", () => {
     expect(ownCreation.status).toBe(201);
     const text = decoder.decode((await reader.read()).value);
     const event = JSON.parse(text.slice(text.indexOf("{")));
-    expect(event.data).toMatchObject({ title: "tenant A visible", tenantId: "tenant-A" });
-    expect(event.data.content).toBeUndefined();
+    // Ids-only: no record body is projected with the writer's context;
+    // clients refetch through detail policy.
+    expect(event.data).toBeUndefined();
+    expect(event.ids).toHaveLength(1);
+    expect(JSON.stringify(event)).not.toContain("tenant A visible");
     expect(event.meta).toBeUndefined();
     expect(event.tenantId).toBe("tenant-A");
     expect(event.tenantIds).toEqual(["tenant-A"]);
@@ -145,7 +148,7 @@ describe("Realtime EventBus & Server-Sent Events Subsystem", () => {
     expect((await api.request("/events?resources=nope", { headers: { "x-tenant": "tenant-A" } })).status).toBe(404);
   });
 
-  it("isolates global resource mutations and applies mutation output policy", async () => {
+  it("isolates global resource mutations and emits ids only (P0.3/C5)", async () => {
     const { adapter } = await createTestDb();
     const app = createApp({
       adapter, ...tenantOptions(),
@@ -162,8 +165,9 @@ describe("Realtime EventBus & Server-Sent Events Subsystem", () => {
     await post(resource, { "x-tenant": "tenant-A" }, "visible through global stream");
     const text = new TextDecoder().decode((await reader.read()).value);
     const event = JSON.parse(text.slice(text.indexOf("{")));
-    expect(event.data.title).toBe("visible through global stream");
-    expect(event.data.content).toBeUndefined();
+    expect(event.data).toBeUndefined();
+    expect(event.ids).toHaveLength(1);
+    expect(JSON.stringify(event)).not.toContain("visible through global stream");
     expect(event.meta).toBeUndefined();
     await reader.cancel();
   });
@@ -177,7 +181,8 @@ describe("Realtime EventBus & Server-Sent Events Subsystem", () => {
     const pending = readEvent(sseRes);
     await post(resource, { "x-tenant": "" }, "public post");
     const { event, cancel } = await pending;
-    expect(event.data.title).toBe("public post");
+    expect(event.data).toBeUndefined();
+    expect(event.ids).toHaveLength(1);
     await cancel();
     const streaming = await api.request("/events?resources=posts,system");
     const reader = streaming.body!.getReader();

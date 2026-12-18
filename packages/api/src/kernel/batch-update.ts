@@ -1,5 +1,6 @@
 import { parseBatchUpdateItemsBody } from "../core/validation.js";
 import { loadBatchRows, assertBatchSize } from "./batch-shared.js";
+import { checkRowAccess } from "../policy/access/permission.js";
 
 /**
  * Batch update through the shared write pipeline: one unit per record,
@@ -38,6 +39,11 @@ export async function batchUpdateResources(deps: any, c: any) {
       entries.map((e) => e.id)
     );
     const rowById = new Map(rows.map((r: any) => [String(r.id), r]));
+    // Row authorization before the pipeline's OCC checks; a row the
+    // caller may not update answers 404 like a missing id (H18).
+    for (const row of rows) {
+      await checkRowAccess(checkAccess, appContext, "update", row);
+    }
     return entries.map(({ id, data }) => ({
       kind: "update",
       source: "batch",

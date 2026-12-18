@@ -2,7 +2,9 @@ import { Hono, Context } from "hono";
 import type { Plugin } from "@honocube/contracts";
 import type { ApiOptions, OpenApiDocsConfig, AppConfig, ExtractVersion, ApiApp, EventBusSubscriptionFilter } from "../types.js";
 import { generateOpenApiSpec, renderScalarDocsHtml } from "../utils/openapi.js";
-import { realtimeStreamResponse } from "../events/stream.js";
+import { realtimeStreamResponse, DEFAULT_MAX_SUBSCRIBERS } from "../events/stream.js";
+import { subscriberCapReached } from "../events/visibility.js";
+import { resolveResourceMethods } from "../kernel/method-registry.js";
 import { ApiError, errorBody } from "../utils/errors.js";
 import { createPluginApp, registerPlugins } from "../plugin/index.js";
 import { registerAfterCommit } from "../data/post-commit.js";
@@ -138,8 +140,10 @@ export function buildApi<
       const selected = Object.entries(resources).filter(([path, resourceApp]) => {
         const config = (resourceApp as any)[RESOURCE_CONFIG];
         if (!config) return false;
+        const methods = resolveResourceMethods(config.methods);
         const enabled = config.realtime !== false &&
-          (typeof config.realtime === "object" ? config.realtime.enabled !== false : true);
+          (typeof config.realtime === "object" ? config.realtime.enabled !== false : true) &&
+          (methods.has("list") || methods.has("detail"));
         return enabled && (!resourcesFilter || resourcesFilter.has(path) || resourcesFilter.has(config.name) ||
           (systemRequest && isPublicResource(resourceApp)));
       });
@@ -165,6 +169,12 @@ export function buildApi<
         }
       }
 
+      const globalRealtime = typeof globalConfig?.realtime === "object" ? globalConfig.realtime : {};
+      const maxSubscribers = (globalRealtime as any).maxSubscribers ?? DEFAULT_MAX_SUBSCRIBERS;
+      if (subscriberCapReached(eventBus, maxSubscribers)) {
+        return c.json(errorBody(new ApiError(503, "TOO_MANY_SUBSCRIBERS", "Event stream subscriber limit reached.")), 503);
+      }
+
       return realtimeStreamResponse(c, (send) => {
         const deliver = (event: any) => {
           if (event.resource !== "system" || systemRequest) {
@@ -176,6 +186,15 @@ export function buildApi<
           subscriptions.push(eventBus.subscribe({ ...filters[0]!, resource: "system" }, deliver));
         }
         return () => subscriptions.forEach((unsubscribe) => unsubscribe());
+      }, (globalRealtime as any).keepAliveIntervalMs || 15000, {
+        maxBufferedEvents: (globalRealtime as any).maxBufferedEvents,
+        reauthIntervalMs: (globalRealtime as any).reauthIntervalMs,
+        reauthorize: async () => {
+          for (const [, resourceApp] of selected) {
+            if (!(await (resourceApp as any)[REALTIME_POLICY](c))) return false;
+          }
+          return true;
+        },
       });
     });
   }

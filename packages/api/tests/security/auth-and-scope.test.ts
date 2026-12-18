@@ -131,9 +131,10 @@ describe("Security, Scoping & Authorization", () => {
     expect(editorCreateRes.status).toBe(201);
     const created = await editorCreateRes.json();
 
-    // 4. Authorize check on delete: assign to user2 (different from current caller user1)
+    // 4. Authorize check on delete: assign to user2 (different from current caller user1).
+    // P0.3/H18: row-authorize failure answers 404, not 403 (no existence oracle).
     await adapter.update(posts, created.data.id, { authorId: user2.id });
     const deleteRes = await postsResource.request(`/${created.data.id}`, { method: "DELETE" });
-    expect(deleteRes.status).toBe(403);
+    expect(deleteRes.status).toBe(404);
   });
 });

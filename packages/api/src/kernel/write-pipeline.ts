@@ -1,4 +1,5 @@
 import { ApiError } from "../utils/errors.js";
+import { projectSystemRecord } from "./project-system.js";
 import { applyWriteTenant } from "../policy/write-tenancy.js";
 import { resolveValidators, validateWith } from "../core/validation.js";
 import { evaluateWorkflowUpdate } from "../policy/workflow-update.js";
@@ -406,7 +407,6 @@ export function createWritePipeline(deps: any) {
               throw occFailedError({
                 currentVersion: unit.existing?.[versionControl.field],
                 expectedVersion: unit.expectedVersion,
-                currentRecord: unit.existing,
               });
             }
             throw ApiError.notFound();
@@ -531,7 +531,6 @@ export function createWritePipeline(deps: any) {
             throw occFailedError({
               currentVersion: unit.existing?.[versionControl.field],
               expectedVersion: unit.expectedVersion,
-              currentRecord: unit.existing,
             });
           }
           throw ApiError.notFound();
@@ -544,7 +543,7 @@ export function createWritePipeline(deps: any) {
         slot.outboxEntry.recordId = record.id;
         if (slot.outboxEntry.payload) {
           slot.outboxEntry.payload.id = record.id;
-          if (unit.kind === "create") slot.outboxEntry.payload.data = record;
+          if (unit.kind === "create") slot.outboxEntry.payload.data = projectSystemRecord(config, record);
         }
       }
       unit.outboxEntry = slot.outboxEntry;

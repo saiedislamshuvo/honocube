@@ -37,7 +37,8 @@ describe("Batch mutations enforce single-row policy (issue #280)", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title: "Hacked" }),
     });
-    expect(single.status).toBe(403);
+    // P0.3/H18: row-authorize failure answers 404, not 403.
+    expect(single.status).toBe(404);
 
     // Batch update with the same ID must also be denied.
     const batch = await resource.request("/batch-update", {
@@ -45,7 +46,7 @@ describe("Batch mutations enforce single-row policy (issue #280)", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ids: [theirs.id], data: { title: "Hacked" } }),
     });
-    expect(batch.status).toBe(403);
+    expect(batch.status).toBe(404);
 
     // Own rows still update.
     const own = await resource.request("/batch-update", {

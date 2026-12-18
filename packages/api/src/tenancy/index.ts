@@ -7,6 +7,8 @@ export interface ResolvedTenancyContext {
   isTenancyActive: boolean;
   isBypassed: boolean;
   tenantVal?: TenancyValue;
+  /** Hierarchy-expanded readable tenants (parent/subsidiary), when wider than tenantVal. */
+  readableTenants?: TenancyValue;
   tenantField: string;
   tenantCondition?: any;
   writeTenantCondition?: any;
@@ -188,6 +190,7 @@ export function createTenancyResolver(globalConfig: any, config: any) {
       isTenancyActive: true,
       isBypassed: false,
       tenantVal,
+      readableTenants,
       tenantField,
       tenantCondition,
       writeTenantCondition,

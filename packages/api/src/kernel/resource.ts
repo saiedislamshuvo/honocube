@@ -4,6 +4,7 @@ import { createMemoryIdempotencyStorage, computeFingerprint } from "../utils/ide
 import { createAdapterResolver, createStrategyResolver, createTransactionRunner } from "../data/execution.js";
 import { createAuditSeams } from "../extensions/audit.js";
 import { createPolicyEnforcer } from "../policy/index.js";
+import { validateFieldRules } from "../policy/access/field.js";
 import { createProjector } from "../kernel/projection.js";
 import { getTimestampFieldsFor } from "../kernel/timestamps.js";
 import { createWithResolver } from "../kernel/with-resolver.js";
@@ -72,6 +73,9 @@ export function defineResourceRouter<
   (config as any).versionControl = versionControl;
 
   const methods = resolveResourceMethods(config.methods);
+  // Fail fast on unrecognized field-rule shapes (H13): a typo'd rule must
+  // throw here, not silently disable FLAC at request time.
+  validateFieldRules(config);
   // Audit Configuration Resolution — the kernel computes the entry (diffs,
   // masking, actor) and fans it out to plugins' auditSink (RFC 0003 Phase
   // 3.1). Persistence lives in @honocube/audit or a custom plugin.
@@ -416,7 +420,7 @@ export function defineResourceRouter<
 
 
 
-  const { emitEvent } = createEventPublisher(globalConfig, config, finalize);
+  const { emitEvent } = createEventPublisher(globalConfig, config);
 
   /**
    * Builds the cache key for a response, or returns `null` when the response
@@ -440,7 +444,7 @@ export function defineResourceRouter<
   // rate-limit closures exist, and attached to the resource for the composed
   // global stream.
   const realtimeSubscription = createRealtimePolicy(
-    globalConfig, config, checkRateLimit, checkAccess, resolveTenancyContext, getAdapter
+    globalConfig, config, checkRateLimit, checkAccess, resolveTenancyContext, getAdapter, methods
   );
   (app as any)[REALTIME_POLICY] = realtimeSubscription;
 
@@ -508,7 +512,7 @@ export function defineResourceRouter<
   // (method registry requiresConfig, epic #384 phase 6).
   if (methods.has("restore") && config.softDelete) {
     app.post("/:id/restore", async (c) => restoreResource({
-      config, getAdapter, getContext, checkRateLimit,
+      config, getAdapter, getContext, checkRateLimit, checkAccess,
       resolveTenancyContext, buildConstraintConditions, writePipeline,
       finalize, resolveWith,
     }, c));
@@ -535,7 +539,7 @@ export function defineResourceRouter<
   }
 
   // Realtime Resource Event Stream (SSE)
-  mountRealtimeEvents(app, globalConfig, config, realtimeSubscription);
+  mountRealtimeEvents(app, globalConfig, config, realtimeSubscription, methods);
 
   // Hierarchical Multi-Company Master Data Synchronization (Issue #137)
   const isSyncDownstreamEnabled =
@@ -576,7 +580,7 @@ export function defineResourceRouter<
 
   if (methods.has("update")) {
     const handleUpdate = async (c: Context<{ Bindings: Env }>) => updateResource({
-      config, getAdapter, getContext, checkRateLimit,
+      config, getAdapter, getContext, checkRateLimit, checkAccess,
       resolveTenancyContext, buildRecordPredicate, processUploads,
       writePipeline, versionControl, finalize, resolveWith,
     }, c);
@@ -589,7 +593,7 @@ export function defineResourceRouter<
 
   if (methods.has("delete")) {
     app.delete("/:id", async (c) => deleteResource({
-      config, getAdapter, getContext, checkRateLimit,
+      config, getAdapter, getContext, checkRateLimit, checkAccess,
       resolveTenancyContext, buildRecordPredicate, writePipeline, versionControl,
     }, c));
   }

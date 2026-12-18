@@ -11,6 +11,13 @@ export interface AccessCheckOptions {
   roles?: string[];
   /** Permission string required for this operation (via auth.can). */
   permission?: string;
+  /**
+   * Pre-load phase (H18): evaluate only the record-independent policy
+   * (roles/permissions) before the row is loaded, so a denied caller gets
+   * the same answer for existing and missing ids. The row-level
+   * `authorize` callback runs after load; its failure answers 404.
+   */
+  skipRecordAuthorize?: boolean;
 }
 
 /**
@@ -105,8 +112,48 @@ export async function checkAccess(
   }
 
   // 2. Check custom authorize callback (Row-Level Security)
-  if (config.authorize) {
+  if (config.authorize && !options?.skipRecordAuthorize) {
     const isAuthorized = await config.authorize(appContext, action, record);
     if (!isAuthorized) throw ApiError.forbidden();
+  }
+}
+
+type CheckAccessFn = (
+  appContext: any,
+  action: ResourceMethodName,
+  record?: any,
+  options?: AccessCheckOptions
+) => Promise<void>;
+
+/**
+ * Record-independent authorization, run BEFORE loading the row (H18):
+ * role/permission denial answers identically for existing and missing
+ * ids, so record endpoints are not existence oracles. Also runs before
+ * any OCC precondition check (C2).
+ */
+export async function checkAccessPreload(
+  checkAccess: CheckAccessFn,
+  appContext: any,
+  action: ResourceMethodName
+): Promise<void> {
+  await checkAccess(appContext, action, undefined, { skipRecordAuthorize: true });
+}
+
+/**
+ * Full authorization against the loaded row. A row-level authorize
+ * failure answers 404 — indistinguishable from a missing or
+ * out-of-scope record (H18).
+ */
+export async function checkRowAccess(
+  checkAccess: CheckAccessFn,
+  appContext: any,
+  action: ResourceMethodName,
+  record: any
+): Promise<void> {
+  try {
+    await checkAccess(appContext, action, record);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 403) throw ApiError.notFound();
+    throw err;
   }
 }

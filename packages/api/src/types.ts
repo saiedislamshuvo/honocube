@@ -76,7 +76,7 @@ export {
   PLUGIN_API_VERSION,
 } from "@honocube/contracts";
 
-export type ApiErrorStatus = 400 | 401 | 403 | 404 | 409 | 412 | 422 | 429 | 500 | 501;
+export type ApiErrorStatus = 400 | 401 | 403 | 404 | 409 | 412 | 422 | 429 | 500 | 501 | 503;
 
 /**
  * The Standard Schema interface (version 1).
@@ -1272,6 +1272,12 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
   realtime?: boolean | {
     enabled?: boolean;
     keepAliveIntervalMs?: number;
+    /** Max concurrent SSE subscribers on the bus. Default 1000. */
+    maxSubscribers?: number;
+    /** Max events buffered per slow SSE consumer before it is dropped. Default 100. */
+    maxBufferedEvents?: number;
+    /** How often live SSE streams re-run authorization. Default 5 minutes; 0 disables. */
+    reauthIntervalMs?: number;
   };
   eventBus?: EventBus;
   /**
@@ -1382,6 +1388,15 @@ export interface ResourceConfig<
   roles?: string[] | MethodRoles;
   fields?: Record<string, FieldRule<AppContext, TSelect>>;
   fieldViolationStrategy?: FieldViolationStrategy;
+  /**
+   * Opt FLAC-restricted fields back into system payloads (outbox/webhook
+   * deliveries, audit diffs/snapshots). By default those payloads strip
+   * or mask every field whose read rule is not literally `true`, because
+   * the system audience has no roles. `true` includes all restricted
+   * fields; a string array includes only the named ones. `hidden` fields
+   * are always stripped and cannot be opted in.
+   */
+  includeRestrictedFields?: boolean | string[];
   namingSeries?: NamingSeriesConfig<AppContext, TSelect>;
   workflow?: WorkflowConfig<AppContext, TSelect>;
   audit?: boolean | AuditConfig<AppContext, TSelect>;
@@ -1394,6 +1409,12 @@ export interface ResourceConfig<
   realtime?: boolean | {
     enabled?: boolean;
     channel?: string;
+    /** Max concurrent SSE subscribers (overrides the global cap). */
+    maxSubscribers?: number;
+    /** Max events buffered per slow SSE consumer before it is dropped. */
+    maxBufferedEvents?: number;
+    /** How often live SSE streams re-run authorization; 0 disables. */
+    reauthIntervalMs?: number;
   };
   
   // Security
@@ -1508,6 +1529,12 @@ export interface OneConfig<TTable = any> {
   referenceKey: string; // e.g., 'id' on the related table
   search?: string[]; // searchable fields in this relation
   hidden?: string[]; // hidden fields in this relation
+  /**
+   * Declare this relation global (no tenant column): related rows stay
+   * visible under tenancy. Without it, a related row whose tenant value
+   * is absent or outside the caller's readable tenants is not exposed.
+   */
+  tenancy?: false;
 }
 
 export interface PivotConfig<TTable = any> {
@@ -1522,6 +1549,8 @@ export interface PivotConfig<TTable = any> {
   lookupBy?: string | string[] | string[][];
   search?: string[]; // searchable fields in the target table
   hidden?: string[]; // hidden fields in the target table
+  /** Declare this relation global (no tenant column); see OneConfig.tenancy. */
+  tenancy?: false;
 }
 
 export interface ManyConfig<TTable = any> {
@@ -1534,6 +1563,12 @@ export interface ManyConfig<TTable = any> {
   lookupBy?: string | string[] | string[][];
   search?: string[]; // searchable fields in this relation
   hidden?: string[]; // hidden fields in this relation
+  /**
+   * Declare this relation global (no tenant column): related rows stay
+   * visible under tenancy. Without it, a related row whose tenant value
+   * is absent or outside the caller's readable tenants is not exposed.
+   */
+  tenancy?: false;
 }
 
 export type * from "./testing/types.js";

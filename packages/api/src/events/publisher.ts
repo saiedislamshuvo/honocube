@@ -2,41 +2,34 @@ import type { Context } from "hono";
 import type { ResolvedTenancyContext } from "../tenancy/index.js";
 
 /**
- * Builds the event publisher for a resource. Mutation events are sanitized
- * through the response projector (FLAC/hidden fields) and carry server-derived
- * tenant identity; the server-side `onEvent` callback receives the raw record
- * and application context.
+ * Builds the event publisher for a resource.
+ *
+ * Bus events are ids-only (P0.3 / C5): `{ type, resource, ids, tenant… }`
+ * with no record body. Projecting with the WRITER's context leaked
+ * FLAC/hidden-adjacent fields to same-tenant subscribers who could never
+ * read them via list/detail, and row scope was never evaluated per
+ * subscriber. Clients refetch through detail policy, which applies the
+ * subscriber's own authorization. The server-side `onEvent` callback is
+ * trusted application code and still receives the raw record.
  */
-export function createEventPublisher(
-  globalConfig: any,
-  config: any,
-  finalize: (
-    row: any,
-    appContext: any,
-    localConfig?: any,
-    c?: Context,
-    method?: "list" | "detail",
-    tenancy?: ResolvedTenancyContext
-  ) => Promise<any>
-) {
+export function createEventPublisher(globalConfig: any, config: any) {
   const emitEvent = async (
     appContext: any,
     type: any,
     data?: any,
     ids?: (string | number)[],
     tenancy?: ResolvedTenancyContext,
-    c?: Context
+    _c?: Context
   ) => {
-    const eventData = data === undefined ? undefined : await finalize(data, appContext, config, c, "detail", tenancy);
     if (globalConfig?.eventBus) {
       const tenantIds = tenancy?.isTenancyActive && !tenancy.isBypassed && tenancy.tenantVal != null && tenancy.tenantVal !== ""
         ? (Array.isArray(tenancy.tenantVal) ? tenancy.tenantVal : [tenancy.tenantVal]).map(String)
         : undefined;
+      const eventIds = ids ?? (data && typeof data === "object" && data.id !== undefined ? [data.id] : undefined);
       globalConfig.eventBus.publish({
         type,
         resource: config.name,
-        data: eventData,
-        ids,
+        ids: eventIds,
         ...(tenantIds ? {
           tenantIds,
           ...(tenantIds.length === 1 ? { tenantId: tenantIds[0] } : {}),

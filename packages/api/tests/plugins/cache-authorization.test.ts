@@ -45,9 +45,9 @@ describe("Cached detail/slug responses re-authorize current records (issues #326
     // should fail their per-record authorization and NOT return old content.
     owner = 2;
     const stale = await resource.request(`/${post.id}`);
-    expect(stale.status).toBe(403);
+    expect(stale.status).toBe(404); // P0.3/H18: row-authorize failure is 404
     const staleBody: any = await stale.json();
-    expect(staleBody.error.code).toBe("FORBIDDEN");
+    expect(staleBody.error.code).toBe("NOT_FOUND");
   });
 
   it("denies a previously cached slug page after ownership changes", async () => {
@@ -79,8 +79,8 @@ describe("Cached detail/slug responses re-authorize current records (issues #326
     expect((await resource.request("/slug/secret-post")).status).toBe(200);
     owner = 2;
     const stale = await resource.request("/slug/secret-post");
-    expect(stale.status).toBe(403);
-    expect((await stale.json()).error.code).toBe("FORBIDDEN");
+    expect(stale.status).toBe(404); // P0.3/H18: row-authorize failure is 404
+    expect((await stale.json()).error.code).toBe("NOT_FOUND");
   });
 
   it("projects sensitive cached fields using the caller's current field policy", async () => {
@@ -156,7 +156,7 @@ describe("Cached detail/slug responses re-authorize current records (issues #326
     // application's cache invalidator. The old cached record says owner 1.
     await adapter.update(posts, post.id, { authorId: 2, content: "new" });
     const response = await resource.request(`/${post.id}`);
-    expect(response.status).toBe(403);
-    expect((await response.json()).error.code).toBe("FORBIDDEN");
+    expect(response.status).toBe(404); // P0.3/H18
+    expect((await response.json()).error.code).toBe("NOT_FOUND");
   });
 });

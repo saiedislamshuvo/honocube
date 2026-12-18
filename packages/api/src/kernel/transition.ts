@@ -1,5 +1,5 @@
 import { ApiError } from "../utils/errors.js";
-import { assertAccessPolicyConfigured } from "../policy/access/permission.js";
+import { checkAccessPreload, checkRowAccess } from "../policy/access/permission.js";
 import { parseTransitionBody } from "../core/validation.js";
 import { allowedWorkflowActions } from "../policy/workflow.js";
 
@@ -21,7 +21,7 @@ import { allowedWorkflowActions } from "../policy/workflow.js";
  */
 export async function transitionResource(deps: any, c: any) {
   const {
-    config, globalConfig, getAdapter, getContext, checkRateLimit,
+    config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess,
     resolveTenancyContext, buildRecordPredicate, writePipeline, versionControl,
     finalize, resolveWith,
   } = deps;
@@ -33,7 +33,7 @@ export async function transitionResource(deps: any, c: any) {
   const adapter = getAdapter(c);
   const appContext = await getContext(c);
   await checkRateLimit(c, appContext);
-  assertAccessPolicyConfigured(config, "transition");
+  await checkAccessPreload(checkAccess, appContext, "transition");
   const id = c.req.param("id")!;
 
   const tenancy = await resolveTenancyContext(c, appContext, adapter);
@@ -42,6 +42,7 @@ export async function transitionResource(deps: any, c: any) {
   );
   const existingRecord = await adapter.findFirst(config.table, { where: recordPredicate });
   if (!existingRecord) throw ApiError.notFound();
+  await checkRowAccess(checkAccess, appContext, "transition", existingRecord);
 
   const body = parseTransitionBody(await c.req.json());
 

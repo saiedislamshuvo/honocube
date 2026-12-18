@@ -23,3 +23,24 @@ export function matchesRealtimeFilter(event: RealtimeEvent, filter: EventBusSubs
   if (filter.type && Array.isArray(filter.type) && !filter.type.includes(event.type) && !filter.type.includes("*")) return false;
   return matchesTenantFilter(event, filter);
 }
+
+/**
+ * Ids-only shape for kernel mutation events (C5): strip any record body,
+ * keeping identity and tenant routing. The publisher already emits this
+ * shape; this is the shared guard for other kernel emit sites.
+ */
+export function toIdsOnlyEvent(event: RealtimeEvent): RealtimeEvent {
+  const { data, ...rest } = event as RealtimeEvent & { data?: unknown };
+  const ids = rest.ids ?? (data && typeof data === "object" && (data as any).id !== undefined
+    ? [(data as any).id]
+    : undefined);
+  return { ...rest, ids } as RealtimeEvent;
+}
+
+/** Whether the bus is at its subscriber cap (custom buses may not report). */
+export function subscriberCapReached(eventBus: any, maxSubscribers: number): boolean {
+  return (
+    typeof eventBus?.subscriberCount === "function" &&
+    eventBus.subscriberCount() >= maxSubscribers
+  );
+}

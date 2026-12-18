@@ -1,5 +1,5 @@
 import { ApiError } from "../utils/errors.js";
-import { assertAccessPolicyConfigured } from "../policy/access/permission.js";
+import { checkAccessPreload, checkRowAccess } from "../policy/access/permission.js";
 import { buildVersionEtag, isNotModified } from "../utils/occ.js";
 import { allowedWorkflowActions } from "../policy/workflow.js";
 import { resolveTrashedAccess } from "./trashed.js";
@@ -8,7 +8,7 @@ export interface DetailDeps {
   getAdapter(c: any): any;
   getContext(c: any): Promise<any>;
   checkRateLimit(c: any, appContext: any): Promise<void>;
-  checkAccess(appContext: any, action: "detail", record?: any): Promise<void>;
+  checkAccess(appContext: any, action: "detail", record?: any, options?: any): Promise<void>;
   resolveTenancyContext(c: any, appContext: any, adapter: any): Promise<any>;
   getCacheKey(
     c: any, type: string, id: any, appContext: any, tenantVal?: any, isBypassed?: boolean
@@ -43,7 +43,9 @@ async function readDetail(
   const adapter = getAdapter(c);
   const appContext = await getContext(c);
   await checkRateLimit(c, appContext);
-  assertAccessPolicyConfigured(config, "detail");
+  // Record-independent authorization before load (H18): denied callers
+  // get the same answer for existing and missing ids.
+  await checkAccessPreload(checkAccess as any, appContext, "detail");
   const tenancy = await resolveTenancyContext(c, appContext, adapter);
 
   const isSlug = "slug" in selector;
@@ -86,7 +88,7 @@ async function readDetail(
   });
 
   if (!row) throw ApiError.notFound();
-  await checkAccess(appContext, "detail", row);
+  await checkRowAccess(checkAccess as any, appContext, "detail", row);
 
   let resultRow = row;
   if (config.hooks?.afterFetch) {

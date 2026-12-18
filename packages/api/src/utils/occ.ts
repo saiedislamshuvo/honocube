@@ -97,11 +97,13 @@ export function nextVersionValue(expectedVersion: unknown): any {
 
 /**
  * 412 envelope for a failed If-Match precondition (update and delete paths).
+ * Versions only — error bodies never embed the record (C2): the caller may
+ * not be authorized to read it, and hidden/FLAC fields must not leak
+ * through an error envelope.
  */
 export function preconditionFailedError(
   currentVersion: unknown,
-  expectedVersion: unknown,
-  currentRecord: unknown
+  expectedVersion: unknown
 ): ApiError {
   return new ApiError(
     412,
@@ -110,7 +112,6 @@ export function preconditionFailedError(
     {
       currentVersion,
       expectedVersion,
-      currentRecord,
     }
   );
 }
@@ -123,9 +124,13 @@ export function occFailedError(
   details?: {
     currentVersion?: unknown;
     expectedVersion?: unknown;
-    currentRecord?: unknown;
   },
   message: string = OCC_FAILED_MESSAGE
 ): ApiError {
-  return new ApiError(409, "OCC_FAILED", message, details);
+  // Versions only, even if a caller passes more: records never ride in
+  // error details (C2).
+  const safeDetails = details
+    ? { currentVersion: details.currentVersion, expectedVersion: details.expectedVersion }
+    : undefined;
+  return new ApiError(409, "OCC_FAILED", message, safeDetails);
 }

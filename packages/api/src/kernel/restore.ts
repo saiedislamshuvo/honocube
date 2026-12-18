@@ -1,5 +1,5 @@
 import { ApiError } from "../utils/errors.js";
-import { assertAccessPolicyConfigured } from "../policy/access/permission.js";
+import { checkAccessPreload, checkRowAccess } from "../policy/access/permission.js";
 
 /**
  * Soft-delete restore endpoint (epic #384 phase 6):
@@ -17,7 +17,7 @@ import { assertAccessPolicyConfigured } from "../policy/access/permission.js";
  */
 export async function restoreResource(deps: any, c: any) {
   const {
-    config, getAdapter, getContext, checkRateLimit,
+    config, getAdapter, getContext, checkRateLimit, checkAccess,
     resolveTenancyContext, buildConstraintConditions, writePipeline,
     finalize, resolveWith,
   } = deps;
@@ -29,7 +29,7 @@ export async function restoreResource(deps: any, c: any) {
   const adapter = getAdapter(c);
   const appContext = await getContext(c);
   await checkRateLimit(c, appContext);
-  assertAccessPolicyConfigured(config, "restore");
+  await checkAccessPreload(checkAccess, appContext, "restore");
   const id = c.req.param("id")!;
 
   const tenancy = await resolveTenancyContext(c, appContext, adapter);
@@ -51,6 +51,9 @@ export async function restoreResource(deps: any, c: any) {
   };
   const existingRecord = await adapter.findFirst(config.table, { where: trashedPredicate });
   if (!existingRecord) throw ApiError.notFound();
+  // Row authorization before the unique-conflict probe, which would
+  // otherwise leak live values to unauthorized callers.
+  await checkRowAccess(checkAccess, appContext, "restore", existingRecord);
 
   // Unique-conflict pre-check: a live record may have taken this record's
   // unique value while it was trashed.

@@ -1,5 +1,5 @@
 import { ApiError } from "../utils/errors.js";
-import { assertAccessPolicyConfigured } from "../policy/access/permission.js";
+import { checkAccessPreload, checkRowAccess } from "../policy/access/permission.js";
 import {
   parseIfMatchToken,
   versionsMatch,
@@ -18,7 +18,7 @@ import {
  */
 export async function updateResource(deps: any, c: any) {
   const {
-    config, getAdapter, getContext, checkRateLimit,
+    config, getAdapter, getContext, checkRateLimit, checkAccess,
     resolveTenancyContext, buildRecordPredicate, processUploads,
     writePipeline, versionControl, finalize, resolveWith,
   } = deps;
@@ -26,7 +26,8 @@ export async function updateResource(deps: any, c: any) {
   const adapter = getAdapter(c);
   const appContext = await getContext(c);
   await checkRateLimit(c, appContext);
-  assertAccessPolicyConfigured(config, "update");
+  // Authorization before load and before any OCC precondition (C2/H18).
+  await checkAccessPreload(checkAccess, appContext, "update");
   const id = c.req.param("id")!;
 
   const tenancy = await resolveTenancyContext(c, appContext, adapter);
@@ -36,6 +37,7 @@ export async function updateResource(deps: any, c: any) {
 
   const existingRecord = await adapter.findFirst(config.table, { where: recordPredicate });
   if (!existingRecord) throw ApiError.notFound();
+  await checkRowAccess(checkAccess, appContext, "update", existingRecord);
 
   let body = await c.req.json();
 
@@ -47,7 +49,7 @@ export async function updateResource(deps: any, c: any) {
     if (ifMatchRaw) {
       const parsedIfMatch = parseIfMatchToken(ifMatchRaw, currentVersion);
       if (!versionsMatch(currentVersion, parsedIfMatch)) {
-        throw preconditionFailedError(currentVersion, parsedIfMatch, existingRecord);
+        throw preconditionFailedError(currentVersion, parsedIfMatch);
       }
       if (body[vField] === undefined) body[vField] = parsedIfMatch;
     }
@@ -56,7 +58,6 @@ export async function updateResource(deps: any, c: any) {
       throw occFailedError({
         currentVersion,
         expectedVersion: payloadVersion,
-        currentRecord: existingRecord,
       });
     }
   }
