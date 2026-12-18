@@ -1,5 +1,5 @@
 import { ApiError } from "../utils/errors.js";
-import { enforceWorkflowRoles, stripDisallowedFields, resolveTransition } from "./workflow.js";
+import { enforceWorkflowRoles, stripDisallowedFields, resolveTransition, resolveTransitionByAction } from "./workflow.js";
 import { getUserRoles } from "./roles.js";
 import { createPermissionChecker } from "../auth/permission.js";
 
@@ -9,7 +9,9 @@ export interface WorkflowEvaluation {
   targetState?: string;
   isTransitionAttempted: boolean;
   matchingTransition?: any;
-  afterTransition?: () => Promise<void>;
+  action?: string;
+  reason?: string;
+  afterTransition?: (record?: any) => Promise<void>;
 }
 
 /** Workflow hooks and transition requirements for a single update. */
@@ -22,6 +24,8 @@ export async function evaluateWorkflowUpdate(
   adapter: any,
   c: any,
   record?: any,
+  recordId?: string | number,
+  options?: { action?: string; reason?: string; expectedState?: string },
 ): Promise<WorkflowEvaluation> {
   if (!config.workflow) {
     return { currentState: "", targetState: undefined, isTransitionAttempted: false };
@@ -29,14 +33,29 @@ export async function evaluateWorkflowUpdate(
   const statusField = config.workflow.field ?? "status";
   const initialStatus = config.workflow.initial ?? "draft";
   const currentState = existingRecord[statusField] ?? initialStatus;
+  if (options?.expectedState !== undefined && options.expectedState !== currentState) {
+    throw new ApiError(
+      409, "WORKFLOW_STATE_CHANGED",
+      `Expected state '${options.expectedState}' but document is in state '${currentState}'.`,
+      { expectedState: options.expectedState, currentState }
+    );
+  }
+  // Explicit named-action surface (POST /:id/transition): the action name
+  // is the identity, the target state comes from config, never the payload.
+  const explicitTransition = options?.action
+    ? resolveTransitionByAction(config.workflow, currentState, options.action)
+    : undefined;
+  if (explicitTransition) body[statusField] = explicitTransition.to;
   const targetState = body[statusField];
-  const isTransitionAttempted = targetState !== undefined && targetState !== currentState;
+  const isTransitionAttempted = explicitTransition
+    ? true
+    : targetState !== undefined && targetState !== currentState;
   const stateConfig = config.workflow.states?.[currentState];
   const editableStates = config.workflow.editableStates ?? [initialStatus];
   const isStateFullyEditable = stateConfig ? stateConfig.editable === true : editableStates.includes(currentState);
 
   await enforceWorkflowRoles(globalConfig, stateConfig, appContext, currentState);
-  const matchingTransition = resolveTransition(config.workflow, currentState, targetState);
+  const matchingTransition = explicitTransition ?? resolveTransition(config.workflow, currentState, targetState);
   let afterTransition: (() => Promise<void>) | undefined;
   if (!isTransitionAttempted) {
     if (!isStateFullyEditable && (stateConfig?.allowFields ?? []).length === 0) {
@@ -65,12 +84,16 @@ export async function evaluateWorkflowUpdate(
     }
   }
 
+  if (matchingTransition.requireReason && (!options?.reason || !String(options.reason).trim())) {
+    throw new ApiError(400, "WORKFLOW_REASON_REQUIRED", `Workflow action '${matchingTransition.action}' requires a reason.`, { action: matchingTransition.action });
+  }
+
   if (matchingTransition.requireChildren) {
     for (const requirement of matchingTransition.requireChildren) {
       const relation = config.relations?.many?.find((r: any) => r.name === requirement.relation);
       if (!relation) throw new ApiError(500, "CONFIG_ERROR", `Relation '${requirement.relation}' not found.`);
       const children: any[] = await adapter.findMany(relation.table, {
-        where: (cols: any, { eq }: any) => eq(cols[relation.foreignKey], c.req.param("id")),
+        where: (cols: any, { eq }: any) => eq(cols[relation.foreignKey], recordId ?? c.req.param("id")),
       });
       if (requirement.minCount !== undefined && children.length < requirement.minCount) {
         throw new ApiError(400, "WORKFLOW_REQUIREMENT_FAILED", `Transition requires at least ${requirement.minCount} '${requirement.relation}' (found ${children.length}).`, { relation: requirement.relation, requiredMin: requirement.minCount, actual: children.length });
@@ -106,16 +129,19 @@ export async function evaluateWorkflowUpdate(
 
   if (config.workflow.hooks?.beforeTransition) {
     const hookRes = await config.workflow.hooks.beforeTransition(
-      { from: currentState, to: targetState, action: matchingTransition.action }, existingRecord, c, adapter, appContext,
+      { from: currentState, to: targetState, action: matchingTransition.action, reason: options?.reason }, existingRecord, c, adapter, appContext,
     );
     if (hookRes && typeof hookRes === "object") Object.assign(body, hookRes);
   }
   if (config.workflow.hooks?.afterTransition) {
-    afterTransition = async () => {
-      await config.workflow.hooks.afterTransition!({ from: currentState, to: targetState, action: matchingTransition.action }, record, c, adapter, appContext);
+    afterTransition = async (writtenRecord?: any) => {
+      await config.workflow.hooks.afterTransition!(
+        { from: currentState, to: targetState, action: matchingTransition.action, reason: options?.reason },
+        writtenRecord ?? record, c, adapter, appContext
+      );
     };
   }
 
-  return { currentState, targetState, isTransitionAttempted, matchingTransition, afterTransition };
+  return { currentState, targetState, isTransitionAttempted, matchingTransition, action: matchingTransition?.action, reason: options?.reason, afterTransition };
 }
 

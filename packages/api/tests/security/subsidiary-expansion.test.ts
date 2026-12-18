@@ -26,7 +26,7 @@ describe("Subsidiary expansion authorization (issue #332)", () => {
         hierarchy: { getSubsidiaryIds: () => ["child"] },
       },
     });
-    const resource = app.defineResource({ name: "posts", table: posts, validator: schema });
+    const resource = app.defineResource({ public: true, name: "posts", table: posts, validator: schema });
     const res = await resource.request("/?includeSubsidiaries=true");
     expect(res.status).toBe(403);
     expect((await res.json()).error.code).toBe("SUBSIDIARY_EXPANSION_DENIED");
@@ -49,8 +49,7 @@ describe("Subsidiary expansion authorization (issue #332)", () => {
         },
       },
     });
-    const resource = app.defineResource({
-      name: "posts", table: posts, validator: schema,
+    const resource = app.defineResource({ public: true, name: "posts", table: posts, validator: schema,
       tenancy: { inheritFromParent: true },
     });
     const res = await resource.request("/?includeSubsidiaries=true");
@@ -74,8 +73,7 @@ describe("Subsidiary expansion authorization (issue #332)", () => {
         },
       },
     });
-    const resource = app.defineResource({
-      name: "posts", table: posts, validator: schema,
+    const resource = app.defineResource({ public: true, name: "posts", table: posts, validator: schema,
       tenancy: { inheritFromParent: true },
     });
     const res = await resource.request("/?includeSubsidiaries=true");
@@ -96,8 +94,7 @@ describe("Subsidiary expansion authorization (issue #332)", () => {
         },
       },
     });
-    const resource = app.defineResource({
-      name: "posts", table: posts, validator: schema,
+    const resource = app.defineResource({ public: true, name: "posts", table: posts, validator: schema,
       tenancy: { inheritFromParent: true },
     });
     const res = await resource.request("/", {

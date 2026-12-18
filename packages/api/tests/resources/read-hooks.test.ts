@@ -12,8 +12,7 @@ describe("Read Lifecycle Hooks (beforeFetch & afterFetch)", () => {
 
     const p: any = await adapter.insert(posts, { title: "Original Post" });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string() }),
       hooks: {

@@ -14,8 +14,7 @@ describe("Automated Resource Test Suite (@honocube/api/testing)", () => {
     const { adapter } = await createTestDb();
     const { defineResource } = createApp({ adapter });
 
-    const postsResource = defineResource({
-      name: "posts",
+    const postsResource = defineResource({ public: true, name: "posts",
       queryKey: "posts",
       table: posts,
       methods: ["list", "detail", "create", "update", "delete", "batch-update", "batch-delete"],
@@ -97,8 +96,7 @@ describe("Automated Resource Test Suite (@honocube/api/testing)", () => {
     const { adapter } = await createTestDb();
     const { defineResource } = createApp({ adapter });
 
-    const postsWithRelations = defineResource({
-      name: "posts",
+    const postsWithRelations = defineResource({ public: true, name: "posts",
       table: posts,
       softDelete: "deletedAt",
       validator: z.object({
@@ -128,7 +126,7 @@ describe("Automated Resource Test Suite (@honocube/api/testing)", () => {
       relations: {
         many: {
           comments: [
-            { author: "Tester", content: "Nice feature!" },
+            { author: "Tester", content: "Nice plugin!" },
           ],
         },
       },
@@ -147,8 +145,7 @@ describe("Automated Resource Test Suite (@honocube/api/testing)", () => {
       email: "read-only-auto@example.com",
     });
 
-    const readOnlyUsers = defineResource({
-      name: "users",
+    const readOnlyUsers = defineResource({ public: true, name: "users",
       table: users,
       methods: ["list", "detail"],
       validator: z.object({
@@ -178,8 +175,7 @@ describe("Automated Resource Test Suite (@honocube/api/testing)", () => {
     const { adapter } = await createTestDb();
     const { defineResource } = createApp({ adapter });
 
-    const softDeleteUsers = defineResource({
-      name: "users",
+    const softDeleteUsers = defineResource({ public: true, name: "users",
       table: users,
       softDelete: "deletedAt",
       validator: z.object({
@@ -212,8 +208,7 @@ describe("Automated Resource Test Suite (@honocube/api/testing)", () => {
       }),
     });
 
-    const authResource = defineResource({
-      name: "users",
+    const authResource = defineResource({ public: true, name: "users",
       table: users,
       validator: z.object({
         name: z.string(),
@@ -252,8 +247,7 @@ describe("Automated Resource Test Suite (@honocube/api/testing)", () => {
     const { adapter } = await createTestDb();
     const { defineResource } = createApp({ adapter });
 
-    const strictResource = defineResource({
-      name: "posts",
+    const strictResource = defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({
         title: z.string().min(10), // requires at least 10 chars
@@ -279,16 +273,14 @@ describe("Automated Resource Test Suite (@honocube/api/testing)", () => {
     const { adapter } = await createTestDb();
     const { defineResource, defineApi } = createApp({ adapter });
 
-    const postsResource = defineResource({
-      name: "posts",
+    const postsResource = defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({
         title: z.string(),
       }),
     });
 
-    const usersResource = defineResource({
-      name: "users",
+    const usersResource = defineResource({ public: true, name: "users",
       table: users,
       validator: z.object({
         name: z.string(),
@@ -333,8 +325,7 @@ describe("Automated Resource Test Suite (@honocube/api/testing)", () => {
     const { adapter } = await createTestDb();
     const { defineResource, defineApi } = createApp({ adapter });
 
-    const simpleResource = defineResource({
-      name: "posts",
+    const simpleResource = defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string() }),
     });

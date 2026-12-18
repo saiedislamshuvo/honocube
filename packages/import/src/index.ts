@@ -1,13 +1,12 @@
 /**
- * @honocube/import — declarative CSV/TSV import with FK resolution and
- * async chunked jobs.
+ * @honocube/import — declarative CSV/TSV import with FK resolution.
  *
- * Port-first: jobs behind ImportJobStore; the executor receives everything
- * kernel-owned through its request context. (RFC 0002 §3.1, Phase 3.7.)
+ * The executor receives everything kernel-owned through its request
+ * context. (RFC 0002 §3.1, Phase 3.7.)
  */
 
-export { createImportFeature, handleImport, createMemoryImportJobStore } from "./feature.js";
-export type { ImportFeatureOptions, ImportRequest, ImportJob, ImportJobStore } from "./feature.js";
+export { createImportPlugin, handleImport } from "./plugin.js";
+export type { ImportRequest } from "./plugin.js";
 export {
   parseCsv,
   escapeCsvCell,
@@ -25,4 +24,4 @@ export type {
   ImportInChunksOptions,
   ImportInChunksSummary,
 } from "./csv.js";
-export type { Feature, FeatureContext } from "@honocube/contracts";
+export type { Plugin, PluginContext } from "@honocube/contracts";

@@ -3,8 +3,8 @@
  * verification. (RFC 0002 §3.1, RFC 0003 Phase 3.9.)
  */
 
-export { createDomainsFeature } from "./feature.js";
-export type { DomainsFeatureOptions } from "./feature.js";
+export { createDomainsPlugin } from "./plugin.js";
+export type { DomainsPluginOptions } from "./plugin.js";
 export { createDomainManager, DEFAULT_RESERVED_SUBDOMAINS } from "./base-manager.js";
 export {
   createPersistentDomainManager,
@@ -23,8 +23,8 @@ export type {
   DomainManagerOptions,
   DomainResolution,
   DomainManager,
-  Feature,
-  FeatureContext,
+  Plugin,
+  PluginContext,
 } from "@honocube/contracts";
 
 export { isValidDomain, formatDomainUrl } from "@honocube/contracts";

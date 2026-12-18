@@ -18,8 +18,7 @@ describe("Granular Relation Loading (Scoped 'with')", () => {
       email: "alice@example.com",
     });
 
-    const postsResource = defineResource({
-      name: "posts",
+    const postsResource = defineResource({ public: true, name: "posts",
       queryKey: "posts",
       table: posts,
       slugs: ["slug"],
@@ -78,8 +77,7 @@ describe("Granular Relation Loading (Scoped 'with')", () => {
       email: "bob@example.com",
     });
 
-    const postsResource = defineResource({
-      name: "posts",
+    const postsResource = defineResource({ public: true, name: "posts",
       queryKey: "posts",
       table: posts,
       slugs: ["slug"],
@@ -140,8 +138,7 @@ describe("Granular Relation Loading (Scoped 'with')", () => {
       email: "charlie@example.com",
     });
 
-    const postsResource = defineResource({
-      name: "posts",
+    const postsResource = defineResource({ public: true, name: "posts",
       queryKey: "posts",
       table: posts,
       slugs: ["slug"],
@@ -231,8 +228,7 @@ describe("Granular Relation Loading (Scoped 'with')", () => {
       email: "eve@example.com",
     });
 
-    const postsResource = defineResource({
-      name: "posts",
+    const postsResource = defineResource({ public: true, name: "posts",
       queryKey: "posts",
       table: posts,
       slugs: ["slug"],
@@ -287,8 +283,7 @@ describe("Granular Relation Loading (Scoped 'with')", () => {
       email: "frank@example.com",
     });
 
-    const postsResource = defineResource({
-      name: "posts",
+    const postsResource = defineResource({ public: true, name: "posts",
       queryKey: "posts",
       table: posts,
       validator: z.object({

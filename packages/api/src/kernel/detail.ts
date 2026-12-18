@@ -1,5 +1,8 @@
 import { ApiError } from "../utils/errors.js";
+import { assertAccessPolicyConfigured } from "../policy/access/permission.js";
 import { buildVersionEtag, isNotModified } from "../utils/occ.js";
+import { allowedWorkflowActions } from "../policy/workflow.js";
+import { resolveTrashedAccess } from "./trashed.js";
 
 export interface DetailDeps {
   getAdapter(c: any): any;
@@ -40,10 +43,13 @@ async function readDetail(
   const adapter = getAdapter(c);
   const appContext = await getContext(c);
   await checkRateLimit(c, appContext);
+  assertAccessPolicyConfigured(config, "detail");
   const tenancy = await resolveTenancyContext(c, appContext, adapter);
 
   const isSlug = "slug" in selector;
-  const cacheKey = getCacheKey(
+  // ?trashed=true (restore permission required) also finds trashed rows.
+  const includeTrashed = !isSlug && await resolveTrashedAccess(config, c, appContext, checkAccess as any);
+  const cacheKey = includeTrashed ? null : getCacheKey(
     c,
     isSlug ? `detail:${selector.field}` : "detail",
     value,
@@ -68,7 +74,7 @@ async function readDetail(
       const { and, eq, isNull } = ops;
       const conditions = [eq(cols[selector.field], value)];
       if (tenancy.tenantCondition) conditions.push(tenancy.tenantCondition);
-      if (config.softDelete) conditions.push(isNull(cols[config.softDelete]));
+      if (config.softDelete && !includeTrashed) conditions.push(isNull(cols[config.softDelete]));
       if (config.scope) {
         const scoped = config.scope(cols, ops, appContext);
         if (scoped) conditions.push(scoped);
@@ -100,10 +106,19 @@ async function readDetail(
   // Store the fully projected response only after fresh authorization. This
   // preserves the cache contract without placing an untracked private object
   // in it or relying on cached data as proof of current access.
-  const response = {
-    success: true,
-    data: await finalize(resultRow, appContext, config, c, "detail", tenancy),
-  };
+  const data = await finalize(resultRow, appContext, config, c, "detail", tenancy);
+  // Server-computed workflow actions for this caller/record (detail only,
+  // epic #384 phase 5) — frontends render transition buttons from this
+  // instead of duplicating the machine. Only when the transition endpoint
+  // is opted in.
+  if (
+    !isSlug && config.workflow &&
+    Array.isArray(config.methods) && config.methods.includes("transition") &&
+    data && typeof data === "object"
+  ) {
+    data.allowedActions = await allowedWorkflowActions(globalConfig, config, row, appContext);
+  }
+  const response = { success: true, data };
   if (cacheKey) await globalConfig.cache.set(cacheKey, response, config.cache?.ttl);
   return c.json(response);
 }

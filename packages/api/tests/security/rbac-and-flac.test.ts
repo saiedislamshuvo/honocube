@@ -3,20 +3,19 @@ import { z } from "zod";
 import { createApp } from "../../src/core/factory.js";
 import { createTestDb, posts, users } from "../fixtures/db.js";
 
-import { createImportFeature } from "../../../import/src/index.js";
+import { createImportPlugin } from "../../../import/src/index.js";
 describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
   describe("Method-Level RBAC", () => {
     it("restricts all endpoints when config.roles is an array", async () => {
       const { adapter } = await createTestDb();
 
       let currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
         validator: z.object({ title: z.string() }),
         roles: ["admin"],
@@ -58,13 +57,12 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       let currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
         validator: z.object({ title: z.string() }),
         roles: {
@@ -126,13 +124,12 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
         },
       };
 
-      const app = createApp({ features: [createImportFeature()],
+      const app = createApp({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => mockContext,
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
         validator: z.object({ title: z.string() }),
         roles: {
@@ -168,7 +165,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       let callerLevel = 10;
-      const app = createApp<{ Bindings: Record<string, unknown> }, { level: number }>({ features: [createImportFeature()],
+      const app = createApp<{ Bindings: Record<string, unknown> }, { level: number }>({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => ({ level: callerLevel }),
         auth: {
@@ -176,8 +173,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
         },
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
         validator: z.object({ title: z.string() }),
         roles: ["superadmin"],
@@ -199,13 +195,12 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       let currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
         validator: z.object({ title: z.string() }),
         slugs: ["slug"],
@@ -247,13 +242,12 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       let currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
         validator: z.object({ title: z.string() }),
         fields: {
@@ -293,13 +287,12 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const user2: any = await adapter.insert(users, { name: "User 2", email: "u2@example.com" });
 
       let currentUserId = user1.id;
-      const app = createApp<{ Bindings: Record<string, unknown> }, { userId: number }>({ features: [createImportFeature()],
+      const app = createApp<{ Bindings: Record<string, unknown> }, { userId: number }>({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => ({ userId: currentUserId }),
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
         validator: z.object({ title: z.string() }),
         fields: {
@@ -333,13 +326,12 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       const currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
         validator: z.object({
           title: z.string(),
@@ -376,13 +368,12 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       const currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
         validator: z.object({
           title: z.string(),
@@ -422,13 +413,12 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       const currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
         validator: z.object({
           title: z.string().optional(),
@@ -461,13 +451,12 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       const currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
         methods: ["list", "detail", "create", "update", "batch-update"],
         validator: z.object({
@@ -523,15 +512,14 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       const currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
-        methods: ["list", "detail", "create", "update", "import-execute"],
+        methods: ["list", "detail", "create", "update", "import"],
         validator: z.object({
           title: z.string(),
           status: z.string().optional(),
@@ -550,10 +538,10 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
         { title: "Import 2" },                      // valid
       ];
 
-      const res = await postsResource.request("/import/execute", {
+      const res = await postsResource.request("/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(importPayload),
+        body: JSON.stringify({ rows: importPayload }),
       });
 
       expect(res.status).toBe(200);
@@ -570,7 +558,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       let permissions = ["posts.view_price"];
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => ({ role: "user" }),
         auth: {
@@ -578,8 +566,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
         },
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
         validator: z.object({
           title: z.string(),
@@ -632,13 +619,12 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       let currentUserId = 1;
-      const app = createApp<{ Bindings: Record<string, unknown> }, { userId: number }>({ features: [createImportFeature()],
+      const app = createApp<{ Bindings: Record<string, unknown> }, { userId: number }>({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => ({ userId: currentUserId }),
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
         validator: z.object({
           title: z.string().optional(),
@@ -687,13 +673,12 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
     it("allows schema defaults when client omits protected field under 'reject' strategy", async () => {
       const { adapter } = await createTestDb();
 
-      const app = createApp({ features: [createImportFeature()],
+      const app = createApp({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => ({ role: "user" }),
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
         validator: z.object({
           title: z.string(),
@@ -720,13 +705,12 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       let userRoles = ["viewer", "editor"];
-      const app = createApp<{ Bindings: Record<string, unknown> }, { roles: string[] }>({ features: [createImportFeature()],
+      const app = createApp<{ Bindings: Record<string, unknown> }, { roles: string[] }>({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => ({ roles: userRoles }),
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
         methods: ["list", "detail", "create", "delete", "batch-delete"],
         validator: z.object({ title: z.string() }),
@@ -767,7 +751,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       let currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ features: [createImportFeature()],
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ plugins: [createImportPlugin()],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
@@ -777,8 +761,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
         email: "alice@example.com",
       });
 
-      const postsResource = app.defineResource({
-        name: "posts",
+      const postsResource = app.defineResource({ public: true, name: "posts",
         table: posts,
         validator: z.object({ title: z.string() }),
         relations: {

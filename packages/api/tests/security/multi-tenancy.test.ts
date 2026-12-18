@@ -4,7 +4,7 @@ import { createApp } from "../../src/core/factory.js";
 import { createTestDb, posts, postTags, tags, users } from "../fixtures/db.js";
 
 import { sqliteTable, integer, text } from "drizzle-orm/sqlite-core";
-import { createImportFeature } from "../../../import/src/index.js";
+import { createImportPlugin } from "../../../import/src/index.js";
 describe("Multi-Tenancy Engine", () => {
   for (const strategy of ["batch", "transaction"] as const) {
     it(`enforces tenant ownership for pivot targets and allows global targets (${strategy})`, async () => {
@@ -26,8 +26,7 @@ describe("Multi-Tenancy Engine", () => {
       const global = await adapter.insert(tags, { name: "Global tag" });
       const resource = (targetTable: any, name: string) => createApp({ strategy, adapter,
         tenancy: { resolve: () => "org_a" },
-      }).defineResource({
-        name,
+      }).defineResource({ public: true, name,
         table: posts,
         validator: z.object({ title: z.string(), tenantId: z.string().optional(), tagLinks: z.array(z.object({ tagId: z.number() })).optional() }),
         relations: { pivots: [{
@@ -73,7 +72,7 @@ describe("Multi-Tenancy Engine", () => {
 
     let activeTenant: string | null = "org_a";
 
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -81,8 +80,7 @@ describe("Multi-Tenancy Engine", () => {
       },
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       slugs: ["slug"],
       search: {
@@ -158,7 +156,7 @@ describe("Multi-Tenancy Engine", () => {
 
     const activeTenant = "org_alpha";
 
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -166,8 +164,7 @@ describe("Multi-Tenancy Engine", () => {
       },
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({
         title: z.string(),
@@ -205,7 +202,7 @@ describe("Multi-Tenancy Engine", () => {
 
     const activeTenant = "org_1";
 
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -213,8 +210,7 @@ describe("Multi-Tenancy Engine", () => {
       },
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       methods: ["list", "detail", "create", "update", "batch-update"],
       validator: z.object({
@@ -277,7 +273,7 @@ describe("Multi-Tenancy Engine", () => {
 
     let activeTenant: string = "org_a";
 
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -285,8 +281,7 @@ describe("Multi-Tenancy Engine", () => {
       },
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       methods: ["list", "detail", "create", "update", "delete", "batch-update", "batch-delete"],
       validator: z.object({
@@ -315,7 +310,8 @@ describe("Multi-Tenancy Engine", () => {
     });
     expect(checkB).toBeTruthy();
 
-    // org_a attempts batch-update targeting post A and post B
+    // org_a attempts batch-update targeting post A and post B: atomic
+    // batch (epic #384 phase 3) fails whole, nothing is written.
     const batchUpRes = await postsResource.request("/batch-update", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -324,7 +320,17 @@ describe("Multi-Tenancy Engine", () => {
         data: { title: "Modified Title" },
       }),
     });
-    expect(batchUpRes.status).toBe(200);
+    expect(batchUpRes.status).toBe(404);
+
+    const validBatchUpRes = await postsResource.request("/batch-update", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ids: [postA.id],
+        data: { title: "Modified Title" },
+      }),
+    });
+    expect(validBatchUpRes.status).toBe(200);
 
     // Post A should be updated, Post B should remain unchanged
     const checkA: any = await adapter.findFirst(posts, {
@@ -336,7 +342,8 @@ describe("Multi-Tenancy Engine", () => {
     expect(checkA.title).toBe("Modified Title");
     expect(checkB.title).toBe("Post B");
 
-    // org_a attempts batch-delete targeting post A and post B
+    // org_a attempts batch-delete targeting post A and post B: atomic
+    // failure, then a valid batch-delete of post A alone.
     const batchDelRes = await postsResource.request("/batch-delete", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -344,7 +351,13 @@ describe("Multi-Tenancy Engine", () => {
         ids: [postA.id, postB.id],
       }),
     });
-    expect(batchDelRes.status).toBe(200);
+    expect(batchDelRes.status).toBe(404);
+    const validBatchDelRes = await postsResource.request("/batch-delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [postA.id] }),
+    });
+    expect(validBatchDelRes.status).toBe(200);
 
     // Post A is deleted, Post B is still intact
     const postAInDb = await adapter.findFirst(posts, {
@@ -363,7 +376,7 @@ describe("Multi-Tenancy Engine", () => {
     // Holding company holds subsidiary org_1 and subsidiary org_2
     const holdingTenants = ["sub_org_1", "sub_org_2"];
 
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -371,8 +384,7 @@ describe("Multi-Tenancy Engine", () => {
       },
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({
         title: z.string(),
@@ -436,7 +448,7 @@ describe("Multi-Tenancy Engine", () => {
   it("supports superadmin bypass and header-based tenant resolution", async () => {
     const { adapter } = await createTestDb();
 
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -445,8 +457,7 @@ describe("Multi-Tenancy Engine", () => {
       },
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({
         title: z.string(),
@@ -497,7 +508,7 @@ describe("Multi-Tenancy Engine", () => {
     const { adapter } = await createTestDb();
 
     // App where resolve returns null (e.g. unauthenticated or no active org)
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -506,8 +517,7 @@ describe("Multi-Tenancy Engine", () => {
       },
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string() }),
     });
@@ -522,7 +532,7 @@ describe("Multi-Tenancy Engine", () => {
   it("allows resources to opt out of tenancy (tenancy: false)", async () => {
     const { adapter } = await createTestDb();
 
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -531,8 +541,7 @@ describe("Multi-Tenancy Engine", () => {
     });
 
     // Shared global tags table does not have a tenantId column
-    const tagsResource = app.defineResource({
-      name: "tags",
+    const tagsResource = app.defineResource({ public: true, name: "tags",
       table: tags,
       tenancy: false, // Explicitly opted out
       validator: z.object({ name: z.string() }),
@@ -578,7 +587,7 @@ describe("Multi-Tenancy Engine", () => {
 
     let activeTenant = "tenant_1";
 
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       cache: mockCache,
       tenancy: {
@@ -587,8 +596,7 @@ describe("Multi-Tenancy Engine", () => {
       },
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       cache: {
         enabled: true,
@@ -626,7 +634,7 @@ describe("Multi-Tenancy Engine", () => {
 
     let activeTenant = "org_a";
 
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -634,10 +642,9 @@ describe("Multi-Tenancy Engine", () => {
       },
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
-      methods: ["list", "import-preview", "import-execute"],
+      methods: ["list", "import"],
       import: {
         lookupBy: "slug",
       },
@@ -659,13 +666,13 @@ describe("Multi-Tenancy Engine", () => {
     // Row 1: New post "org-a-post"
     // Row 2: Attempting to update "shared-slug" belonging to org_b
     activeTenant = "org_a";
-    const importRes = await postsResource.request("/import/execute", {
+    const importRes = await postsResource.request("/import", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify([
+      body: JSON.stringify({ rows: [
         { title: "Org A Post", slug: "org-a-post" },
         { title: "Hijacked Post", slug: "shared-slug" },
-      ]),
+      ] }),
     });
 
     expect(importRes.status).toBe(200);
@@ -691,13 +698,12 @@ describe("Multi-Tenancy Engine", () => {
     const { adapter } = await createTestDb();
     const app = createApp({
       adapter,
-      features: [createImportFeature()],
+      plugins: [createImportPlugin()],
       tenancy: { field: "tenantId", resolve: () => "org_b" },
     });
-    const resource = app.defineResource({
-      name: "posts",
+    const resource = app.defineResource({ public: true, name: "posts",
       table: posts,
-      methods: ["import-preview", "import-execute"],
+      methods: ["import"],
       import: { lookupBy: "slug" },
       validator: z.object({
         title: z.string(),
@@ -707,11 +713,11 @@ describe("Multi-Tenancy Engine", () => {
     });
     const payload = [{ title: "Foreign import", slug: "foreign-import", tenantId: "org_a" }];
 
-    for (const method of ["preview", "execute"]) {
-      const response = await resource.request(`/import/${method}`, {
+    for (const dryRun of [true, false]) {
+      const response = await resource.request("/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ rows: payload, dryRun }),
       });
       expect(response.status).toBe(200);
       const result = await response.json();
@@ -725,7 +731,7 @@ describe("Multi-Tenancy Engine", () => {
   it("fails closed with 500 CONFIG_ERROR when table lacks tenant column and is not skipped", async () => {
     const { adapter } = await createTestDb();
 
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -734,8 +740,7 @@ describe("Multi-Tenancy Engine", () => {
     });
 
     // tags table does NOT have a tenantId column and developer forgot tenancy: false
-    const brokenResource = app.defineResource({
-      name: "tags",
+    const brokenResource = app.defineResource({ public: true, name: "tags",
       table: tags,
       validator: z.object({ name: z.string() }),
     });
@@ -750,7 +755,7 @@ describe("Multi-Tenancy Engine", () => {
   it("supports resource-level { skip: true } and custom field override", async () => {
     const { adapter } = await createTestDb();
 
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -759,8 +764,7 @@ describe("Multi-Tenancy Engine", () => {
     });
 
     // 1. Resource using { skip: true }
-    const skippedResource = app.defineResource({
-      name: "tags",
+    const skippedResource = app.defineResource({ public: true, name: "tags",
       table: tags,
       tenancy: { skip: true },
       validator: z.object({ name: z.string() }),
@@ -770,8 +774,7 @@ describe("Multi-Tenancy Engine", () => {
     expect(skipRes.status).toBe(200);
 
     // 2. Resource with custom column name override on users table
-    const usersResource = app.defineResource({
-      name: "users",
+    const usersResource = app.defineResource({ public: true, name: "users",
       table: users,
       tenancy: { field: "tenantId" },
       validator: z.object({ name: z.string(), email: z.string(), tenantId: z.string().optional() }),
@@ -791,7 +794,7 @@ describe("Multi-Tenancy Engine", () => {
     const { adapter } = await createTestDb();
 
     // Enforce is false when path is /public
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -800,8 +803,7 @@ describe("Multi-Tenancy Engine", () => {
       },
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string() }),
     });
@@ -817,7 +819,7 @@ describe("Multi-Tenancy Engine", () => {
     expect(allowRes.status).not.toBe(400);
 
     // 3. Static enforce: false allows unauthenticated access unscoped
-    const unscopedApp = createApp({ features: [createImportFeature()],
+    const unscopedApp = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -826,8 +828,7 @@ describe("Multi-Tenancy Engine", () => {
       },
     });
 
-    const unscopedResource = unscopedApp.defineResource({
-      name: "posts",
+    const unscopedResource = unscopedApp.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string() }),
     });
@@ -841,7 +842,7 @@ describe("Multi-Tenancy Engine", () => {
   it("auto-defaults tenant ID when array has exactly 1 element and payload omits tenantId", async () => {
     const { adapter } = await createTestDb();
 
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -849,8 +850,7 @@ describe("Multi-Tenancy Engine", () => {
       },
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({
         title: z.string(),
@@ -874,7 +874,7 @@ describe("Multi-Tenancy Engine", () => {
 
     let activeTenant: number | number[] = 101;
 
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -882,8 +882,7 @@ describe("Multi-Tenancy Engine", () => {
       },
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({
         title: z.string(),
@@ -909,10 +908,10 @@ describe("Multi-Tenancy Engine", () => {
     expect(listData.data.length).toBe(1);
   });
 
-  it("validates and auto-stamps in import/preview mode without writing to DB", async () => {
+  it("validates and auto-stamps in import dryRun mode without writing to DB", async () => {
     const { adapter } = await createTestDb();
 
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -920,10 +919,9 @@ describe("Multi-Tenancy Engine", () => {
       },
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
-      methods: ["import-preview", "import-execute"],
+      methods: ["import"],
       import: {
         lookupBy: "slug",
       },
@@ -934,12 +932,12 @@ describe("Multi-Tenancy Engine", () => {
       }),
     });
 
-    const previewRes = await postsResource.request("/import/preview", {
+    const previewRes = await postsResource.request("/import", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify([
+      body: JSON.stringify({ rows: [
         { title: "Preview Post", slug: "preview-post" },
-      ]),
+      ], dryRun: true }),
     });
 
     expect(previewRes.status).toBe(200);
@@ -959,7 +957,7 @@ describe("Multi-Tenancy Engine", () => {
 
     const { testResource } = await import("../../src/testing/index.js");
 
-    const app = createApp({ features: [createImportFeature()],
+    const app = createApp({ plugins: [createImportPlugin()],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -967,8 +965,7 @@ describe("Multi-Tenancy Engine", () => {
       },
     });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string(), tenantId: z.string().optional() }),
     });

@@ -10,8 +10,7 @@ describe("Security Misconfiguration Guard", () => {
     // createApp without auth.can
     const app = createApp({ adapter });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string() }),
       permissions: {

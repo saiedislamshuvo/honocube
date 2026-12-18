@@ -7,17 +7,17 @@
  */
 
 export {
-  createAutomationFeature,
+  createAutomationPlugin,
   createAutomationEngine,
   createMemoryAutomationRuleStore,
   createMemoryAutomationRunStore,
-} from "./feature.js";
+} from "./plugin.js";
 export type {
-  AutomationFeatureOptions,
+  AutomationPluginOptions,
   AutomationEngineExOptions,
   AutomationRuleStore,
   AutomationRunStore,
-} from "./feature.js";
+} from "./plugin.js";
 
 export type {
   AutomationTriggerEvent,
@@ -30,6 +30,6 @@ export type {
   ActionHandler,
   AutomationEngineOptions,
   AutomationEngine,
-  Feature,
-  FeatureContext,
+  Plugin,
+  PluginContext,
 } from "@honocube/contracts";

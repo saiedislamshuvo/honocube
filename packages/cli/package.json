@@ -1,7 +1,7 @@
 {
   "name": "@honocube/cli",
   "version": "0.1.0",
-  "description": "HonoCube CLI — honocube generate emits feature schema DDL.",
+  "description": "HonoCube CLI — honocube generate emits plugin schema DDL.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",

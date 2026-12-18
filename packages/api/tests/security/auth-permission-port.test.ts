@@ -4,8 +4,8 @@ import { createApp } from "../../src/core/factory.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 
 function workflowResource(app: any) {
-  return app.defineResource({
-    name: "posts",
+  return app.defineResource({ public: true, name: "posts",
+    methods: ["list", "detail", "create", "update", "delete", "transition", "batch-transition", "batch-update", "batch-delete"],
     table: posts,
     validator: z.object({
       title: z.string().optional(),
@@ -46,10 +46,10 @@ describe("Unified auth permission port (issue #334)", () => {
     const resource = workflowResource(app);
     const created: any = await createPost(resource, { title: "Approval Request" });
 
-    const approved = await resource.request(`/${created.data.id}`, {
-      method: "PATCH",
+    const approved = await resource.request(`/${created.data.id}/transition`, {
+      method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "approved" }),
+      body: JSON.stringify({ action: "approved" }),
     });
     expect(approved.status).toBe(200);
     const createdBody: any = created;
@@ -66,10 +66,10 @@ describe("Unified auth permission port (issue #334)", () => {
     const created: any = await createPost(resource, { title: "Must not silently approve" });
     expect(created.success).toBe(true);
 
-    const response = await resource.request(`/${created.data.id}`, {
-      method: "PATCH",
+    const response = await resource.request(`/${created.data.id}/transition`, {
+      method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "approved" }),
+      body: JSON.stringify({ action: "approved" }),
     });
     expect(response.status).toBe(500);
     const body: any = await response.json();

@@ -1,16 +1,18 @@
 import { Hono, Context } from "hono";
-import type { Feature } from "@honocube/contracts";
+import type { Plugin } from "@honocube/contracts";
 import type { ApiOptions, OpenApiDocsConfig, AppConfig, ExtractVersion, ApiApp, EventBusSubscriptionFilter } from "../types.js";
 import { generateOpenApiSpec, renderScalarDocsHtml } from "../utils/openapi.js";
 import { realtimeStreamResponse } from "../events/stream.js";
 import { ApiError, errorBody } from "../utils/errors.js";
-import { createPluginApp, asFeatureContext } from "../plugin/index.js";
+import { createPluginApp, registerPlugins } from "../plugin/index.js";
+import { registerAfterCommit } from "../data/post-commit.js";
+import { assertImportPluginInstalled } from "../kernel/import.js";
 
 
 /**
  * Builds the composed Hono API from resource sub-apps: docs/spec routes with
  * shared middleware, the guarded global realtime stream, and the optional
- * feature mount seam. The resulting app also carries its internal resource/
+ * plugin mount seam. The resulting app also carries its internal resource/
  * API metadata for introspection.
  */
 export function buildApi<
@@ -79,13 +81,33 @@ export function buildApi<
     api.use(specPath, ...globalMiddleware, contextSetter);
     api.use(docsPath, ...globalMiddleware, contextSetter);
 
+    // Fail-closed: docs/spec are opt-in AND authenticated. Enabling docs
+    // without an authorize hook (and without explicit public: true) serves
+    // 403 — schema discovery is never open by default.
+    const docsGuard = async (c: Context): Promise<Response | null> => {
+      if (docsConfig?.public === true) return null;
+      if (!docsConfig?.authorize) {
+        return c.json(
+          errorBody(new ApiError(403, "FORBIDDEN", "API documentation requires an authorize hook or explicit public: true in docs config.")),
+          403
+        );
+      }
+      const appContext = (c as any).get?.("appContext") ?? {};
+      const ok = await docsConfig.authorize(c, appContext);
+      return ok ? null : c.json(errorBody(ApiError.forbidden()), 403);
+    };
+
     // Serve raw OpenAPI 3.1 JSON spec
-    api.get(specPath, (c) => {
+    api.get(specPath, async (c) => {
+      const denied = await docsGuard(c);
+      if (denied) return denied;
       return c.json(getSpec());
     });
 
     // Serve interactive Scalar Documentation UI
-    api.get(docsPath, (c) => {
+    api.get(docsPath, async (c) => {
+      const denied = await docsGuard(c);
+      if (denied) return denied;
       const fullSpecUrl = docsConfig?.specUrl || (version ? `/${version}${specPath}` : specPath);
       return c.html(renderScalarDocsHtml(fullSpecUrl, docsConfig?.title || "HonoCube API Documentation"));
     });
@@ -158,34 +180,51 @@ export function buildApi<
     });
   }
 
-  // Feature routes receive the same global middleware and request context as
-  // resource routes, through a guarded plugin app.
-  const guardedApp = createPluginApp(api, globalMiddleware, contextSetter);
-
-  // Feature mount seam (RFC 0003 Phase 3): optional packages register their
-  // routes and sinks here. Nothing is mounted unless a feature is passed
-  // (createApp forwards `features` through its defineApi options).
-  const features: Feature[] = (versionOrOptions as any)?.features ?? [];
-
-  for (const feature of features) {
-    feature.register(asFeatureContext({
-      app: guardedApp,
-      eventBus,
-      resources: resources as Record<string, any>,
-    }));
-  }
-  if (features.length > 0) {
+  // Plugin mount seam (epic #384 phase 7): optional packages register
+  // their routes and sinks here through a guarded plugin app — same global
+  // middleware and request context as resource routes, plus the shared
+  // fail-closed guard from each plugin's declared authorization. Nothing
+  // is mounted unless a plugin is passed (createApp forwards `plugins`
+  // through its defineApi options). Validation (unique names, apiVersion,
+  // declared capabilities, route-prefix collisions) fails composition.
+  const declaredPlugins: Plugin[] = [
+    ...(((globalConfig as any)?.plugins as Plugin[] | undefined) ?? []),
+    ...(((versionOrOptions as any)?.plugins as Plugin[] | undefined) ?? []),
+  ];
+  const resourceInfo = Object.fromEntries(
+    Object.entries(resources).map(([path, resourceApp]) => [
+      path,
+      {
+        name: (resourceApp as any)[RESOURCE_CONFIG]?.name ?? path,
+        path,
+      },
+    ])
+  );
+  const plugins = registerPlugins(declaredPlugins, (plugin) => ({
+    app: createPluginApp(api, globalMiddleware, contextSetter, plugin),
+    eventBus,
+    resources: resourceInfo,
+    afterCommit: (tx, handler) => registerAfterCommit(tx as any, handler),
+  }));
+  if (plugins.length > 0) {
     // Make the sinks visible to resources built standalone (the same
     // call-time config lookup the old audit manager used).
     for (const resourceApp of Object.values(resources)) {
       const resConfig = (resourceApp as any)[RESOURCE_CONFIG];
       if (resConfig) {
-        (resConfig as any).features = [
-          ...(((resConfig as any).features as Feature[] | undefined) ?? []),
-          ...features,
+        (resConfig as any).plugins = [
+          ...(((resConfig as any).plugins as Plugin[] | undefined) ?? []),
+          ...plugins,
         ];
       }
     }
+  }
+
+  // Startup validation (epic #384 phase 6): "import" opted in without an
+  // import plugin installed fails composition, not the first request.
+  for (const resourceApp of Object.values(resources)) {
+    const resConfig = (resourceApp as any)[RESOURCE_CONFIG];
+    if (resConfig) assertImportPluginInstalled(resConfig, plugins);
   }
 
   const apiConfig = { resources, version };

@@ -7,6 +7,8 @@ import {
   buildTsvectorCondition,
 } from "../search/engine.js";
 import { parseLimit, parsePage } from "./pagination.js";
+import { deniedReadFields } from "../policy/access/field.js";
+import { resolveTrashedAccess } from "./trashed.js";
 import { fromBase64Url, toBase64Url } from "./cursor.js";
 
 /**
@@ -48,8 +50,15 @@ export async function listResources(deps: ListDeps, c: any) {
   await checkAccess(appContext, "list");
 
   const tenancy = await resolveTenancyContext(c, appContext, adapter);
+  // Trash view: ?trashed=true lists only soft-deleted records, and only
+  // for callers passing the restore permission check.
+  const trashedOnly = await resolveTrashedAccess(config, c, appContext, checkAccess as any);
+  const deniedFields = await deniedReadFields(config, globalConfig, appContext);
+  const searchFields = ((config.search?.fields || []) as string[]).filter((f) => !deniedFields.has(f));
 
-  const cacheKey = getCacheKey(c, "list", undefined, appContext, tenancy.tenantVal, tenancy.isBypassed);
+  // Trashed reads bypass the response cache: permission to see trash can
+  // be revoked while a cached trash view would still be fresh.
+  const cacheKey = trashedOnly ? null : getCacheKey(c, "list", undefined, appContext, tenancy.tenantVal, tenancy.isBypassed);
   if (cacheKey) {
     const cached = await globalConfig!.cache!.get(cacheKey);
     if (cached) return c.json(cached);
@@ -113,6 +122,9 @@ export async function listResources(deps: ListDeps, c: any) {
   const cursorCol = config.pagination?.cursorColumn;
   const sortField: string = queryParams.sort || defaultSortConfig?.field || cursorCol || "id";
   const sortDirection: "asc" | "desc" = queryParams.order?.toLowerCase() === "asc" ? "asc" : (defaultSortConfig?.direction ?? "desc");
+  if (queryParams.sort && deniedFields.has(queryParams.sort)) {
+    throw new ApiError(403, "FIELD_FORBIDDEN", `Field '${queryParams.sort}' is not readable on resource '${config.name}'.`);
+  }
   const isComposite = sortField !== "id";
 
   let sqlOrderBy: any;
@@ -146,7 +158,7 @@ export async function listResources(deps: ListDeps, c: any) {
       const bm25Expr = buildFts5OrderExpression(
         config.search.virtualTable.tableName,
         config.search.virtualTable.weights,
-        (config.search.fields || []) as string[],
+        searchFields,
         sanitizedQ, cols.id, sqlTag
       );
       if (bm25Expr) sqlOrderBy = { raw: bm25Expr, direction: "asc" };
@@ -168,11 +180,11 @@ export async function listResources(deps: ListDeps, c: any) {
       if (sanitizedQ) {
         subqueries.push(buildFts5Subquery(
           config.search.virtualTable.tableName, sanitizedQ, config.search.virtualTable.weights,
-          (config.search.fields || []) as string[], sqlTag
+          searchFields, sqlTag
         ));
       }
     } else if (currentStrategy === "tsvector") {
-      const tsCondition = buildTsvectorCondition(config.search.tsvector, (config.search.fields || []) as string[], q, cols, sqlTag);
+      const tsCondition = buildTsvectorCondition(config.search.tsvector, searchFields, q, cols, sqlTag);
       const searchConds = [tsCondition];
       if (tenancy.tenantCondition) searchConds.push(tenancy.tenantCondition);
       const localSubquery = adapter.getDb()
@@ -180,8 +192,8 @@ export async function listResources(deps: ListDeps, c: any) {
         .from(config.table).where(ops.and(...searchConds));
       subqueries.push(localSubquery);
     } else {
-      if (config.search.fields && config.search.fields.length > 0) {
-        const searchConds = [ops.or(...config.search.fields.map((f: string) => ops.like(adapter.getColumn(config.table as any, f), `%${q}%`)))];
+      if (searchFields.length > 0) {
+        const searchConds = [ops.or(...searchFields.map((f: string) => ops.like(adapter.getColumn(config.table as any, f), `%${q}%`)))];
         if (tenancy.tenantCondition) searchConds.push(tenancy.tenantCondition);
         const localSubquery = adapter.getDb()
           .select({ id: adapter.getColumn(config.table as any, "id") })
@@ -228,10 +240,10 @@ export async function listResources(deps: ListDeps, c: any) {
   const buildBaseWhere = (forceLike = false) => {
     const subqueries = buildSearchSubqueries(forceLike);
     return (cols: any, ops: any) => {
-      const { and, eq, like, gt, gte, lt, lte, isNull, or } = ops;
+      const { and, eq, like, gt, gte, lt, lte, isNull, isNotNull, or } = ops;
       const conditions: any[] = [];
       if (tenancy.tenantCondition) conditions.push(tenancy.tenantCondition);
-      if (config.softDelete) conditions.push(isNull(cols[config.softDelete]));
+      if (config.softDelete) conditions.push(trashedOnly ? isNotNull(cols[config.softDelete]) : isNull(cols[config.softDelete]));
       if (config.scope) {
         const scoped = config.scope(cols, ops, appContext);
         if (scoped) conditions.push(scoped);
@@ -245,7 +257,7 @@ export async function listResources(deps: ListDeps, c: any) {
 
       const allowedFilters = config.filter?.allow || [];
       for (const [key, value] of Object.entries(queryParams)) {
-        if (["limit", "page", "q", "sort", "order", "cursor", "after", "before", "direction"].includes(key)) continue;
+        if (["limit", "page", "q", "sort", "order", "cursor", "after", "before", "direction", "trashed"].includes(key)) continue;
         if (value === "" || value == null) continue;
         const rangeMatch = key.match(/^(.+)__(gte|lte|gt|lt|like)$/);
         let field: string = key;
@@ -259,6 +271,7 @@ export async function listResources(deps: ListDeps, c: any) {
           else if (suffix === "lt") op = lt;
           else if (suffix === "like") op = like;
         }
+        if (deniedFields.has(field as string)) continue;
         if (allowedFilters.length > 0 && !allowedFilters.includes(field as string)) continue;
         if (cols[field]) {
           const finalValue = op === like ? `%${value}%` : value;

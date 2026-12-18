@@ -221,10 +221,14 @@ export function chunkArray<T>(items: T[], chunkSize: number): T[][] {
 }
 
 export interface ImportChunkResult {
+  /** Counts from the single-route import report (epic #384 phase 6). */
+  created?: number;
+  updated?: number;
+  unchanged?: number;
   creates?: unknown[];
   updates?: unknown[];
-  unchanged?: unknown[];
-  errors?: Array<{ index: number; error: unknown }>;
+  unchangedRows?: unknown[];
+  errors?: Array<{ index: number; error?: unknown; code?: string; message?: string }>;
 }
 
 export interface ImportInChunksProgress {
@@ -275,9 +279,9 @@ export async function importInChunks<T = unknown>(
     const startIndex = c * chunkSize;
     const res = await onChunk(chunk, c, chunks.length);
 
-    const chunkCreates = res.creates?.length ?? 0;
-    const chunkUpdates = res.updates?.length ?? 0;
-    const chunkUnchanged = res.unchanged?.length ?? 0;
+    const chunkCreates = res.created ?? res.creates?.length ?? 0;
+    const chunkUpdates = res.updated ?? res.updates?.length ?? 0;
+    const chunkUnchanged = res.unchanged ?? res.unchangedRows?.length ?? 0;
 
     summary.totalCreated += chunkCreates;
     summary.totalUpdated += chunkUpdates;
@@ -287,7 +291,7 @@ export async function importInChunks<T = unknown>(
       for (const err of res.errors) {
         summary.errors.push({
           index: startIndex + err.index,
-          error: err.error,
+          error: err.error ?? err.message ?? err.code,
         });
       }
     }

@@ -1,0 +1,319 @@
+/**
+ * The public plugin contract (epic #384 phase 7).
+ *
+ * Optional packages — first-party (@honocube/audit, @honocube/webhooks, …)
+ * and third-party alike — implement `Plugin` and are passed to
+ * `createApp({ plugins: [...] })`. The kernel owns no plugin state or schema;
+ * plugins bring their own storage through ports.
+ *
+ * Trust model, stated plainly: plugins are in-process trusted code. There is
+ * no sandbox. Declared capabilities exist for correctness and auditability,
+ * not isolation — install only plugins you trust.
+ *
+ * This module has zero runtime dependencies, so the request/app surfaces are
+ * structural types rather than Hono imports. A real Hono `Context`/`Hono`
+ * instance satisfies them.
+ */
+
+import type { AuditEntry } from "./audit.js";
+import type { OutboxRecord } from "./outbox.js";
+import type { RealtimeEvent } from "./realtime.js";
+
+/** The plugin API version this release of the kernel speaks. */
+export const PLUGIN_API_VERSION = 1 as const;
+export type PluginApiVersion = typeof PLUGIN_API_VERSION;
+
+/**
+ * Minimal structural view of the request context a plugin route handler
+ * receives. The real object is a Hono `Context` with global middleware and
+ * the resolved `appContext` already applied.
+ */
+export interface PluginRequestContext<AppContext = unknown> {
+  req: {
+    method: string;
+    path: string;
+    url: string;
+    query(name: string): string | undefined;
+    param(name: string): string | undefined;
+    header(name: string): string | undefined;
+    json(): Promise<unknown>;
+    text(): Promise<string>;
+  };
+  get(key: "appContext"): AppContext | undefined;
+  get(key: string): unknown;
+  set(key: string, value: unknown): void;
+  json(body: unknown, status?: number): Response | Promise<Response>;
+  text(body: string, status?: number): Response | Promise<Response>;
+  html(body: string, status?: number): Response | Promise<Response>;
+}
+
+/** A plugin route handler. Returning a `Response` ends the request. */
+export type PluginRouteHandler<AppContext = unknown> = (
+  c: PluginRequestContext<AppContext>
+) => Response | Promise<Response>;
+
+/** Middleware shape used by the shared plugin route guard. */
+export type PluginMiddleware<AppContext = unknown> = (
+  c: PluginRequestContext<AppContext>,
+  next: () => Promise<void>
+) => Response | void | Promise<Response | void>;
+
+/**
+ * The guarded app surface a plugin mounts routes on. Every route registered
+ * here runs the app's global middleware, context resolution, and the
+ * plugin's declared authorization (fail-closed) before its handler.
+ */
+export interface PluginApp<AppContext = unknown> {
+  get(path: string, ...handlers: PluginRouteHandler<AppContext>[]): unknown;
+  post(path: string, ...handlers: PluginRouteHandler<AppContext>[]): unknown;
+  put(path: string, ...handlers: PluginRouteHandler<AppContext>[]): unknown;
+  patch(path: string, ...handlers: PluginRouteHandler<AppContext>[]): unknown;
+  delete(path: string, ...handlers: PluginRouteHandler<AppContext>[]): unknown;
+  all(path: string, ...handlers: PluginRouteHandler<AppContext>[]): unknown;
+  use(path: string, ...handlers: PluginMiddleware<AppContext>[]): unknown;
+}
+
+/** Typed view of the app's realtime event bus, when enabled. */
+export interface PluginEventBus {
+  publish(event: RealtimeEvent): void;
+  subscribe(
+    filter: string | { resource?: string; tenantId?: string | number | null },
+    handler: (event: RealtimeEvent) => void
+  ): () => void;
+}
+
+/**
+ * Public metadata about a registered resource. Deliberately names only —
+ * backend internals (tables, columns, policy) are not exposed to plugins,
+ * consistent with the no-`/meta` decision.
+ */
+export interface PluginResourceInfo {
+  /** Resource name as declared in `defineResource({ name })`. */
+  name: string;
+  /** Mount path key used in `defineApi({ <path>: resource })`. */
+  path: string;
+}
+
+/**
+ * Opaque handle to the mutation transaction a sink runs inside. Plugins may
+ * pass it to their own store port; they cannot inspect kernel internals.
+ */
+export interface PluginTransaction {
+  readonly __honocubePluginTransaction?: unique symbol;
+}
+
+/** Context supplied to a plugin once, at app assembly. */
+export interface PluginContext<AppContext = unknown> {
+  /** Guarded app the plugin mounts its routes on. */
+  app: PluginApp<AppContext>;
+  /** The app's realtime event bus, when enabled. */
+  eventBus?: PluginEventBus;
+  /** Read-only registry of composed resources (names/paths only). */
+  resources: Readonly<Record<string, PluginResourceInfo>>;
+  /**
+   * Enqueue behavior to run after the given transaction commits. Used by
+   * transactional plugin work (e.g. webhook delivery after outbox write).
+   */
+  afterCommit(
+    tx: PluginTransaction,
+    handler: () => void | Promise<void>
+  ): void;
+}
+
+/** One route prefix a plugin declares ownership of. */
+export interface PluginRouteCapability {
+  /** Absolute path prefix, e.g. "/audit-logs". Collisions fail startup. */
+  prefix: string;
+}
+
+/**
+ * What a plugin declares it uses. Validated at startup: a seam implemented
+ * but not declared (or a route prefix colliding with another plugin's)
+ * fails composition instead of surprising the operator at runtime.
+ */
+export interface PluginCapabilities {
+  /** Route prefixes this plugin mounts. */
+  routes?: readonly PluginRouteCapability[];
+  /** Implements `auditSink`. */
+  auditSink?: boolean;
+  /** Implements `outboxSink` and/or `afterCommit`. */
+  outboxSink?: boolean;
+  /** Implements `validateWrite`. */
+  validateWrite?: boolean;
+  /** Subscribes to the realtime event bus in `register`. */
+  events?: boolean;
+}
+
+/**
+ * Authorization for a plugin's routes. Fail-closed: without `authorize`
+ * and without explicit `public: true`, every plugin route answers 403.
+ */
+export interface PluginAuthorization<AppContext = unknown> {
+  authorize?: (
+    c: PluginRequestContext<AppContext>,
+    appContext: AppContext
+  ) => boolean | Promise<boolean>;
+  /** Explicitly serve plugin routes without authorization. Default false. */
+  public?: boolean;
+  /** Human-readable denial message. */
+  message?: string;
+}
+
+/** Options every first-party plugin factory accepts for its routes. */
+export type PluginRouteOptions<AppContext = unknown> =
+  PluginAuthorization<AppContext>;
+
+/**
+ * The shared fail-closed plugin route guard. The kernel applies it to every
+ * route a plugin registers; it is also exported for plugins that mount
+ * routes through other surfaces. Returns a denial `Response`, or `null`
+ * when the request may proceed.
+ */
+export function createPluginRouteGuard<AppContext = unknown>(
+  authorization: PluginAuthorization<AppContext> | undefined,
+  pluginName: string
+): (
+  c: PluginRequestContext<AppContext>
+) => Promise<Response | null> {
+  return async (c) => {
+    const message =
+      authorization?.message ??
+      `Unauthorized to manage ${pluginName}.`;
+    if (!authorization?.authorize) {
+      // No authorize hook: only explicit public access may proceed.
+      return authorization?.public === true
+        ? null
+        : c.json({ error: message }, 403);
+    }
+    const appContext = (c.get("appContext") ?? {}) as AppContext;
+    const ok = await authorization.authorize(c, appContext);
+    return ok ? null : c.json({ error: message }, 403);
+  };
+}
+
+/**
+ * Marker the kernel sets on the guarded app surface it hands to plugins.
+ * `guardPluginApp` checks it so routes are never guarded twice.
+ */
+export const PLUGIN_GUARDED_APP: unique symbol = Symbol.for(
+  "honocube.pluginGuardedApp"
+) as never;
+
+/**
+ * Wraps an app surface so every route registered through it runs the
+ * shared fail-closed guard first. The kernel already hands plugins a
+ * guarded app; first-party factories call this so direct registration
+ * (tests, custom hosts) fails closed too. No-op on a kernel-guarded app.
+ */
+export function guardPluginApp<AppContext = unknown>(
+  app: PluginApp<AppContext>,
+  authorization: PluginAuthorization<AppContext> | undefined,
+  pluginName: string
+): PluginApp<AppContext> {
+  const marked = app as PluginApp<AppContext> & Record<symbol, unknown>;
+  if (marked[PLUGIN_GUARDED_APP]) return app;
+  const guard = createPluginRouteGuard(authorization, pluginName);
+  const guardMiddleware: PluginMiddleware<AppContext> = async (c, next) => {
+    const denied = await guard(c);
+    if (denied) return denied;
+    await next();
+  };
+  const wrapped: Record<string | symbol, unknown> = Object.create(app);
+  for (const method of ["get", "post", "put", "patch", "delete", "all", "use"] as const) {
+    const original = app[method].bind(app) as (
+      path: string,
+      ...handlers: unknown[]
+    ) => unknown;
+    wrapped[method] = (path: string, ...handlers: unknown[]) =>
+      handlers.length > 0
+        ? original(path, guardMiddleware, ...handlers)
+        : original(path, ...handlers);
+  }
+  wrapped[PLUGIN_GUARDED_APP] = true;
+  return wrapped as unknown as PluginApp<AppContext>;
+}
+
+/** A Honocube plugin. */
+export interface Plugin<AppContext = unknown> {
+  /** Unique plugin id ("audit", "webhooks", …). Duplicates fail startup. */
+  name: string;
+  /** Plugin's own version, for diagnostics. */
+  version?: string;
+  /**
+   * Plugin API version this plugin was written against. Must equal
+   * `PLUGIN_API_VERSION`; a mismatch fails startup with a clear error.
+   */
+  apiVersion: PluginApiVersion;
+  /** Declared seams and route prefixes, validated at startup. */
+  capabilities?: PluginCapabilities;
+  /**
+   * Permission strings this plugin's routes conceptually require, declared
+   * for auditability (enforcement is the `authorization.authorize` hook).
+   */
+  permissions?: readonly string[];
+  /** Route authorization. Omitted = fail-closed (403) unless public. */
+  authorization?: PluginAuthorization<AppContext>;
+  /** Called once at app assembly — mount routes here (synchronous). */
+  register(ctx: PluginContext<AppContext>): void;
+  /**
+   * Kernel audit seam: receives the entries the kernel builds on mutations
+   * (diffs included). Implementations persist through their own store port.
+   */
+  auditSink?(entry: AuditEntry): void | Promise<void>;
+  /**
+   * Kernel outbox seam (RFC 0002 §3.4): receives outbox records inside the
+   * mutation transaction. Implementations persist through their own store
+   * port and deliver after commit.
+   */
+  outboxSink?(
+    entry: OutboxRecord,
+    tx: PluginTransaction,
+    c: PluginRequestContext<AppContext>,
+    appContext: AppContext
+  ): void | Promise<void>;
+  /** Mutation commit phase: runs after the resource transaction commits. */
+  afterCommit?(
+    entry: OutboxRecord,
+    c: PluginRequestContext<AppContext>,
+    appContext: AppContext
+  ): void | Promise<void>;
+  /**
+   * Kernel write-validation seam: runs on create/update payloads before the
+   * write. Returning `{ valid: false }` rejects the request with 422
+   * (e.g. @honocube/custom-fields validating runtime field definitions).
+   */
+  validateWrite?(
+    data: Record<string, unknown>,
+    ctx: { resource: string; action: string }
+  ):
+    | { valid: boolean; errors?: Record<string, string> }
+    | Promise<{ valid: boolean; errors?: Record<string, string> }>;
+}
+
+/**
+ * Identity helper for plugin authors: full type checking of the plugin
+ * object at the definition site, no runtime cost.
+ */
+export function definePlugin<AppContext = unknown>(
+  plugin: Plugin<AppContext>
+): Plugin<AppContext> {
+  return plugin;
+}
+
+/**
+ * Internal-only extension implemented by first-party kernel-adjacent
+ * packages (currently @honocube/import). NOT part of the public plugin
+ * contract: the import executor receives kernel-owned internals (adapter,
+ * write pipeline, tenancy) that third-party plugins must not depend on.
+ * The context is intentionally opaque (`unknown`-typed) here; the kernel
+ * and the implementing package agree on its shape internally.
+ */
+export interface InternalPlugin<AppContext = unknown>
+  extends Plugin<AppContext> {
+  importExecutor?(ctx: InternalImportContext): Promise<unknown>;
+}
+
+/** Opaque kernel-owned context handed to the internal import executor. */
+export interface InternalImportContext {
+  readonly __honocubeInternalImportContext?: unique symbol;
+}

@@ -29,7 +29,7 @@ export const usersResource = defineResource({
 | `name` | `string` | The unique name for the resource (used in URLs). |
 | `table` | `AnyTable` | The Drizzle table object. |
 | `validator` | `StandardSchema \| { create: StandardSchema, update: StandardSchema }` | Schema(s) for validating incoming data. Any [Standard Schema](https://standardschema.dev) validator works — Zod, Valibot, ArkType. |
-| `methods` | `ResourceMethodName[]` | Which operations to enable. Default: `list/detail/create/update/delete`. Opt-in: `batch-update`, `batch-delete`, `toggle`, `batch-toggle`, `aggregate`, `import-preview`, `import-execute`, `import-template`. Nothing mounts from config presence alone; unknown names throw. |
+| `methods` | `ResourceMethodName[]` | Which operations to enable. Default: `list/detail/create/update/delete`. Opt-in: `transition`, `batch-create`, `batch-update`, `batch-delete`, `batch-transition`, `aggregate`, `import`, `restore` (transition routes also require a `workflow` config, `import` an `import` config plus the import plugin, `restore` a `softDelete` config). Nothing mounts from config presence alone; unknown names throw. |
 | `middleware` | `MiddlewareHandler[]` | Hono middleware specific to this resource. |
 | `permissions` | `Record<string, string>` | Declarative permission strings for each action. |
 | `softDelete` | `string` | The column name used for soft deletion. |
@@ -57,7 +57,59 @@ When you define a resource, Honocube automatically generates the following Hono 
 - `DELETE /:id` - Delete a record (or soft-delete if configured).
 - `PUT /:id` - Documented alias of `PATCH /:id` (partial update), registered in the method registry until its removal.
 
-All other operations are explicit opt-ins via `methods` — batch, toggle, aggregate, and import routes never mount by default or from config presence alone.
+All other operations are explicit opt-ins via `methods` — batch, aggregate, and import routes never mount by default or from config presence alone.
+
+## One write pipeline for every mutation
+
+Create, update, delete, batch-update, batch-delete, import rows and
+sync-downstream all run the same sequence: per-record
+authorization, field-level write policy, workflow state/locks, hooks,
+validation, then **re-sanitization** of whatever the hook/validator
+produced (field policy, tenant, workflow status), the write itself, and
+audit/outbox/search/event/cache effects. No surface can skip a step
+another surface enforces.
+
+Consequences worth knowing:
+
+- **Batch writes are atomic.** Any missing, out-of-scope, unauthorized or
+  workflow-locked id fails the whole batch and nothing is written. There
+  are no silent skips; counts, audit and outbox entries cover only rows
+  actually written (one entry per record, `metadata.source: "batch"`).
+- **Workflow status is never set directly.** `PATCH`, batch-update and
+  import payloads that try to change status are rejected (import: as a
+  row error); creates always start in the workflow's initial state.
+  Transitions run through `POST /:id/transition { action, reason?,
+  expectedState? }` or `POST /batch-transition { ids, action }`
+  (opt-in, workflow required) with compare-and-swap on the current
+  state. Detail responses carry server-computed `allowedActions`.
+- **Import is one route**: `POST /import { rows, dryRun?, mode? }`
+  (opt-in, JSON only — CSV parsing is the client's job; requires
+  `createImportPlugin()` installed, otherwise composing the API throws
+  at startup). Each row succeeds or fails independently; the report is
+  `{ created, updated, unchanged, errors: [{ index, code, message }] }`
+  plus the row payloads behind the counts. `dryRun: true` is the
+  preview — full validation, no writes, hooks, audit, or naming-series
+  consumption, under the same `import` permission. `mode` is `upsert`
+  by default; `create-only` / `update-only` only when the server allows
+  them via `import.modes`. Duplicate lookup keys in one payload are row
+  errors (first row wins). Rows are capped by
+  `import.maxRowsPerRequest` (default 100) — chunk larger imports.
+- **Restore**: with `softDelete` configured and `"restore"` opted in,
+  `POST /:id/restore` resurrects a trashed record under its own
+  `restore` permission (no child cascade). A unique value reused while
+  trashed answers `409 UNIQUE_CONFLICT`. `GET /?trashed=true` (trash
+  bin) and `GET /:id?trashed=true` reveal trashed records only to
+  callers passing the `restore` check; everyone else sees the live
+  view as usual.
+- Audit/outbox actions reuse `create`/`update`/`delete` (and
+  `transition` / `restore`); the originating surface is in `metadata.source` /
+  payload `source` (`single`, `batch`, `import`, `sync`).
+- **Batch family**: `POST /batch-create { items }`,
+  `PATCH /batch-update` as `{ ids, data }` or per-row
+  `{ items: [{ id, data }] }`, `POST /batch-delete { ids }`,
+  `POST /batch-transition { ids, action }` — all opt-in, atomic, and
+  bounded by `maxBatchSize` (default 100, `400 BATCH_TOO_LARGE` beyond
+  it). `Idempotency-Key` works on batch routes like every write route.
 
 ## Custom Validators
 

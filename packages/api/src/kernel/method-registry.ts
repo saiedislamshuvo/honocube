@@ -14,9 +14,9 @@
  * - `default`     — mounted unless `methods` is given without it.
  * - `opt-in`      — mounted only when listed in `methods`.
  * - `alias`       — documented exception that rides along with another
- *                   method (PUT with update, /stats with aggregate). Both
- *                   aliases are slated for removal in later PRs; until then
- *                   they are registered here so the surface stays honest.
+ *                   method (PUT with update). It is slated for removal in a
+ *                   later PR; until then it is registered here so the
+ *                   surface stays honest.
  * - `conditional` — mounted by config/global state, not by `methods`
  *                   (realtime events, sync-downstream, slug routes). Their
  *                   gating design is a pending decision; they are registered
@@ -37,7 +37,7 @@ export interface ResourceMethodDefinition {
   /** For `alias` entries: the method whose enablement mounts this route. */
   aliasOf?: string;
   /** Config key that must also be present for the route to mount. */
-  requiresConfig?: "import";
+  requiresConfig?: "import" | "workflow" | "softDelete";
   /** Short human summary used by OpenAPI generation. */
   summary: string;
 }
@@ -51,19 +51,14 @@ export const RESOURCE_METHOD_REGISTRY = [
   // Registered so the mounted surface is honest; removal is a later PR.
   { name: "update-put", httpMethod: "PUT", path: "/:id", gating: "alias", aliasOf: "update", summary: "Update record (PUT alias of PATCH)" },
   { name: "delete", httpMethod: "DELETE", path: "/:id", gating: "default", summary: "Delete record" },
+  { name: "transition", httpMethod: "POST", path: "/:id/transition", gating: "opt-in", requiresConfig: "workflow", summary: "Execute workflow transition" },
+  { name: "batch-create", httpMethod: "POST", path: "/batch-create", gating: "opt-in", summary: "Batch create records" },
   { name: "batch-update", httpMethod: "PATCH", path: "/batch-update", gating: "opt-in", summary: "Batch update records" },
   { name: "batch-delete", httpMethod: "POST", path: "/batch-delete", gating: "opt-in", summary: "Batch delete records" },
-  // Toggle is explicit opt-in until its removal PR lands; it no longer
-  // auto-mounts with update/batch-update.
-  { name: "toggle", httpMethod: "POST", path: "/:id/toggle/:field", gating: "opt-in", summary: "Toggle a boolean field" },
-  { name: "batch-toggle", httpMethod: "POST", path: "/batch-toggle", gating: "opt-in", summary: "Batch toggle a boolean field" },
+  { name: "batch-transition", httpMethod: "POST", path: "/batch-transition", gating: "opt-in", requiresConfig: "workflow", summary: "Batch workflow transition" },
   { name: "aggregate", httpMethod: "GET", path: "/aggregate", gating: "opt-in", summary: "Query aggregations" },
-  // Documented exception: /stats is a duplicate alias of /aggregate.
-  // Registered so the mounted surface is honest; removal is a later PR.
-  { name: "stats", httpMethod: "GET", path: "/stats", gating: "alias", aliasOf: "aggregate", summary: "Query aggregations (/stats alias of /aggregate)" },
-  { name: "import-preview", httpMethod: "POST", path: "/import/preview", gating: "opt-in", requiresConfig: "import", summary: "Preview import rows" },
-  { name: "import-execute", httpMethod: "POST", path: "/import/execute", gating: "opt-in", requiresConfig: "import", summary: "Execute import rows" },
-  { name: "import-template", httpMethod: "GET", path: "/import/template", gating: "opt-in", requiresConfig: "import", summary: "Download import template" },
+  { name: "import", httpMethod: "POST", path: "/import", gating: "opt-in", requiresConfig: "import", summary: "Import rows (dryRun for preview)" },
+  { name: "restore", httpMethod: "POST", path: "/:id/restore", gating: "opt-in", requiresConfig: "softDelete", summary: "Restore soft-deleted record" },
   // Conditional/internal: gating design pending (SSE consolidation, slug
   // redesign, sync-downstream opt-in). Registered for contract honesty;
   // these names are NOT accepted in `methods`.
@@ -128,7 +123,7 @@ export function getMethodDefinition(
  */
 export function enabledOperations(
   methods: ReadonlySet<ResourceMethodName>,
-  config?: { import?: unknown; aggregate?: unknown }
+  config?: { import?: unknown; aggregate?: unknown; workflow?: unknown; softDelete?: unknown }
 ): ResourceMethodDefinitionEntry[] {
   return RESOURCE_METHOD_REGISTRY.filter((entry) => {
     const def = entry as ResourceMethodDefinition;
@@ -136,9 +131,11 @@ export function enabledOperations(
     const owner = def.gating === "alias" ? def.aliasOf! : def.name;
     if (!methods.has(owner as ResourceMethodName)) return false;
     if (def.requiresConfig === "import" && !config?.import) return false;
+    if (def.requiresConfig === "workflow" && !config?.workflow) return false;
+    if (def.requiresConfig === "softDelete" && !config?.softDelete) return false;
     // Explicit aggregate disable wins over method selection.
     if (
-      def.name === "aggregate" || def.name === "stats"
+      def.name === "aggregate"
     ) {
       const agg = config?.aggregate as { enabled?: boolean } | boolean | undefined;
       if (typeof agg === "object" && agg !== null && agg.enabled === false) return false;

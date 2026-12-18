@@ -6,6 +6,7 @@ import { defineResourceRouter } from "../kernel/resource.js";
 import { createMemoryRateLimitStore } from "../utils/rate-limit.js";
 import { createMemoryIdempotencyStorage } from "../utils/idempotency.js";
 import { DEFAULT_STRATEGY as DEFAULT_STRATEGY_IMPL } from "../data/execution.js";
+import { validatePlugins } from "../plugin/validate.js";
 
 /**
  * Creates the resource framework with global configuration. Defaults for log
@@ -24,6 +25,7 @@ export function createApp<Env extends Record<string, unknown> = Record<string, u
   // Copy the config so the caller's object is never mutated. The defaults are
   // applied to the copy, not written back into the object the caller holds.
   const appConfig: AppConfig<Env, AppContext> = { ...globalConfig };
+  if (appConfig.plugins) appConfig.plugins = validatePlugins(appConfig.plugins);
 
   if (appConfig.rateLimit && !appConfig.rateLimit.store) {
     appConfig.rateLimit = {
@@ -84,13 +86,13 @@ export function createApp<Env extends Record<string, unknown> = Record<string, u
         if (!(finalOpts as any).eventBus && appConfig.eventBus) {
           (finalOpts as any).eventBus = appConfig.eventBus;
         }
-        if (!(finalOpts as any).features && appConfig.features) {
-          (finalOpts as any).features = appConfig.features;
+        if (!(finalOpts as any).plugins && appConfig.plugins) {
+          (finalOpts as any).plugins = appConfig.plugins;
         }
       } else if (!versionOrOptions) {
         finalOpts = {
           eventBus: appConfig.eventBus,
-          features: appConfig.features,
+          plugins: appConfig.plugins,
         } as any as V;
       }
       return buildApi(resources, finalOpts, appConfig, symbols) as ApiApp<Env, TResources, ExtractVersion<V>>;

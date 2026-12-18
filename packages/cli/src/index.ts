@@ -1,6 +1,6 @@
 /**
  * @honocube/cli — `honocube generate`: emit the checked-in schema DDL for a
- * feature package (RFC 0002 §8.1, RFC 0003 Phase 6.6).
+ * plugin package (RFC 0002 §8.1, RFC 0003 Phase 6.6).
  *
  * The schema factories (`declareXTable`) are the single column contract; each
  * package checks in generated SQL under `schema/<dialect>.sql`. This CLI
@@ -9,7 +9,7 @@
  * the documented follow-up — v1 emits exactly what the packages ship.
  *
  * Usage:
- *   honocube generate <feature> [--dialect sqlite|postgres|mysql] [--out dir]
+ *   honocube generate <plugin> [--dialect sqlite|postgres|mysql] [--out dir]
  *   honocube generate --list
  */
 
@@ -23,14 +23,14 @@ export interface GenerateOptions {
 }
 
 export interface GenerateResult {
-  feature: string;
+  plugin: string;
   dialect: string;
   files: Array<{ from: string; to: string; sql: string }>;
   factoryImport: string;
 }
 
-/** feature name -> owning package + the Drizzle factory entry path. */
-export const FEATURE_PACKAGES: Record<
+/** plugin name -> owning package + the Drizzle factory entry path. */
+export const PLUGIN_PACKAGES: Record<
   string,
   { pkg: string; factory: string; factoryName: string; tables: string }
 > = {
@@ -40,19 +40,18 @@ export const FEATURE_PACKAGES: Record<
   notifications: { pkg: "@honocube/notifications", factory: "@honocube/notifications/schema/sqlite", factoryName: "declareNotificationTable / declareNotificationRuleTable", tables: "notifications, notification_rules" },
   automation: { pkg: "@honocube/automation", factory: "@honocube/automation/schema/sqlite", factoryName: "declareAutomationRuleTable / declareAutomationRunTable", tables: "automation_rules, automation_runs" },
   media: { pkg: "@honocube/media", factory: "@honocube/media/schema/sqlite", factoryName: "declareMediaAssetTable", tables: "media_assets" },
-  import: { pkg: "@honocube/import", factory: "@honocube/import/schema/sqlite", factoryName: "declareImportJobTable", tables: "import_jobs" },
   email: { pkg: "@honocube/email", factory: "@honocube/email/schema/sqlite", factoryName: "declareEmailTemplateTable", tables: "email_templates" },
 };
 
-export function listFeatures(): string[] {
-  return Object.keys(FEATURE_PACKAGES);
+export function listPlugins(): string[] {
+  return Object.keys(PLUGIN_PACKAGES);
 }
 
-export function generate(feature: string, options: GenerateOptions = {}): GenerateResult {
-  const entry = FEATURE_PACKAGES[feature];
+export function generate(plugin: string, options: GenerateOptions = {}): GenerateResult {
+  const entry = PLUGIN_PACKAGES[plugin];
   if (!entry) {
     throw new Error(
-      `Unknown feature '${feature}'. Known features: ${listFeatures().join(", ")}. (currency and domains are in-memory catalogs — no tables.)`
+      `Unknown plugin '${plugin}'. Known plugins: ${listPlugins().join(", ")}. (currency, domains and import own no tables.)`
     );
   }
   const dialect = options.dialect ?? "sqlite";
@@ -77,11 +76,11 @@ export function generate(feature: string, options: GenerateOptions = {}): Genera
   const sql = readFileSync(sqlPath, "utf8");
   const outDir = options.out ?? "./db";
   mkdirSync(outDir, { recursive: true });
-  const to = join(outDir, `${dialect}-${feature}.sql`);
+  const to = join(outDir, `${dialect}-${plugin}.sql`);
   writeFileSync(to, sql);
 
   return {
-    feature,
+    plugin,
     dialect,
     files: [{ from: sqlPath, to, sql }],
     factoryImport: `${entry.factory.replace("/sqlite", `/${dialect}`)}
@@ -95,14 +94,14 @@ export function generate(feature: string, options: GenerateOptions = {}): Genera
 // ---------------------------------------------------------------------------
 
 function parseArgs(argv: string[]) {
-  const args = { feature: "", dialect: "sqlite", out: "./db", list: false };
+  const args = { plugin: "", dialect: "sqlite", out: "./db", list: false };
   const rest = argv.slice(2);
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i] ?? "";
     if (a === "--list") args.list = true;
     else if (a === "--dialect") args.dialect = rest[++i] ?? "sqlite";
     else if (a === "--out") args.out = rest[++i] ?? "./db";
-    else if (!a.startsWith("--") && !args.feature) args.feature = a;
+    else if (!a.startsWith("--") && !args.plugin) args.plugin = a;
   }
   return args;
 }
@@ -110,18 +109,18 @@ function parseArgs(argv: string[]) {
 export function main(argv: string[] = process.argv): number {
   const args = parseArgs(argv);
   if (args.list) {
-    for (const f of listFeatures()) {
-      const e = FEATURE_PACKAGES[f]!;
+    for (const f of listPlugins()) {
+      const e = PLUGIN_PACKAGES[f]!;
       console.log(`${f.padEnd(15)} ${e.pkg}  (${e.tables})`);
     }
     return 0;
   }
-  if (!args.feature) {
-    console.error("Usage: honocube generate <feature> [--dialect sqlite|postgres|mysql] [--out dir] | --list");
+  if (!args.plugin) {
+    console.error("Usage: honocube generate <plugin> [--dialect sqlite|postgres|mysql] [--out dir] | --list");
     return 1;
   }
   try {
-    const result = generate(args.feature, { dialect: args.dialect as any, out: args.out });
+    const result = generate(args.plugin, { dialect: args.dialect as any, out: args.out });
     for (const f of result.files) {
       console.log(`wrote ${f.to}`);
     }

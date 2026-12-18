@@ -4,20 +4,20 @@ import { drizzle } from "drizzle-orm/libsql";
 import { createApp } from "@honocube/api";
 import { createDrizzleMediaAssetStore } from "../src/drizzle.js";
 import { declareMediaAssetTable } from "../src/schema/sqlite.js";
-import { createMediaFeature } from "../src/feature.js";
+import { createMediaPlugin } from "../src/plugin.js";
 
 describe("Drizzle media store (issue #353)", () => {
-  it("persists asset metadata and generated ids across stores and feature routes", async () => {
+  it("persists asset metadata and generated ids across stores and plugin routes", async () => {
     const client = createClient({ url: ":memory:" });
     const db = drizzle(client);
     await client.execute(`CREATE TABLE media_assets (id TEXT PRIMARY KEY, filename TEXT NOT NULL, mime_type TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, url TEXT NOT NULL, path TEXT, checksum TEXT, record_id TEXT, collection TEXT, tenant_id TEXT, created_at TEXT, updated_at TEXT)`);
     const table = declareMediaAssetTable();
     const store = createDrizzleMediaAssetStore({ db, table });
-    const app = createApp({ adapter: {} as any, features: [createMediaFeature({ store })] });
+    const app = createApp({ adapter: {} as any, getContext: () => ({ tenantId: "tenant-a" }), plugins: [createMediaPlugin({ public: true, store })] } as any);
     const api = app.defineApi({});
     const created = await api.request("/media", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: "media-1", filename: "a.jpg", mimeType: "image/jpeg", size: 5, url: "/a.jpg", collection: "products", recordId: 3, tenantId: "tenant-a" }),
+      body: JSON.stringify({ id: "media-1", filename: "a.jpg", mimeType: "image/jpeg", size: 5, url: "/a.jpg", collection: "products", recordId: 3 }),
     });
     expect(created.status).toBe(201);
     expect((await (await api.request("/media/media-1")).json() as any).data.recordId).toBe("3");

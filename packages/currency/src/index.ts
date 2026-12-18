@@ -5,8 +5,8 @@
  * (RFC 0002 §3.1, RFC 0003 Phase 3.8.)
  */
 
-export { createCurrencyFeature } from "./feature.js";
-export type { CurrencyFeatureOptions } from "./feature.js";
+export { createCurrencyPlugin } from "./plugin.js";
+export type { CurrencyPluginOptions } from "./plugin.js";
 export { createCurrencyManager } from "./base-manager.js";
 export { createPersistentCurrencyManager } from "./manager.js";
 export type { CurrencyStore, ExchangeRateStore } from "./store.js";
@@ -31,6 +31,6 @@ export type {
   FxRatePort,
   CurrencyManagerConfig,
   CurrencyManager,
-  Feature,
-  FeatureContext,
+  Plugin,
+  PluginContext,
 } from "@honocube/contracts";

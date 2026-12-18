@@ -55,7 +55,7 @@ export interface NotificationRule {
   description?: string;
   enabled: boolean;
   resource: string; // e.g. "orders", "inventory", or "*"
-  event?: string; // e.g. "create", "update", "delete", "toggle", or "*"
+  event?: string; // e.g. "create", "update", "delete", or "*"
   conditions?: NotificationCondition[];
   matchAll?: boolean; // true = AND, false = OR (default true)
   template: NotificationTemplate;

@@ -2,14 +2,18 @@ import { ApiError } from "../utils/errors.js";
 import { evaluateFieldRule } from "../policy/access/field.js";
 
 /**
- * Synchronizes master data from a parent tenant to its subsidiary tenants.
- * Validates target subsidiaries, applies the configured match/overwrite
- * strategy, and reports real created/updated/skipped counts through the
- * resolved transaction and event seams.
+ * Synchronizes master data from a parent tenant to its subsidiary
+ * tenants through the shared write pipeline: each target row is a
+ * create/update unit with a tenant override, so FLAC, workflow locks,
+ * tenant stamping, audit (metadata.source = "sync"), outbox, search and
+ * cache invalidation apply exactly as on any other write. Source rows
+ * are read-projected (FLAC read rules) and individually authorized
+ * before copying; workflow status, version and soft-delete state are
+ * never copied across tenants.
  */
 export async function syncDownstreamResource(deps: any, c: any) {
   const { config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess,
-    resolveTenancyContext, runTransaction, emitEvent } = deps;
+    resolveTenancyContext, writePipeline, versionControl } = deps;
 
   const adapter = getAdapter(c);
   const appContext = await getContext(c);
@@ -39,24 +43,16 @@ export async function syncDownstreamResource(deps: any, c: any) {
   }
 
   if (!globalConfig?.tenancy?.hierarchy?.getSubsidiaryIds) {
-    // Without the authoritative subsidiary membership port, accepting arbitrary
-    // targetTenantIds would let any updater clone sensitive records into other
-    // organizations. Self-targeting is also a no-op: refuse rather than pretend.
     throw new ApiError(403, "DOWNSTREAM_SYNC_UNAUTHORIZED", "Downstream synchronization requires an authoritative subsidiary resolver.");
   }
-
-  // If hierarchy subsidiary resolver is configured, validate target tenants
-  if (globalConfig?.tenancy?.hierarchy?.getSubsidiaryIds) {
-    const allowedSubs = await globalConfig.tenancy.hierarchy.getSubsidiaryIds(tenancy.tenantVal, c, appContext);
-    const allowedSubStrings = new Set(allowedSubs.map(String));
-    for (const tid of targetTenantIds) {
-      if (!allowedSubStrings.has(String(tid))) {
-        throw new ApiError(403, "FORBIDDEN", `Target tenant '${tid}' is not a subsidiary of company '${tenancy.tenantVal}'.`);
-      }
+  const allowedSubs = await globalConfig.tenancy.hierarchy.getSubsidiaryIds(tenancy.tenantVal, c, appContext);
+  const allowedSubStrings = new Set(allowedSubs.map(String));
+  for (const tid of targetTenantIds) {
+    if (!allowedSubStrings.has(String(tid))) {
+      throw new ApiError(403, "FORBIDDEN", `Target tenant '${tid}' is not a subsidiary of company '${tenancy.tenantVal}'.`);
     }
   }
 
-  // 1. Fetch source records belonging strictly to current parent tenant
   const cols = adapter.getColumns(config.table as any) as any;
   const ops = adapter.getOperators();
   const tenantCol = cols[tenancy.tenantField];
@@ -77,8 +73,6 @@ export async function syncDownstreamResource(deps: any, c: any) {
     where: () => ops.and(...sourceConditions),
   });
 
-  // Each source row must independently be updatable before copying. Without
-  // this, a generic update permission becomes an unintended sync policy.
   for (const record of sourceRecords) {
     await checkAccess(appContext, "update", record);
     if (config.fields) {
@@ -92,88 +86,92 @@ export async function syncDownstreamResource(deps: any, c: any) {
   }
 
   if (sourceRecords.length === 0) {
-    return c.json({
-      success: true,
-      total: 0,
-      created: 0,
-      updated: 0,
-      skipped: 0,
-      targetTenantIds,
-    });
+    return c.json({ success: true, total: 0, created: 0, updated: 0, skipped: 0, targetTenantIds });
   }
 
-  let createdCount = 0;
-  let updatedCount = 0;
+  const matchCol = cols[matchField] ? matchField : (cols.name ? "name" : (cols.slug ? "slug" : "id"));
+  const units: any[] = [];
   let skippedCount = 0;
 
-  // 2. Execute synchronization across target subsidiary tenants
-  const matchCol = cols[matchField] ? matchField : (cols.name ? "name" : (cols.slug ? "slug" : "id"));
+  for (const targetId of targetTenantIds) {
+    for (const src of sourceRecords) {
+      let existing: any = null;
+      if (cols[matchCol] && src[matchCol] !== undefined && src[matchCol] !== null) {
+        existing = await adapter.findFirst(config.table, {
+          where: () => ops.and(
+            ops.eq(tenantCol, targetId),
+            ops.eq(cols[matchCol], src[matchCol])
+          ),
+        });
+      }
+      if (existing && strategy === "skip") {
+        skippedCount++;
+        continue;
+      }
 
-  await runTransaction(c, async (tx: any) => {
-    for (const targetId of targetTenantIds) {
-      for (const src of sourceRecords) {
-        // Check for existing record in target tenant by matchCol
-        let existing: any = null;
-        if (cols[matchCol] && src[matchCol] !== undefined && src[matchCol] !== null) {
-          existing = await tx.findFirst(config.table, {
-            where: () => ops.and(
-              ops.eq(tenantCol, targetId),
-              ops.eq(cols[matchCol], src[matchCol])
-            ),
-          });
-        }
+      const payload: Record<string, any> = { ...src };
+      delete payload.id;
+      delete payload.createdAt;
+      delete payload.updatedAt;
+      if (config.softDelete) delete payload[config.softDelete];
+      if (versionControl) delete payload[versionControl.field];
+      if (config.workflow) delete payload[config.workflow.field ?? "status"];
+      payload[tenancy.tenantField] = targetId;
 
-        if (existing) {
-          if (strategy === "skip") {
-            skippedCount++;
-            continue;
-          }
-          if (strategy === "overwrite") {
-            const updatePayload: Record<string, any> = { ...src };
-            delete updatePayload.id;
-            delete updatePayload.createdAt;
-            delete updatePayload.updatedAt;
-            updatePayload[tenancy.tenantField] = targetId;
-
-            await tx.update(
-              config.table,
-              existing.id,
-              updatePayload as any,
-              ops.eq(tenantCol, targetId)
-            );
-            updatedCount++;
-            continue;
-          }
-        }
-
-        // Create new record in target tenant
-        const insertPayload: Record<string, any> = { ...src };
-        delete insertPayload.id;
-        delete insertPayload.createdAt;
-        delete insertPayload.updatedAt;
-        insertPayload[tenancy.tenantField] = targetId;
-
-        await tx.insert(config.table, insertPayload as any);
-        createdCount++;
+      if (existing && strategy === "overwrite") {
+        units.push({
+          kind: "update",
+          source: "sync",
+          authorize: false, // source row authorized above
+          skipValidator: true, // already-validated master data
+          tenantOverride: targetId,
+          id: existing.id,
+          existing,
+          data: payload,
+          predicate: ops.and(ops.eq(cols.id, existing.id), ops.eq(tenantCol, targetId)),
+        });
+      } else {
+        units.push({
+          kind: "create",
+          source: "sync",
+          authorize: false,
+          skipValidator: true,
+          tenantOverride: targetId,
+          data: payload,
+        });
       }
     }
-  });
+  }
 
-  await emitEvent(appContext, "sync-downstream" as any, {
-    sourceTenantId: tenancy.tenantVal,
-    targetTenantIds,
-    total: sourceRecords.length,
-    created: createdCount,
-    updated: updatedCount,
-    skipped: skippedCount,
-  }, undefined, tenancy, c);
+  const { written } = await writePipeline.executeWrites(
+    { c, appContext, adapter, tenancy },
+    units,
+    {
+      event: (written: any[]) => ({
+        type: "sync-downstream",
+        data: {
+          sourceTenantId: tenancy.tenantVal,
+          targetTenantIds,
+          total: sourceRecords.length,
+          created: writtenCount(written, "create"),
+          updated: writtenCount(written, "update"),
+          skipped: skippedCount,
+        },
+        ids: undefined,
+      }),
+    }
+  );
 
   return c.json({
     success: true,
     total: sourceRecords.length,
-    created: createdCount,
-    updated: updatedCount,
+    created: writtenCount(written, "create"),
+    updated: writtenCount(written, "update"),
     skipped: skippedCount,
     targetTenantIds,
   });
+}
+
+function writtenCount(written: Array<{ unit: any }>, kind: string): number {
+  return written.filter(({ unit }) => unit.kind === kind).length;
 }

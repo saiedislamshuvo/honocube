@@ -17,13 +17,12 @@ describe("Global route request context (issue #284)", () => {
         },
       ],
     });
-    const resource = app.defineResource({
-      name: "posts",
+    const resource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string() }),
     });
     const api = app.defineApi({ posts: resource }, {
-      docs: { path: "/docs", specPath: "/openapi.json", title: "Test API" },
+      docs: { public: true, path: "/docs", specPath: "/openapi.json", title: "Test API" },
     });
 
     // Unauthenticated schema discovery is rejected.
@@ -39,12 +38,15 @@ describe("Global route request context (issue #284)", () => {
     expect((await api.request("/posts", { method: "GET", headers: { "X-API-Key": "secret-123" } })).status).toBe(200);
   });
 
-  it("gives feature authorize hooks the resolved app context", async () => {
+  it("gives plugin authorize hooks the resolved app context", async () => {
     const { adapter } = await createTestDb();
     let receivedAppContext: any = null;
 
-    const feature = {
-      name: "test-feature",
+    const plugin = {
+      name: "test-plugin",
+      apiVersion: 1,
+      capabilities: { routes: [{ prefix: "/admin/thing" }] },
+      authorization: { public: true },
       register(ctx: any) {
         ctx.app.get("/admin/thing", async (c: any) => {
           receivedAppContext = c.get?.("appContext");
@@ -56,10 +58,9 @@ describe("Global route request context (issue #284)", () => {
     const app = createApp({
       adapter,
       getContext: () => ({ userId: 42, role: "admin" }),
-      features: [feature as any],
+      plugins: [plugin as any],
     });
-    const resource = app.defineResource({
-      name: "posts",
+    const resource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string() }),
     });
@@ -70,12 +71,15 @@ describe("Global route request context (issue #284)", () => {
     expect(receivedAppContext).toMatchObject({ userId: 42, role: "admin" });
   });
 
-  it("runs app middleware and context before feature routes", async () => {
+  it("runs app middleware and context before plugin routes", async () => {
     const { adapter } = await createTestDb();
     let contextAtGuard: any = null;
 
-    const feature = {
-      name: "guarded-feature",
+    const plugin = {
+      name: "guarded-plugin",
+      apiVersion: 1,
+      capabilities: { routes: [{ prefix: "/admin/guarded" }] },
+      authorization: { public: true },
       options: undefined as any,
       register(ctx: any) {
         ctx.app.get("/admin/guarded", async (c: any) => {
@@ -96,20 +100,19 @@ describe("Global route request context (issue #284)", () => {
           await next();
         },
       ],
-      features: [feature as any],
+      plugins: [plugin as any],
     });
-    const resource = app.defineResource({
-      name: "posts",
+    const resource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string() }),
     });
     const api = app.defineApi({ posts: resource });
 
-    // Middleware rejects before the feature handler runs.
+    // Middleware rejects before the plugin handler runs.
     expect((await api.request("/admin/guarded")).status).toBe(401);
     expect(contextAtGuard).toBeNull();
 
-    // Middleware passes; the feature sees the resolved context.
+    // Middleware passes; the plugin sees the resolved context.
     expect((await api.request("/admin/guarded", { headers: { "X-Admin": "yes" } })).status).toBe(200);
     expect(contextAtGuard).toMatchObject({ userId: 7 });
   });

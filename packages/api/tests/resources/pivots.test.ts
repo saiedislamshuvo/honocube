@@ -19,8 +19,7 @@ describe("Pivot (Many-to-Many) Relations & Append Strategy", () => {
     const tag2: any = await adapter.insert(tags, { name: "TypeScript" });
     const tag3: any = await adapter.insert(tags, { name: "Architecture" });
 
-    const postsResource = defineResource({
-      name: "posts",
+    const postsResource = defineResource({ public: true, name: "posts",
       queryKey: "posts",
       table: posts,
       timestamps: true,
@@ -86,8 +85,7 @@ describe("Pivot (Many-to-Many) Relations & Append Strategy", () => {
     const { adapter } = await createTestDb();
     const { defineResource } = createApp({ adapter });
 
-    const postsResource = defineResource({
-      name: "posts",
+    const postsResource = defineResource({ public: true, name: "posts",
       table: posts,
       timestamps: true,
       validator: z.object({ title: z.string().optional() }),
@@ -145,8 +143,7 @@ describe("Pivot (Many-to-Many) Relations & Append Strategy", () => {
     const tag1: any = await adapter.insert(tags, { name: "Design" });
     const tag2: any = await adapter.insert(tags, { name: "CSS" });
 
-    const postsResource = app.defineResource({
-      name: "posts",
+    const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string().optional() }),
       relations: {

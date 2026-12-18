@@ -1,6 +1,6 @@
 # Honocube API and package extraction status
 
-**Updated:** 2026-12-09
+**Updated:** 2026-12-15
 
 This addendum records the current implementation state. RFCs 0001–0003 remain
 architectural intent, not a release date or a promise that every optional
@@ -19,7 +19,7 @@ Resource composition is now organized around the extracted modules below:
 | Module | Responsibility |
 |---|---|
 | `config/` | App defaults, metadata symbols and composition |
-| `plugin/` | Optional feature registration through shared middleware |
+| `plugin/` | Plugin registration, startup validation and shared fail-closed route guard |
 | `auth/` | Actor and permission boundaries |
 | `kernel/` | Universal resource operations and projection |
 | `policy/` | Role/permission, field and workflow enforcement |
@@ -35,6 +35,25 @@ Resource composition is now organized around the extracted modules below:
 the extracted modules, not moved into application-owned invoice, checkout or
 warehouse code.
 
+## Plugin contract — implemented (epic #384)
+
+The former "feature" seam is now the public **plugin** contract
+(`packages/contracts/src/plugin.ts`, plugin API version 1): typed
+`Plugin`/`PluginContext`/`definePlugin` with no `any` in public signatures,
+declared name/capabilities/permissions/route prefixes validated at startup
+(duplicates, prefix collisions, apiVersion mismatch and undeclared seams
+fail composition), and one shared fail-closed route guard applied by the
+kernel to every plugin route. All ten first-party packages are plugins
+(`create*Plugin`, registered via `createApp({ plugins })`); there are no
+deprecated `create*Feature` aliases. Plugins are in-process trusted code —
+no sandbox; capabilities are for correctness/audit, not isolation. The
+import executor remains an internal-only extension, not public contract.
+Epic #384 also landed: method registry as single source of truth,
+fail-closed access defaults, one shared write pipeline, removal of
+toggle/`/stats`/import template/import jobs, workflow transition endpoint
+and batch family, and a single `POST /import` route plus soft-delete
+restore. See `apps/docs/docs/guides/writing-plugins.md`.
+
 ## Optional packages — partial, not uniformly complete
 
 `@honocube/audit`, `@honocube/webhooks` and `@honocube/custom-fields` expose
@@ -49,7 +68,7 @@ production persistence.
 
 `@honocube/contracts` includes tests for schema-source exports, repository
 metadata and kernel/core dependency boundaries. Passing TypeScript builds and
-runtime regression tests do not certify every optional feature store for
+runtime regression tests do not certify every optional plugin store for
 production; only the delivered ports and tested adapters are supported.
 
 standalone experiments. The experimental in-repo `examples/crm` application was
@@ -62,7 +81,7 @@ executed and do not establish complete production-readiness.
 - Complete persistence stores and multi-dialect generated schemas for all
   optional packages that need them (this is not an API requirement).
 - Final domain/admin extraction and example applications built only from
-  kernel, ports and optional feature packages.
+  kernel, ports and optional plugin packages.
 - Document and verify this module and package status alongside CI parity.
 - Consumer storefront checkout, invoice, return and refund implementations.
   The separately maintained commerce scaffold still references an older API

@@ -1,10 +1,22 @@
 import { validateWith } from "../core/validation.js";
+import type { ResourceMethodName } from "./method-registry.js";
+
+/** Custom actions inherit the resource policy of the mapped operation. */
+const ACTION_METHOD_MAP: Record<string, ResourceMethodName> = {
+  get: "list",
+  post: "create",
+  put: "update",
+  patch: "update",
+  delete: "delete",
+};
 
 /**
  * Mounts consumer-declared custom actions. Adapter resolution happens before
  * any work (so a missing adapter is reported early), followed by the app's
- * rate limiting and the action's own Standard Schema validation before the
- * action handler runs. The consumer action owns its authorization.
+ * rate limiting, the same access check built-in methods run (fail-closed:
+ * no resource policy and no explicit `public: true` on the action or the
+ * resource means 403), and the action's own Standard Schema validation
+ * before the action handler runs.
  */
 export function mountCustomActions(app: any, deps: any) {
   const { config, globalConfig, getAdapter } = deps;
@@ -18,6 +30,11 @@ export function mountCustomActions(app: any, deps: any) {
       getAdapter(c);
       const appContext = (globalConfig?.getContext ? await globalConfig.getContext(c) : {});
       await deps.checkRateLimit(c, appContext);
+      await deps.checkAccess(appContext, ACTION_METHOD_MAP[action.method] ?? "list", undefined, {
+        public: action.public,
+        roles: action.roles,
+        permission: action.permission,
+      });
       let validatedData = undefined;
 
       if (action.validator) {

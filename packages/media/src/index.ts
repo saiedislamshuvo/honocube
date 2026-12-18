@@ -6,8 +6,8 @@
  * (RFC 0002 §3.1, RFC 0003 Phase 3.6.)
  */
 
-export { createMediaFeature } from "./feature.js";
-export type { MediaFeatureOptions } from "./feature.js";
+export { createMediaPlugin } from "./plugin.js";
+export type { MediaPluginOptions } from "./plugin.js";
 export { createMemoryMediaAssetStore } from "./store.js";
 export type { MediaAsset, MediaAssetStore } from "./store.js";
 export {
@@ -27,4 +27,4 @@ export type {
   BulkMediaMatchResult,
   BulkMediaIngestOptions,
 } from "./zip-ingest.js";
-export type { Feature, FeatureContext } from "@honocube/contracts";
+export type { Plugin, PluginContext } from "@honocube/contracts";

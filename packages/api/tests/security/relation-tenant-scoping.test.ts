@@ -21,8 +21,7 @@ describe("Relation tenant scoping and nested child writes (issue #282)", () => {
     await adapter.insert(posts, { title: "Post A", authorId: authorA.id, tenantId: "tenant-A" });
     await adapter.insert(posts, { title: "Post B", authorId: authorB.id, tenantId: "tenant-B" });
 
-    const resource = app.defineResource({
-      name: "posts",
+    const resource = app.defineResource({ public: true, name: "posts",
       queryKey: "posts",
       table: posts,
       validator: z.object({ title: z.string().optional() }),
@@ -66,8 +65,7 @@ describe("Relation tenant scoping and nested child writes (issue #282)", () => {
 
     const author: any = await adapter.insert(users, { name: "Author", email: "a@example.com", tenantId: "tenant-A" });
 
-    const resource = app.defineResource({
-      name: "users",
+    const resource = app.defineResource({ public: true, name: "users",
       queryKey: "users",
       table: users,
       validator: z.object({ name: z.string().optional() }),
@@ -109,8 +107,7 @@ describe("Relation tenant scoping and nested child writes (issue #282)", () => {
     const app = createApp({ adapter });
     const author: any = await adapter.insert(users, { name: "Author", email: "a@example.com" });
 
-    const resource = app.defineResource({
-      name: "users",
+    const resource = app.defineResource({ public: true, name: "users",
       queryKey: "users",
       table: users,
       validator: z.object({ name: z.string().optional() }),
@@ -154,8 +151,7 @@ describe("Relation tenant scoping and nested child writes (issue #282)", () => {
 
     const author: any = await adapter.insert(users, { name: "Author", email: "a@example.com", tenantId: "tenant-A" });
 
-    const resource = app.defineResource({
-      name: "users",
+    const resource = app.defineResource({ public: true, name: "users",
       queryKey: "users",
       table: users,
       validator: z.object({ name: z.string().optional() }),
@@ -193,8 +189,7 @@ describe("Relation tenant scoping and nested child writes (issue #282)", () => {
       getContext: () => ({ tenantId: "tenant-A" }),
       tenancy: { field: "tenantId", resolve: (_c: any, appContext: any) => appContext.tenantId },
     });
-    const resource = app.defineResource({
-      name: "users",
+    const resource = app.defineResource({ public: true, name: "users",
       table: users,
       validator: z.object({ name: z.string(), email: z.string() }),
       relations: {

@@ -18,7 +18,7 @@ export * from "./domains.js";
 export * from "./currency.js";
 export * from "./template.js";
 export * from "./notifications.js";
-export * from "./features.js";
+export * from "./plugin.js";
 export * from "./email.js";
 export * from "./charts.js";
 export * from "./scanner.js";

@@ -8,8 +8,7 @@ describe("Nested insert parent identity (issue #286)", () => {
     const { adapter } = await createTestDb();
     const { defineResource } = createApp({ adapter });
 
-    const resource = defineResource({
-      name: "posts",
+    const resource = defineResource({ public: true, name: "posts",
       queryKey: "posts",
       table: posts,
       validator: z.object({
@@ -72,8 +71,7 @@ describe("Nested insert parent identity (issue #286)", () => {
     const { adapter } = await createTestDb();
     const { defineResource } = createApp({ adapter });
 
-    const resource = defineResource({
-      name: "posts",
+    const resource = defineResource({ public: true, name: "posts",
       queryKey: "posts",
       table: posts,
       validator: z.object({

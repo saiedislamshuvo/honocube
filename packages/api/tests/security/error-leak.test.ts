@@ -8,8 +8,7 @@ describe("Unexpected HTTP errors stay internal (issue #324)", () => {
     const { adapter } = await createTestDb();
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
     const app = createApp({ adapter, logger });
-    const resource = app.defineResource({
-      name: "posts",
+    const resource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string() }),
       // afterFetch triggers an unexpected error with SQL/schema-like details.
@@ -37,8 +36,7 @@ describe("Unexpected HTTP errors stay internal (issue #324)", () => {
   it("preserves explicit not-found envelopes", async () => {
     const { adapter } = await createTestDb();
     const app = createApp({ adapter });
-    const resource = app.defineResource({
-      name: "posts",
+    const resource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string() }),
     });

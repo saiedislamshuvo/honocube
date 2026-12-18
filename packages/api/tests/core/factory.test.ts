@@ -37,8 +37,7 @@ describe("Core Factory & App Configuration", () => {
     const { adapter } = await createTestDb();
     const { defineResource } = createApp({ adapter });
 
-    const usersResource = defineResource({
-      name: "users",
+    const usersResource = defineResource({ public: true, name: "users",
       table: users,
       validator: z.object({
         name: z.string(),
@@ -75,8 +74,7 @@ describe("Core Factory & App Configuration", () => {
     const { adapter } = await createTestDb();
     const { defineResource } = createApp({ adapter });
 
-    const resource = defineResource({
-      name: "users",
+    const resource = defineResource({ public: true, name: "users",
       table: users,
       validator: z.object({
         name: z.string(),
@@ -121,8 +119,7 @@ describe("Core Factory & App Configuration", () => {
     const { adapter } = await createTestDb();
     const { defineResource } = createApp({ adapter });
 
-    const resource = defineResource({
-      name: "users",
+    const resource = defineResource({ public: true, name: "users",
       table: users,
       validator: z.object({
         name: z.string(),
@@ -164,8 +161,7 @@ describe("Core Factory & App Configuration", () => {
     const app = createApp({ adapter });
 
     // 1. app.defineApi
-    const dummyResource = app.defineResource({
-      name: "users",
+    const dummyResource = app.defineResource({ public: true, name: "users",
       table: users,
       validator: z.object({ name: z.string() }),
     });
@@ -174,8 +170,7 @@ describe("Core Factory & App Configuration", () => {
 
     // 2. Default logger methods
     const appWithDefaultLogger = createApp({ adapter });
-    const logger = (appWithDefaultLogger as any).defineResource({
-      name: "test",
+    const logger = (appWithDefaultLogger as any).defineResource({ public: true, name: "test",
       table: users,
       validator: z.object({ name: z.string() }),
     });
@@ -183,8 +178,7 @@ describe("Core Factory & App Configuration", () => {
 
     // 3. Missing adapter error
     const noAdapterApp = createApp({} as any);
-    const noAdapterResource = noAdapterApp.defineResource({
-      name: "users",
+    const noAdapterResource = noAdapterApp.defineResource({ public: true, name: "users",
       table: users,
       validator: z.object({ name: z.string() }),
     });
@@ -204,8 +198,7 @@ describe("Core Factory & App Configuration", () => {
 
     const { ValidationError } = await import("../../src/utils/errors.js");
     const errorApp = createApp({ adapter, logger: customLogger });
-    const errorResource = errorApp.defineResource({
-      name: "users",
+    const errorResource = errorApp.defineResource({ public: true, name: "users",
       table: users,
       validator: z.object({ name: z.string() }),
       actions: [
@@ -267,8 +260,7 @@ describe("Core Factory & App Configuration", () => {
       ],
     });
 
-    const resource = app.defineResource({
-      name: "users",
+    const resource = app.defineResource({ public: true, name: "users",
       table: users,
       validator: z.object({ name: z.string() }),
     });

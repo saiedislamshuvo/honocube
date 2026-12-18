@@ -14,7 +14,8 @@ export type AuditAction =
   | "delete"
   | "batch-update"
   | "batch-delete"
-  | "transition";
+  | "transition"
+  | "restore";
 
 export interface AuditEntry<_AppContext = any> {
   id?: string | number;

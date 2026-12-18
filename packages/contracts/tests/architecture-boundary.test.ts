@@ -36,7 +36,7 @@ describe("kernel architecture boundaries (RFC 0002)", () => {
     expect(pkg.peerDependencies).toBeUndefined();
   });
 
-  it("extracts feature table factories and storage adapters out of the kernel", () => {
+  it("extracts plugin table factories and storage adapters out of the kernel", () => {
     for (const pkg of ["notifications", "automation", "media"]) {
       expect(readdirSync(join(repoRoot, pkg, "src/schema"))).toContain("sqlite.ts");
     }

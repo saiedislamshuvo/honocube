@@ -1,90 +1,89 @@
 # Workflows & State Machines
 
-Enterprise applications like ERPs, Billing Systems, and Order Fulfillment platforms rely on strict state progressions. For example, an invoice should not jump directly from `draft` to `paid` without passing through `pending_approval` and `approved`.
+Documents like invoices and orders move through strict state progressions:
+an invoice should not jump from `draft` to `paid` without approval.
+Honocube's workflow config declares the machine; transitions execute only
+through the named-action endpoint, never by patching the status field.
 
-HonoCube provides a declarative **State Machine & Workflow Engine** that validates transitions, restricts illegal mutations, enforces role permissions, and executes transition side effects.
-
----
-
-## Defining a Workflow
-
-Add a `workflow` configuration to your resource:
+## Defining a workflow
 
 ```typescript
 export const invoicesResource = defineResource({
   name: "invoices",
   table: invoicesTable,
+  validator: invoiceValidator,
+  // Transition routes are opt-in and mount only with a workflow configured.
+  methods: ["list", "detail", "create", "update", "delete", "transition", "batch-transition"],
   workflow: {
-    stateField: "status",          // The column storing the document status
-    initialState: "draft",         // Status assigned on record creation
-    transitions: {
-      draft: ["pending_approval", "cancelled"],
-      pending_approval: ["approved", "rejected"],
-      approved: ["paid", "cancelled"],
-      rejected: ["draft"],
-      paid: [],                    // Terminal state
-      cancelled: [],               // Terminal state
+    field: "status",        // column storing the state (default "status")
+    initial: "draft",       // forced on create, whatever the payload says
+    states: {
+      draft: { editable: true },
+      submitted: { editable: false },
+      approved: { editable: false },
+      rejected: { editable: true },
     },
-    lockedStates: ["paid", "cancelled"], // Prevents field edits once locked
-    roles: {
-      // Only managers/finance can approve or cancel invoices
-      pending_approval: {
-        approved: ["manager", "finance"],
-        rejected: ["manager"],
-      },
-      approved: {
-        paid: ["finance"],
-      },
+    actions: {
+      submit: { from: "draft", to: "submitted" },
+      approve: { from: "submitted", to: "approved", roles: ["manager", "finance"] },
+      "force-approve": { from: ["draft", "submitted"], to: "approved", roles: ["admin"] },
+      reject: { from: "submitted", to: "rejected", requireReason: true },
     },
-    onTransition: async ({ from, to, record, c }) => {
-      console.log(`Invoice #${record.id} transitioned from ${from} to ${to}`);
-      if (to === "approved") {
-        // Send notification or trigger downstream workflow
-      }
+    hooks: {
+      afterTransition: async ({ from, to, action, reason }, record) => {
+        console.log(`Invoice #${record.id}: ${action} ${from} -> ${to}`);
+      },
     },
   },
 });
 ```
 
----
+The legacy array shape still works — `transitions: [{ from, to, action?, roles, guard, fields, requireChildren, cascade, requireReason }]` —
+and an unnamed legacy transition is addressable by its target state name.
+Prefer `actions`: the name is the identity, so `approve` and
+`force-approve` can target the same state with different roles/guards.
 
-## Behavior & Enforcement
+## Executing a transition
 
-### 1. Illegal Transitions
-Attempting an invalid state transition (such as patching `status` from `draft` to `paid`) returns `400 Bad Request`:
-
-```json
-{
-  "success": false,
-  "error": {
-    "code": "WORKFLOW_INVALID_TRANSITION",
-    "message": "Cannot transition status from 'draft' to 'paid'. Allowed targets: pending_approval, cancelled"
-  }
-}
+```http
+POST /invoices/42/transition
+{ "action": "approve", "reason": "checked", "expectedState": "submitted" }
 ```
 
-### 2. Locked Documents
-Once an invoice transitions to a state listed in `lockedStates` (e.g. `paid`), attempting to modify any fields returns `403 Forbidden`:
+- Only `action`, `reason`, `expectedState`, `expectedVersion` are accepted —
+  field edits belong to `PATCH`, and `PATCH` (like batch-update and import)
+  **rejects direct status writes** with `403 WORKFLOW_STATUS_FORBIDDEN`.
+- Per-action `roles`, `permission`, `guard`, `requireChildren`, auto
+  `fields`, cascades and before/after hooks all run in the shared write
+  pipeline. `requireReason: true` actions answer
+  `400 WORKFLOW_REASON_REQUIRED` without a reason.
+- Unknown actions answer `400 UNKNOWN_WORKFLOW_ACTION`; an action that is
+  not valid from the current state answers `409 INVALID_TRANSITION`.
+- The write is a compare-and-swap on the current state (plus `version`
+  when `versionControl` is configured): if the state changed concurrently,
+  or `expectedState` does not match, the answer is
+  `409 WORKFLOW_STATE_CHANGED` and nothing is written.
+- Audit, outbox and realtime emit the `transition` action with
+  `from`/`to`/`action`/`reason` metadata.
+
+`POST /invoices/batch-transition { "ids": [...], "action": "submit" }`
+applies one action atomically to many records: every record is evaluated
+before any write, so one ineligible record fails the whole batch.
+
+## Discovering allowed actions
+
+When `"transition"` is opted in, the detail response carries
+server-computed `allowedActions` for the current caller and record
+(from-state, roles, permission and guard already evaluated), so frontends
+render transition buttons from server truth instead of duplicating the
+machine:
 
 ```json
-{
-  "success": false,
-  "error": {
-    "code": "WORKFLOW_LOCKED",
-    "message": "Record is in locked state 'paid' and cannot be modified."
-  }
-}
+{ "success": true, "data": { "id": 42, "status": "submitted", "allowedActions": ["approve", "reject"] } }
 ```
 
-### 3. Role-Gated Transitions
-If a user without the required role attempts a restricted transition:
+## Locked documents
 
-```json
-{
-  "success": false,
-  "error": {
-    "code": "WORKFLOW_ROLE_FORBIDDEN",
-    "message": "User does not have required role to transition from 'pending_approval' to 'approved'."
-  }
-}
-```
+States that are not `editable` reject field edits (except any
+`allowFields` whitelist) and deletes with `403 WORKFLOW_LOCKED`.
+Transitions out of a locked state still work — that is what they are for.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
-import { createNotificationEngine } from "../src/feature.js";
+import { createNotificationEngine } from "../src/plugin.js";
 import { createDrizzleNotificationStore, createDrizzleNotificationRuleStore } from "../src/drizzle.js";
 import { declareNotificationTable, declareNotificationRuleTable } from "../src/schema/sqlite.js";
 import type { NotificationRule } from "@honocube/contracts";

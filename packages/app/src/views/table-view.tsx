@@ -86,7 +86,7 @@ export function TableView<TCollection extends Collection<any>>({
           await onToggleField(record, fieldKey, nextVal);
         } else if (apiClient && recordId !== undefined) {
           const endpoint = collection.endpoint || `/${collection.name}`;
-          await apiClient.post(`${endpoint}/${recordId}/toggle/${fieldKey}`, { value: nextVal });
+          await apiClient.patch(`${endpoint}/${recordId}`, { [fieldKey]: nextVal });
         }
       } catch (err) {
         // Rollback on error
@@ -147,10 +147,9 @@ export function TableView<TCollection extends Collection<any>>({
                 } else {
                   const client = api || apiClient;
                   if (client) {
-                    await client.post(`${collection.endpoint || `/${collection.name}`}/batch-toggle`, {
+                    await client.patch(`${collection.endpoint || `/${collection.name}`}/batch-update`, {
                       ids: selectedIds,
-                      field: key,
-                      value: true,
+                      data: { [key]: true },
                     });
                   }
                 }
@@ -168,10 +167,9 @@ export function TableView<TCollection extends Collection<any>>({
                 } else {
                   const client = api || apiClient;
                   if (client) {
-                    await client.post(`${collection.endpoint || `/${collection.name}`}/batch-toggle`, {
+                    await client.patch(`${collection.endpoint || `/${collection.name}`}/batch-update`, {
                       ids: selectedIds,
-                      field: key,
-                      value: false,
+                      data: { [key]: false },
                     });
                   }
                 }

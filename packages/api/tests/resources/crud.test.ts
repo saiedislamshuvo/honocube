@@ -8,8 +8,7 @@ describe("Resource CRUD Operations", () => {
     const { adapter } = await createTestDb();
     const { defineResource } = createApp({ adapter });
 
-    const postsResource = defineResource({
-      name: "posts",
+    const postsResource = defineResource({ public: true, name: "posts",
       table: posts,
       timestamps: true,
       slugs: ["slug"],
@@ -102,8 +101,7 @@ describe("Resource CRUD Operations", () => {
     const { adapter } = await createTestDb();
     const { defineResource } = createApp({ adapter });
 
-    const postsResource = defineResource({
-      name: "posts",
+    const postsResource = defineResource({ public: true, name: "posts",
       table: posts,
       pagination: {
         defaultLimit: 5,
@@ -141,8 +139,7 @@ describe("Resource CRUD Operations", () => {
 
     const events: string[] = [];
 
-    const postsResource = defineResource({
-      name: "posts",
+    const postsResource = defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({
         title: z.string(),
@@ -213,8 +210,7 @@ describe("Resource CRUD Operations", () => {
       .returning();
 
     // Resource with only 'list' and 'detail' enabled
-    const readOnlyResource = defineResource({
-      name: "posts",
+    const readOnlyResource = defineResource({ public: true, name: "posts",
       table: posts,
       methods: ["list", "detail"],
       validator: z.object({ title: z.string() }),
@@ -273,8 +269,7 @@ describe("Resource CRUD Operations", () => {
     });
 
     const slugHookCalls: string[] = [];
-    const resource = app.defineResource({
-      name: "posts",
+    const resource = app.defineResource({ public: true, name: "posts",
       table: posts,
       slugs: ["slug"],
       softDelete: "deletedAt",

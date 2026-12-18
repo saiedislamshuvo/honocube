@@ -112,21 +112,8 @@ export function ImportDialog<TCollection extends Collection<any>>({
     onOpenChange(nextOpen);
   };
 
-  // 3. Download Template Handler
+  // 3. Download Template Handler (client-generated from field descriptors)
   const handleDownloadTemplate = async () => {
-    try {
-      if (apiClient) {
-        const res = await apiClient.get(`${endpoint}/import/template?format=csv`);
-        const text = typeof res === "string" ? res : (res?.data || "");
-        if (text) {
-          downloadCsvFile(`${collection.name}-template.csv`, text);
-          return;
-        }
-      }
-    } catch {
-      // Fallback to client-generated template
-    }
-
     const fieldDescriptors = fieldKeys.map((key) => {
       const field = collection.getField ? collection.getField(key) : null;
       return {
@@ -220,7 +207,7 @@ export function ImportDialog<TCollection extends Collection<any>>({
       if (apiClient) {
         // Send preview request (capped at 50 rows for snappy preview)
         const sampleRows = mappedRows.slice(0, Math.min(mappedRows.length, maxRowsPerRequest));
-        const res = await apiClient.post(`${endpoint}/import/preview`, sampleRows);
+        const res = await apiClient.post(`${endpoint}/import`, { rows: sampleRows, dryRun: true });
         setPreviewResults(res?.results || res);
       } else {
         // Standalone simulated preview
@@ -258,7 +245,7 @@ export function ImportDialog<TCollection extends Collection<any>>({
         chunkSize: maxRowsPerRequest,
         onChunk: async (chunk) => {
           if (apiClient) {
-            const res = await apiClient.post(`${endpoint}/import/execute`, chunk);
+            const res = await apiClient.post(`${endpoint}/import`, { rows: chunk });
             return res?.results || res;
           } else {
             return { creates: chunk, updates: [], errors: [] };

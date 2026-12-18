@@ -1,4 +1,3 @@
-import { applyWriteTenant } from "@honocube/contracts";
 
 /**
  * The import executor — foreign-key resolution, validation, and row writes.
@@ -9,27 +8,24 @@ import { applyWriteTenant } from "@honocube/contracts";
 
 export interface ImportRequest {
   c: any;
-  isPreview: boolean;
   config: any;
   getAdapter: (c: any) => any;
   getContext: (c: any) => Promise<any> | any;
   checkRateLimit: (c: any, appContext: any) => Promise<void> | void;
   checkAccess: (appContext: any, action: string) => Promise<void> | void;
   resolveTenancy: (c: any, appContext: any, adapter: any) => Promise<any> | any;
-  runTransaction: (c: any, fn: (tx: any) => Promise<any>) => Promise<any>;
-  sanitizeWritePayload: (data: any, appContext: any, existing?: any) => Promise<any> | any;
-  resolveValidators: (validator: any) => { create: any; update: any };
   buildConstraintConditions: (appContext: any, adapter: any, tenantCondition?: any) => any[];
-  syncSearch?: (action: string, record: any, tx: any) => Promise<void> | void;
-  // Resource-closure helpers the kernel owns (RFC 0003 Phase 3.7 ctx).
+  /**
+   * The kernel's shared write pipeline (epic #384 phase 3). Each import
+   * row is one unit executed with partial atomicity; preview is a dry
+   * run. Authorize/FLAC/workflow/validator/re-sanitization/relations/
+   * audit/outbox/search all run inside it, identical to single writes.
+   */
+  writePipeline: {
+    executeWrites: (ctx: any, units: any[], options?: any) => Promise<{ written: any[]; outcomes: any[] }>;
+  };
   emitEvent?: (...args: any[]) => any;
-  generateSeriesNumber: (...args: any[]) => Promise<any> | any;
-  getTimestampFields: () => any;
   invalidateCache?: (...args: any[]) => any;
-  occFailedError: (...args: any[]) => any;
-  resolveStrategy: (...args: any[]) => any;
-  syncRelations?: (...args: any[]) => Promise<any> | any;
-  validateWith: (...args: any[]) => any;
   versionControl: any;
   /** ApiError constructor from the kernel — same envelope semantics. */
   ApiError: any;
@@ -37,39 +33,35 @@ export interface ImportRequest {
 
     export async function handleImport(req: ImportRequest): Promise<any> {
   const {
-    c,
-    isPreview,
-    config,
-    getAdapter,
-    getContext,
-    checkRateLimit,
-    checkAccess,
-    resolveTenancy,
-    runTransaction,
-    sanitizeWritePayload,
-    resolveValidators,
-    buildConstraintConditions,
-    syncSearch,
-    emitEvent,
-    generateSeriesNumber,
-    getTimestampFields,
-    invalidateCache,
-    occFailedError,
-    resolveStrategy,
-    syncRelations,
-    validateWith,
-    versionControl,
-    ApiError,
+    c, config, getAdapter, getContext, checkRateLimit,
+    checkAccess, resolveTenancy, buildConstraintConditions, writePipeline,
+    emitEvent, invalidateCache, versionControl, ApiError,
   } = req as any;
       const adapter = getAdapter(c);
       const appContext = (await getContext(c)) as any;
       await checkRateLimit(c, appContext);
-      await checkAccess(appContext, isPreview ? "import-preview" : "import-execute");
+      // One permission for the single import route — dryRun included
+      // (epic #384 phase 6): a preview reveals which rows would create,
+      // update, or conflict, so it is not a lesser operation.
+      await checkAccess(appContext, "import");
 
       const tenancy = await resolveTenancy(c, appContext, adapter);
 
-      let body = await c.req.json();
-      if (!Array.isArray(body)) throw new ApiError(400, "INVALID_PAYLOAD", "Import payload must be an array of objects.");
+      // Single JSON route: POST /import { rows, dryRun?, mode? }. CSV/file
+      // parsing is the client's job; the kernel accepts JSON only.
+      const payload = await c.req.json().catch(() => null);
+      if (!payload || typeof payload !== "object" || Array.isArray(payload) || !Array.isArray(payload.rows)) {
+        throw new ApiError(400, "INVALID_PAYLOAD", "Import payload must be a JSON object: { rows: [...], dryRun?: boolean, mode?: 'upsert' | 'create-only' | 'update-only' }.");
+      }
+      let body = payload.rows;
+      const dryRun = payload.dryRun === true;
+      const mode = payload.mode ?? "upsert";
+      const allowedModes: string[] = config.import?.modes ?? ["upsert"];
+      if (!["upsert", "create-only", "update-only"].includes(mode) || !allowedModes.includes(mode)) {
+        throw new ApiError(400, "IMPORT_MODE_NOT_ALLOWED",
+          `Import mode '${mode}' is not allowed for '${config.name}'. Allowed modes: ${allowedModes.join(", ")}.`,
+          { mode, allowedModes });
+      }
 
       // The payload is not truncated: a partial import that looks like a
       // complete one is worse than a refused request. The caller is told
@@ -84,17 +76,23 @@ export interface ImportRequest {
         );
       }
 
-      const results = {
+      // Partial-success report: counts, the row payloads behind them
+      // (preview UIs), and structured per-row errors.
+      const results: any = {
+        created: 0,
+        updated: 0,
+        unchanged: 0,
         creates: [] as any[],
         updates: [] as any[],
-        unchanged: [] as any[],
+        unchangedRows: [] as any[],
         errors: [] as any[]
       };
 
-      await runTransaction(c, async (tx: any) => {
-        // 1. Hook
-        if (config.hooks?.beforeImport) {
-          const hooked = await config.hooks.beforeImport(body, c, tx, appContext, { isPreview });
+      await (async (tx: any) => {
+        // 1. Hook — never in dryRun: a preview must be side-effect free,
+        // and hooks may write.
+        if (config.hooks?.beforeImport && !dryRun) {
+          const hooked = await config.hooks.beforeImport(body, c, tx, appContext, { dryRun, mode });
           if (hooked) body = hooked;
         }
 
@@ -314,268 +312,159 @@ export interface ImportRequest {
            return existingRecords.find(er => !visibleIds.has(er.id) && matchesLookup(er, row));
         };
 
-        const { create: createValidator, update: updateValidator } = resolveValidators(config.validator);
+        // Each row becomes one write-pipeline unit. FK/forbidden rows are
+        // pre-classified errors; every other row runs the identical
+        // prepare/write/effects sequence as a single create/update, in
+        // its own transaction (partial atomicity), or prepare-only in
+        // preview (dry run: no writes, no naming consumption, no effects).
+        // Duplicate lookup keys inside one payload: the first row wins,
+        // later rows with the same identity are row errors — silently
+        // applying both would make the result order-dependent.
+        const lookupKeyOf = (row: any): string | null => {
+           const lookupConfig = config.import!.lookupBy;
+           const alternatives: string[][] = typeof lookupConfig === 'string'
+              ? [[lookupConfig]]
+              : Array.isArray(lookupConfig) && Array.isArray(lookupConfig[0])
+                 ? (lookupConfig as string[][])
+                 : [lookupConfig as string[]];
+           for (const keys of alternatives) {
+              if (keys.every(k => row[k] !== undefined && row[k] !== null)) {
+                 return keys.map(k => `${k}=${JSON.stringify(row[k])}`).join("&");
+              }
+           }
+           return null;
+        };
+        const seenLookupKeys = new Map<string, number>();
 
-        const ts = getTimestampFields();
-        const stmts: any[] = [];
-        const strategy = resolveStrategy(tx);
-        const importSeriesTracker = new Map<string, number>();
-
+        const units: any[] = [];
+        const preErrors = new Map<number, { code: string; message: string; field?: string }>();
         for (let i = 0; i < body.length; i++) {
            if (rowFkErrors.has(i)) {
-              results.errors.push({ index: i, error: rowFkErrors.get(i)! });
+              preErrors.set(i, { code: "FK_RESOLUTION_FAILED", message: rowFkErrors.get(i)! });
               continue;
            }
            const rawRow = body[i];
+           const lookupKey = lookupKeyOf(rawRow);
+           if (lookupKey !== null) {
+              const firstIndex = seenLookupKeys.get(lookupKey);
+              if (firstIndex !== undefined) {
+                 preErrors.set(i, {
+                    code: "DUPLICATE_IMPORT_KEY",
+                    message: `Duplicate import key in payload (first seen at row ${firstIndex}).`,
+                 });
+                 continue;
+              }
+              seenLookupKeys.set(lookupKey, i);
+           }
            const existing = findExisting(rawRow);
-
-           // The row matched a record the caller may not write — it belongs
-           // to somebody else, or it has been soft-deleted. Updating it would
-           // cross the row-level scope, so it is refused instead.
            if (!existing) {
               const forbidden = findForbidden(rawRow);
               if (forbidden) {
-                 const reason = config.softDelete && forbidden[config.softDelete] != null
-                    ? `Row matches a soft-deleted record.`
-                    : `Row matches a record that is outside the caller's scope.`;
-                 results.errors.push({ index: i, error: reason });
+                 preErrors.set(i, config.softDelete && forbidden[config.softDelete] != null
+                    ? { code: "IMPORT_MATCHES_TRASHED", message: `Row matches a soft-deleted record.` }
+                    : { code: "IMPORT_OUT_OF_SCOPE", message: `Row matches a record that is outside the caller's scope.` });
                  continue;
               }
            }
-
-           const isUpdate = !!existing;
-
-           if (!isUpdate && config.namingSeries) {
-              const sField = config.namingSeries.field;
-              const allowManual = config.namingSeries.allowManual ?? false;
-              if (!allowManual || rawRow[sField] === undefined || rawRow[sField] === null || rawRow[sField] === "") {
-                 rawRow[sField] = await generateSeriesNumber(rawRow, appContext, tenancy, tx, importSeriesTracker);
-              }
-           }
-
-           let validatedRow: any;
-           try {
-              if (!isUpdate) {
-                // An explicit foreign tenant is a row rejection, not a silent
-                // overwrite into the caller's tenant. Keep parity with create.
-                applyWriteTenant(rawRow, tenancy, (_code, message) => new Error(message));
-              }
-              validatedRow = isUpdate
-                 ? await validateWith(updateValidator, rawRow)
-                 : await validateWith(createValidator, rawRow);
-              await sanitizeWritePayload(validatedRow, appContext, existing);
-              if (!isUpdate) {
-                // Validation transforms/defaults may not weaken the same policy.
-                applyWriteTenant(validatedRow, tenancy, (_code, message) => new Error(message));
-              }
-           } catch (e: any) {
-              results.errors.push({ index: i, error: e.issues || e.errors || e.message });
+           // Mode enforcement is per-row: a create-only row that matches an
+           // existing record (or update-only row that matches none) errors
+           // without rolling back its siblings.
+           if (mode === "create-only" && existing) {
+              preErrors.set(i, { code: "IMPORT_ALREADY_EXISTS", message: "Row matches an existing record but mode is create-only." });
               continue;
            }
-           
-           if (!isUpdate) {
-              if (ts?.created && !validatedRow[ts.created]) validatedRow[ts.created] = new Date().toISOString();
-              if (ts?.updated) validatedRow[ts.updated] = new Date().toISOString();
-              
-              results.creates.push(validatedRow);
-              if (!isPreview) {
-                 const rowHasRelations = !!config.relations && [
-                    ...(config.relations.many || []),
-                    ...(config.relations.pivots || [])
-                 ].some(r => Array.isArray(rawRow[r.name]));
+           if (mode === "update-only" && !existing) {
+              preErrors.set(i, { code: "IMPORT_NOT_FOUND", message: "Row matches no existing record but mode is update-only." });
+              continue;
+           }
+           const isUpdate = !!existing;
+           const hasRelations = !!config.relations && [
+              ...(config.relations.many || []),
+              ...(config.relations.pivots || [])
+           ].some((r: any) => rawRow[r.name] !== undefined);
+           const predicate = isUpdate
+              ? (constraintConditions.length > 0
+                  ? ops.and(ops.eq(cols.id, existing.id), ops.and(...constraintConditions))
+                  : ops.eq(cols.id, existing.id))
+              : undefined;
+           units.push({
+              kind: isUpdate ? "update" : "create",
+              source: "import",
+              index: i,
+              id: existing?.id,
+              existing,
+              data: { ...rawRow },
+              relationsData: rawRow,
+              predicate,
+              detectUnchanged: true,
+              hasRelations,
+              requireVersion: Boolean(versionControl && isUpdate),
+              beforeHook: isUpdate
+                 ? (config.hooks?.beforeUpdate
+                     ? async (tx: any, stmts: any[], data: any) => config.hooks.beforeUpdate(existing.id, data, c, tx, appContext, stmts)
+                     : undefined)
+                 : (config.hooks?.beforeCreate
+                     ? async (tx: any, stmts: any[], data: any) => config.hooks.beforeCreate(data, c, tx, appContext, stmts)
+                     : undefined),
+              afterHook: isUpdate
+                 ? (config.hooks?.afterUpdate
+                     ? async (tx: any, record: any) => config.hooks.afterUpdate(record, c, tx, appContext)
+                     : undefined)
+                 : (config.hooks?.afterCreate
+                     ? async (tx: any, record: any) => config.hooks.afterCreate(record, c, tx, appContext)
+                     : undefined),
+           });
+        }
 
-                 // The foreign key of a child row points at the parent, and the
-                 // parent's id is only known once the parent has been inserted.
-                 // An id supplied by the client is used as-is; otherwise the
-                 // adapter builds a dialect-appropriate expression that
-                 // resolves to it when the child is inserted.
-                 const batchParentId = rowHasRelations
-                    ? (validatedRow.id != null ? validatedRow.id : tx.parentIdExpression?.(config.table))
-                    : undefined;
+        const importSeriesTracker = new Map<string, number>();
+        const { outcomes } = await writePipeline.executeWrites(
+           { c, appContext, adapter, tenancy },
+           units,
+           {
+              atomicity: "partial",
+              dryRun,
+              event: false, // one import-level event below
+              invalidateCache: false,
+              seriesTracker: importSeriesTracker,
+           }
+        );
 
-                 if (strategy === "batch" && (!rowHasRelations || batchParentId !== undefined)) {
-                    stmts.push(tx.insertStmt(config.table, validatedRow));
-
-                    if (config.relations) {
-                      const parentId = batchParentId;
-                      if (config.relations.many) {
-                        for (const rel of config.relations.many) {
-                          if (Array.isArray(rawRow[rel.name])) {
-                            for (const child of rawRow[rel.name]) {
-                              stmts.push(tx.insertStmt(rel.table, { ...child, [rel.foreignKey]: parentId }));
-                            }
-                          }
-                        }
-                      }
-                      if (config.relations.pivots) {
-                        for (const rel of config.relations.pivots) {
-                          if (Array.isArray(rawRow[rel.name])) {
-                            for (const item of rawRow[rel.name]) {
-                              stmts.push(tx.insertStmt(rel.table, { ...item, [rel.foreignKey]: parentId }));
-                            }
-                          }
-                        }
-                      }
-                    }
-                 } else {
-                    const inserted: any = await tx.insert(config.table, validatedRow);
-                    if (config.search?.virtualTable?.sync === "hooks") {
-                      await syncSearch?.("create", inserted, tx);
-                    }
-                    if (config.relations) {
-                       if (config.relations.many) {
-                         for (const rel of config.relations.many) {
-                           if (Array.isArray(rawRow[rel.name])) {
-                             for (const child of rawRow[rel.name]) {
-                               await tx.insert(rel.table, { ...child, [rel.foreignKey]: inserted.id });
-                             }
-                           }
-                         }
-                       }
-                       if (config.relations.pivots) {
-                         for (const rel of config.relations.pivots) {
-                           if (Array.isArray(rawRow[rel.name])) {
-                             for (const item of rawRow[rel.name]) {
-                               await tx.insert(rel.table, { ...item, [rel.foreignKey]: inserted.id });
-                             }
-                           }
-                         }
-                       }
-                    }
-                 }
-              }
+        const outcomeByIndex = new Map(outcomes.map((o: any) => [o.unit.index, o]));
+        for (let i = 0; i < body.length; i++) {
+           if (preErrors.has(i)) {
+              const pre = preErrors.get(i)!;
+              results.errors.push({ index: i, ...pre, error: pre.message });
+              continue;
+           }
+           const outcome: any = outcomeByIndex.get(i);
+           if (!outcome) continue;
+           if (outcome.status === "error") {
+              const e = outcome.error;
+              results.errors.push({
+                 index: i,
+                 code: e.code || "IMPORT_ROW_FAILED",
+                 message: e.message || "Import row failed.",
+                 ...(e.details?.field ? { field: e.details.field } : {}),
+                 error: e.issues || e.errors || e.message,
+              });
+           } else if (outcome.status === "unchanged") {
+              results.unchanged++;
+              results.unchangedRows.push(outcome.unit.data);
+           } else if (outcome.unit.kind === "create") {
+              results.created++;
+              results.creates.push(outcome.unit.data);
            } else {
-              // Update
-              if (!tenancy.isBypassed && tenancy.isTenancyActive && tenancy.tenantField in validatedRow) {
-                 const attemptedTenant = validatedRow[tenancy.tenantField];
-                 if (attemptedTenant !== undefined) {
-                    if (Array.isArray(tenancy.tenantVal)) {
-                       if (!tenancy.tenantVal.includes(attemptedTenant)) {
-                          results.errors.push({ index: i, error: `Cannot change tenant identifier on row ${i}.` });
-                          continue;
-                       }
-                    } else if (attemptedTenant !== tenancy.tenantVal) {
-                       results.errors.push({ index: i, error: `Cannot change tenant identifier on row ${i}.` });
-                       continue;
-                    }
-                 }
-                 delete validatedRow[tenancy.tenantField];
-              }
-
-              const isUnchanged = Object.keys(validatedRow).every(k => existing[k] === validatedRow[k]);
-              if (isUnchanged) {
-                 const hasRelations = config.relations && [
-                    ...(config.relations.many || []),
-                    ...(config.relations.pivots || [])
-                 ].some(r => rawRow[r.name] !== undefined);
-                 
-                 if (!hasRelations) {
-                    results.unchanged.push(validatedRow);
-                    continue;
-                 }
-              }
-
-              let expectedVersion: any;
-              if (versionControl) {
-                 const vField = versionControl.field;
-                 expectedVersion = rawRow[vField];
-                 if (expectedVersion === undefined) {
-                    results.errors.push({ index: i, error: `Version control field '${vField}' is required for update.` });
-                    continue;
-                 }
-                 validatedRow[vField] = expectedVersion + 1;
-              }
-              
-              if (ts?.updated) validatedRow[ts.updated] = new Date().toISOString();
-              
-              results.updates.push(validatedRow);
-              if (!isPreview) {
-                 const idCol = (cols as any).id;
-
-                 // The row's id, the version it is expected to be at, and the
-                 // soft-delete filter and the row-level scope — so that a row
-                 // that stops matching between the lookup and the write is
-                 // not written.
-                 const updateConditions: any[] = [ops.eq(idCol, existing.id as any)];
-                 if (versionControl) {
-                    const vField = versionControl.field;
-                    updateConditions.push(ops.eq(tx.getColumn(config.table as any, vField), expectedVersion));
-                 }
-                 if (constraintConditions.length > 0) {
-                    updateConditions.push(ops.and(...constraintConditions));
-                 }
-
-                 // The statement builder already filters on the row's id; the
-                 // version and the constraints are added on top.
-                 const buildUpdateStatement = () => {
-                    const statement = tx.updateStmt(config.table, existing.id, validatedRow);
-                    return updateConditions.length > 1 ? statement.where(ops.and(...updateConditions)) : statement;
-                 };
-
-                 if (strategy === "batch") {
-                    const updateStmt: any = buildUpdateStatement();
-                    stmts.push(updateStmt);
-                    
-                    if (config.relations) {
-                       if (config.relations.many) {
-                          for (const rel of config.relations.many) {
-                             if (Array.isArray(rawRow[rel.name])) {
-                                const relStmts = await syncRelations(tx, rel, existing.id, rawRow[rel.name], false);
-                                stmts.push(...relStmts);
-                             }
-                          }
-                       }
-                       if (config.relations.pivots) {
-                          for (const rel of config.relations.pivots) {
-                             if (Array.isArray(rawRow[rel.name])) {
-                                const relStmts = await syncRelations(tx, rel, existing.id, rawRow[rel.name], true);
-                                stmts.push(...relStmts);
-                             }
-                          }
-                       }
-                    }
-                 } else {
-                    const updateQuery: any = buildUpdateStatement();
-                    const res = await updateQuery;
-                    const updatedRec = Array.isArray(res) ? res[0] : (res ?? { ...existing, ...validatedRow });
-                    if (versionControl && !updatedRec) throw occFailedError(undefined, `OCC failed at row ${i}.`);
-                    if (config.search?.virtualTable?.sync === "hooks") {
-                      await syncSearch?.("update", updatedRec, tx);
-                    }
-                    
-                    if (config.relations) {
-                       if (config.relations.many) {
-                          for (const rel of config.relations.many) {
-                             if (Array.isArray(rawRow[rel.name])) {
-                                const relStmts = await syncRelations(tx, rel, existing.id, rawRow[rel.name], false);
-                                for (const stmt of relStmts) await stmt;
-                             }
-                          }
-                       }
-                       if (config.relations.pivots) {
-                          for (const rel of config.relations.pivots) {
-                             if (Array.isArray(rawRow[rel.name])) {
-                                const relStmts = await syncRelations(tx, rel, existing.id, rawRow[rel.name], true);
-                                for (const stmt of relStmts) await stmt;
-                             }
-                          }
-                       }
-                    }
-                 }
-              }
+              results.updated++;
+              results.updates.push(outcome.unit.data);
            }
         }
 
-        if (!isPreview && stmts.length > 0 && strategy === "batch") {
-           await tx.batch(stmts);
+        if (config.hooks?.afterImport && !dryRun) {
+           await config.hooks.afterImport(results, c, tx, appContext, { dryRun, mode });
         }
+      })(adapter);
 
-        if (config.hooks?.afterImport) {
-           await config.hooks.afterImport(results, c, tx, appContext, { isPreview });
-        }
-      });
-
-      if (!isPreview && (results.creates.length > 0 || results.updates.length > 0)) {
+      if (!dryRun && (results.created > 0 || results.updated > 0)) {
          await emitEvent(appContext, "import", results);
          await invalidateCache();
       }
