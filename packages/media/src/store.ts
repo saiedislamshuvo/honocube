@@ -9,6 +9,7 @@
  */
 
 import type { PluginTenantScope } from "@honocube/contracts";
+import { tagMemoryStore } from "@honocube/contracts";
 import {
   tenantScopeMatches,
   assertTenantCreateAllowed,
@@ -75,7 +76,7 @@ export function createMemoryMediaAssetStore(initial: MediaAsset[] = []): MediaAs
   const assets = new Map<string, MediaAsset>();
   for (const a of initial) assets.set(a.id, { ...a });
 
-  return {
+  return tagMemoryStore({
     list(scope, filter) {
       let items = Array.from(assets.values()).filter((a) =>
         tenantScopeMatches(scope, a.tenantId)
@@ -119,5 +120,5 @@ export function createMemoryMediaAssetStore(initial: MediaAsset[] = []): MediaAs
         if (tenantScopeMatches(scope, asset.tenantId)) assets.delete(id);
       }
     },
-  };
+  }, "media.store");
 }

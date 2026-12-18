@@ -1,6 +1,8 @@
 import type { NotificationRuleStore } from "./rule-store.js";
 import { createMemoryNotificationRuleStore } from "./rule-store.js";
 import type {
+  RuntimeKind,
+  RuntimeStateConfig,
   NotificationRule,
   NotificationChannelType,
   NotificationSeverity,
@@ -17,6 +19,8 @@ import {
   scopeForEventTenant,
   SYSTEM_TENANT_SCOPE,
   PluginTenantConflictError,
+  assertStoreChoice,
+  tagMemoryStore,
 } from "@honocube/contracts";
 
 export type ChannelHandler = (notification: DispatchedNotification) => Promise<any> | any;
@@ -44,6 +48,9 @@ export interface NotificationEngineOptions {
   maxHistorySize?: number;
   /** Tenant isolation (C4/H7); default multi, `{mode:"single"}` opts out. */
   tenancy?: PluginTenancyOptions;
+  /** Declared deployment shape (P0.6); app-level runtime via PluginContext takes precedence. */
+  runtime?: RuntimeKind;
+  state?: RuntimeStateConfig;
 }
 
 export interface NotificationEngine {
@@ -64,7 +71,7 @@ export interface NotificationEngine {
 
 export function createNotificationStore(): NotificationStore {
   const notifications = new Map<string, InAppNotification>();
-  return {
+  return tagMemoryStore({
     add(notification) {
       const existing = notifications.get(notification.id);
       if (existing && existing.tenantId !== notification.tenantId) {
@@ -109,11 +116,27 @@ export function createNotificationStore(): NotificationStore {
         if (tenantScopeMatches(scope, n.tenantId)) notifications.delete(id);
       }
     },
-  };
+  }, "notifications.store");
 }
 
 export function createNotificationEngine(options: NotificationEngineOptions = {}): NotificationEngine {
-  const store = options.store || createNotificationStore();
+  // Fail-fast defaults (P0.6): implicit memory stores throw under a
+  // declared workers/node-multi runtime; explicit memory warns.
+  assertStoreChoice({
+    concern: "notifications.store",
+    store: options.store,
+    source: options.store ? undefined : "implicit",
+    runtime: options.runtime,
+    state: options.state,
+  });
+  assertStoreChoice({
+    concern: "notifications.rule-store",
+    store: options.ruleStore,
+    source: options.ruleStore ? undefined : "implicit",
+    runtime: options.runtime,
+    state: options.state,
+  });
+  const store = options.store || tagMemoryStore(createNotificationStore(), "notifications.store", "implicit");
   const channelHandlers = new Map<string, ChannelHandler>();
   const dispatched: DispatchedNotification[] = [];
   const maxHistory = options.maxHistorySize || 500;
@@ -123,7 +146,8 @@ export function createNotificationEngine(options: NotificationEngineOptions = {}
       ? { ...rule, tenantId: scopeForEventTenant(undefined, options.tenancy)!.tenantId }
       : rule
   );
-  const ruleStore = options.ruleStore || createMemoryNotificationRuleStore(initialRules);
+  const ruleStore = options.ruleStore ||
+    tagMemoryStore(createMemoryNotificationRuleStore(initialRules), "notifications.rule-store", "implicit");
   const initial = options.ruleStore
     ? Promise.all(initialRules.map((rule) => ruleStore.add(rule)))
     : Promise.resolve([]);

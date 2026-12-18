@@ -11,6 +11,8 @@ import type {
   CustomFieldDefinition,
   PluginAuthorizeContext,
   PluginTenancyOptions,
+  RuntimeKind,
+  RuntimeStateConfig,
 } from "@honocube/contracts";
 import {
   guardPluginApp,
@@ -21,6 +23,8 @@ import {
   singleTenantScope,
   SYSTEM_TENANT_SCOPE,
   isPluginTenantConflictError,
+  assertStoreChoice,
+  tagMemoryStore,
 } from "@honocube/contracts";
 import type { CustomFieldDefStore } from "./store.js";
 import { createMemoryCustomFieldDefStore } from "./store.js";
@@ -36,6 +40,9 @@ export interface CustomFieldsPluginOptions {
   tenancy?: PluginTenancyOptions;
   /** Explicitly serve admin routes without authorization. Default: false (fail-closed). */
   public?: boolean;
+  /** Declared deployment shape (P0.6); app-level runtime via PluginContext takes precedence. */
+  runtime?: RuntimeKind;
+  state?: RuntimeStateConfig;
 }
 
 export function createCustomFieldsPlugin(
@@ -56,7 +63,15 @@ export function createCustomFieldsPlugin(
       ? { ...def, tenantId: singleTenantScope(options.tenancy).tenantId }
       : def
   );
-  const store = options.store ?? createMemoryCustomFieldDefStore(definitions);
+  const store = options.store ??
+    tagMemoryStore(createMemoryCustomFieldDefStore(definitions), "custom-fields.store", "implicit");
+  // Fail-fast defaults (P0.6): implicit memory store throws under a
+  // declared workers/node-multi runtime; explicit memory warns.
+  const assertStore = (runtime?: RuntimeKind, state?: RuntimeStateConfig) =>
+    assertStoreChoice({ concern: "custom-fields.store", store, runtime, state });
+  if (options.runtime !== undefined || options.state !== undefined) {
+    assertStore(options.runtime, options.state);
+  }
 
   const authorization = { authorize: options.authorize, public: options.public, message: "Unauthorized to manage custom fields." };
 
@@ -103,6 +118,7 @@ export function createCustomFieldsPlugin(
     },
 
     register(ctx: PluginContext) {
+      assertStore(ctx.runtime ?? options.runtime, ctx.state ?? options.state);
       const api = guardPluginApp(ctx.app, authorization, "custom-fields");
 
 

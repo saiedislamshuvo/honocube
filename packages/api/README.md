@@ -166,6 +166,119 @@ the storage port), re-authorize before replay, and cache 2xx responses
 only. A legacy get/set-only storage throws at startup unless
 `idempotency.allowLegacyStorage: true` is set explicitly.
 
+## Fail-fast defaults (runtime / memory stores)
+
+Several concerns can run on process-local state: the rate-limit store,
+idempotency storage, the realtime event bus, and plugin stores
+(automation, custom-fields, email, media, notifications, webhooks,
+currency, domains). That is correct on one long-lived process and
+silently wrong on Cloudflare Workers (one map per isolate) or behind
+multiple Node instances (one map per instance, lost on restart).
+
+Honocube does not sniff the runtime — declare it:
+
+```ts
+const app = createApp({
+  adapter,
+  runtime: "workers", // "node-single" | "node-multi" | "workers"
+  // state: { memoryStores: "allow" }, // explicit opt-out, see below
+});
+```
+
+- **Undeclared runtime:** warn once per concern with a stable code
+  (`HONOCUBE_MEMORY_STORE_RATE_LIMIT`, `..._IDEMPOTENCY`,
+  `..._EVENT_BUS`, `..._WEBHOOKS_OUTBOX_STORE`, …), never throw.
+  Existing deployments keep working.
+- **`runtime: "node-single"`:** in-memory defaults are correct and
+  silent.
+- **`runtime: "workers"` / `"node-multi"`:** an *implicit* in-memory
+  default (no store was passed) **throws at startup**, naming the
+  concern and the opt-out. An *explicitly passed* memory store
+  (`createMemoryRateLimitStore()`, `createEventBus()`, a plugin's
+  `createMemory*Store()`, …) is a deliberate choice: allowed, with a
+  warning. Untagged custom stores are assumed shared/persistent.
+- **`state: { memoryStores: "allow" }`** opts out explicitly (no
+  warning, no throw). `"warn"` downgrades throws to warnings;
+  `"throw"` refuses any memory store on any runtime.
+- **`strategy: "none"`** (non-atomic writes) warns on every runtime
+  and throws under `workers`/`node-multi` unless
+  `memoryStores: "allow"` accepts the risk explicitly.
+
+The app-level `runtime`/`state` are threaded to plugins through
+`PluginContext`; each plugin factory also accepts `runtime`/`state`
+for standalone use. The audit plugin already required an explicit
+store — that is the precedent the other factories now follow when a
+multi-instance runtime is declared.
+
+### D1 nested creates
+
+D1 batches atomically but has no interactive transaction
+(`capabilities().interactiveTransaction === false`). A nested create
+(parent + relation children, or a create whose outbox entry needs the
+generated id) **without a client-generated `id`** is refused before
+anything is prepared — no partial write, no naming-series number
+consumed — with `500 D1_NESTED_TRANSACTION_UNSUPPORTED`. Supply a
+client-generated UUID as `id` (parent and children then run as one D1
+batch), split the create into separate calls, or use a driver with
+interactive transactions such as libSQL.
+
+### Idempotency storage is port-only (reference SQL)
+
+No shared/D1 idempotency store ships yet; the implicit default is
+in-memory and therefore fails fast under `workers`/`node-multi` when
+idempotency is enabled. Implement the `IdempotencyStorage` port
+(`claim`/`complete`/`release` must be atomic compare-and-swap) over
+your database. Reference shape for SQLite/D1 (PostgreSQL: same, with
+`ON CONFLICT (key) DO UPDATE ... WHERE honocube_idempotency.expires_at <= $now`):
+
+```sql
+CREATE TABLE honocube_idempotency (
+  key TEXT PRIMARY KEY,
+  fingerprint TEXT NOT NULL,
+  status TEXT NOT NULL,              -- 'in_flight' | 'completed'
+  claim_token TEXT,
+  response_status INTEGER,
+  response_headers TEXT,             -- JSON
+  response_body TEXT,                -- JSON
+  created_at INTEGER NOT NULL,       -- epoch ms
+  expires_at INTEGER NOT NULL        -- epoch ms; lease while in_flight, TTL once completed
+);
+
+-- claim(key, record): one atomic statement. A returned row means the
+-- claim was acquired (fresh insert, or reclaim of an expired row);
+-- no row means another live claim/completed record exists — SELECT it
+-- and return it as `existing`.
+INSERT INTO honocube_idempotency
+  (key, fingerprint, status, claim_token, created_at, expires_at)
+VALUES (?, ?, 'in_flight', ?, ?, ?)
+ON CONFLICT(key) DO UPDATE SET
+  fingerprint = excluded.fingerprint,
+  status = 'in_flight',
+  claim_token = excluded.claim_token,
+  response_status = NULL, response_headers = NULL, response_body = NULL,
+  created_at = excluded.created_at,
+  expires_at = excluded.expires_at
+WHERE honocube_idempotency.expires_at <= ?   -- :now
+RETURNING key;
+
+-- complete(key, claimToken, record): only the claim owner, only 2xx
+-- (delete/release instead for non-2xx so retries can re-execute).
+UPDATE honocube_idempotency
+SET status = 'completed', response_status = ?, response_headers = ?,
+    response_body = ?, expires_at = ?
+WHERE key = ? AND claim_token = ? AND status = 'in_flight';
+
+-- release(key, claimToken):
+DELETE FROM honocube_idempotency WHERE key = ? AND claim_token = ?;
+
+-- get(key): treat expired rows as absent.
+SELECT * FROM honocube_idempotency WHERE key = ? AND expires_at > ?; -- :now
+```
+
+Run a periodic `DELETE FROM honocube_idempotency WHERE expires_at <= ?`
+to bound table growth. On D1, `meta.changes` / the `RETURNING` row
+tells you whether the claim/complete landed.
+
 ## License
 
 MIT © [Saied Islam Shuvo](https://github.com/saiedislamshuvo)

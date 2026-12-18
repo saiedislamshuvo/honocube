@@ -9,6 +9,7 @@ import {
   assertTenantImmutable,
   SYSTEM_TENANT_SCOPE,
 } from "@honocube/contracts";
+import { tagMemoryStore } from "@honocube/contracts";
 import type { PluginTenantScope } from "@honocube/contracts";
 import {
   dispatchSingleWebhook,
@@ -360,7 +361,7 @@ export function createWebhookManager(
     });
   }
 
-  return {
+  return tagMemoryStore({
     getEndpoints,
     getEndpoint,
     registerEndpoint,
@@ -373,5 +374,5 @@ export function createWebhookManager(
     testEndpoint,
     retryDelivery,
     dispatch,
-  };
+  }, "webhooks.manager");
 }

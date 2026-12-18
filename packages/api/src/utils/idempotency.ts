@@ -1,3 +1,4 @@
+import { tagMemoryStore } from "@honocube/contracts";
 import type { IdempotencyRecord, IdempotencyStorage } from "../types.js";
 
 /**
@@ -83,7 +84,7 @@ export function createMemoryIdempotencyStorage(): IdempotencyStorage {
     return record;
   };
 
-  return {
+  return tagMemoryStore({
     async claim(key, record) {
       const existing = live(key);
       if (existing) return { acquired: false, existing };
@@ -128,7 +129,7 @@ export function createMemoryIdempotencyStorage(): IdempotencyStorage {
     clear(): void {
       store.clear();
     },
-  };
+  }, "idempotency");
 }
 
 /** True when a storage implements the atomic claim port (not legacy get/set). */

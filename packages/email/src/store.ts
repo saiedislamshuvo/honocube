@@ -4,6 +4,7 @@
  */
 
 import type { EmailTemplate, PluginTenantScope } from "@honocube/contracts";
+import { tagMemoryStore } from "@honocube/contracts";
 import { tenantScopeMatches, assertTenantCreateAllowed } from "@honocube/contracts";
 
 export interface EmailTemplateStore {
@@ -22,7 +23,7 @@ export function createMemoryEmailTemplateStore(
   const templates = new Map<string, EmailTemplate>();
   for (const t of initial) templates.set(t.id, { ...t });
 
-  return {
+  return tagMemoryStore({
     list(scope, filter) {
       let items = Array.from(templates.values()).filter((t) =>
         tenantScopeMatches(scope, t.tenantId)
@@ -51,5 +52,5 @@ export function createMemoryEmailTemplateStore(
       if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return false;
       return templates.delete(id);
     },
-  };
+  }, "email.store");
 }

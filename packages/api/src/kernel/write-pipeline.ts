@@ -700,6 +700,38 @@ export function createWritePipeline(deps: any) {
    * and the adapter cannot reference it inside a batch — then the
    * imperative path needs a real transaction.
    */
+  /**
+   * D1 loud refusal (P0.6, integrating P0.2 capabilities): D1 batches
+   * atomically but has no interactive transaction, so a create whose
+   * generated parent id is needed by nested children (or the outbox)
+   * cannot be made atomic — the old path forced a "transaction" that
+   * D1 cannot honour (BEGIN over separate statements), risking a
+   * parent row with no children. Refuse BEFORE prepare, so no hook
+   * runs, no naming-series number is consumed and nothing is written.
+   * A client-generated id makes the whole create one driver batch.
+   */
+  const assertD1NestedSupported = (ctx: any, units: any[]) => {
+    const caps = assumedCapabilities(ctx.adapter);
+    if (caps.driver !== "d1" || caps.interactiveTransaction) return;
+    for (const unit of units) {
+      if (unit.kind !== "create" || unit.data?.id != null) continue;
+      const hasNestedChildren = relationNames().some(
+        (n) => Array.isArray(unit.relationsData?.[n]) && unit.relationsData[n].length > 0
+      );
+      if (!hasNestedChildren && !effects.shouldOutboxUnit(unit)) continue;
+      throw new ApiError(500, "D1_NESTED_TRANSACTION_UNSUPPORTED",
+        "Nested create without a client-generated id is not supported on D1 " +
+        "(the same applies when an outbox entry needs the generated id): " +
+        "D1 executes batches atomically but has no interactive transaction, so " +
+        "the generated parent id cannot be read back for its children inside " +
+        "one atomic unit. Supply a client-generated UUID as `id` in the " +
+        "payload (parent and children then run as one D1 batch), split the " +
+        "create into separate calls (parent first, then children), or use a " +
+        "driver with interactive transactions such as libSQL. " +
+        "Nothing was written and no naming-series number was consumed.");
+    }
+  };
+
   const needsForcedTransaction = (ctx: any, units: any[]) => {
     if (resolveStrategy(ctx.adapter) !== "batch") return false;
     // CAS writes route to a real transaction when the driver supports
@@ -735,6 +767,7 @@ export function createWritePipeline(deps: any) {
       const outcomes: any[] = [];
       for (const unit of units) {
         try {
+          assertD1NestedSupported(ctx, [unit]);
           const casForceTx = casRoute(ctx, [unit]);
           let unitWritten: Array<{ unit: any; record: any }>;
           if (casForceTx) {
@@ -786,6 +819,9 @@ export function createWritePipeline(deps: any) {
 
     // Atomic: one transaction / one driver batch for the whole call.
     // Routing is decided (and refused) BEFORE runTransaction/prepare.
+    // With a beforeAll hook the D1 check is deferred until after it
+    // runs (the hook may supply client ids), still before prepare.
+    if (!options.beforeAll) assertD1NestedSupported(ctx, units);
     const casForceTx = casRoute(ctx, units);
     const forceTx = casForceTx || needsForcedTransaction(ctx, units);
     let written: Array<{ unit: any; record: any }>;
@@ -802,6 +838,7 @@ export function createWritePipeline(deps: any) {
           if (substituted) effectiveUnits = substituted;
         }
         casRoute(ctx, effectiveUnits);
+        assertD1NestedSupported(ctx, effectiveUnits);
         for (const unit of effectiveUnits) {
           await prepareUnit(ctx, unit, prepContext, stmts, options);
         }
@@ -826,6 +863,7 @@ export function createWritePipeline(deps: any) {
         }
         // Hook-substituted units re-check atomicity routing before prepare.
         casRoute(ctx, effectiveUnits);
+        assertD1NestedSupported(ctx, effectiveUnits);
         // Prepare every unit before writing any: a policy failure on unit N
         // must not leave units 1..N-1 written (batch atomicity), and no
         // outbox entry is persisted for a call that fails preparation.

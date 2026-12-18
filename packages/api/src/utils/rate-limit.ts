@@ -1,3 +1,4 @@
+import { tagMemoryStore } from "@honocube/contracts";
 import type { RateLimitResult, RateLimitStore } from "../types.js";
 
 /**
@@ -51,7 +52,7 @@ interface MemoryWindowBucket {
 export function createMemoryRateLimitStore(): RateLimitStore {
   const buckets = new Map<string, MemoryWindowBucket>();
 
-  return {
+  return tagMemoryStore({
     increment(
       key: string,
       cost: number = 1,
@@ -121,7 +122,7 @@ export function createMemoryRateLimitStore(): RateLimitStore {
     clear(): void {
       buckets.clear();
     },
-  };
+  }, "rate-limit");
 }
 
 export const SLIDING_WINDOW_LUA = `

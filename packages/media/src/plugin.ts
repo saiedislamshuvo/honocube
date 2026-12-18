@@ -6,12 +6,14 @@
  * metadata and the bulk ZIP ingest.
  */
 
-import type { Plugin, PluginContext, PluginAuthorizeContext, PluginTenancyOptions } from "@honocube/contracts";
+import type { Plugin, PluginContext, PluginAuthorizeContext, PluginTenancyOptions, RuntimeKind, RuntimeStateConfig } from "@honocube/contracts";
 import {
   guardPluginApp,
   requireTenant,
   tenantScopeMatches,
   isPluginTenantConflictError,
+  assertStoreChoice,
+  tagMemoryStore,
 } from "@honocube/contracts";
 import type { MediaAssetStore, MediaAsset } from "./store.js";
 import { createMemoryMediaAssetStore, assertSafeMediaUrl, MediaUrlError } from "./store.js";
@@ -23,10 +25,19 @@ export interface MediaPluginOptions {
   tenancy?: PluginTenancyOptions;
   /** Explicitly serve admin routes without authorization. Default: false (fail-closed). */
   public?: boolean;
+  /** Declared deployment shape (P0.6); app-level runtime via PluginContext takes precedence. */
+  runtime?: RuntimeKind;
+  state?: RuntimeStateConfig;
 }
 
 export function createMediaPlugin(options: MediaPluginOptions = {}): Plugin {
-  const store = options.store ?? createMemoryMediaAssetStore();
+  const store = options.store ??
+    tagMemoryStore(createMemoryMediaAssetStore(), "media.store", "implicit");
+  const assertStore = (runtime?: RuntimeKind, state?: RuntimeStateConfig) =>
+    assertStoreChoice({ concern: "media.store", store, runtime, state });
+  if (options.runtime !== undefined || options.state !== undefined) {
+    assertStore(options.runtime, options.state);
+  }
 
   const authorization = { authorize: options.authorize, public: options.public, message: "Unauthorized to manage media." };
 
@@ -38,6 +49,7 @@ export function createMediaPlugin(options: MediaPluginOptions = {}): Plugin {
     authorization,
 
     register(ctx: PluginContext) {
+      assertStore(ctx.runtime ?? options.runtime, ctx.state ?? options.state);
       const api = guardPluginApp(ctx.app, authorization, "media");
       (api as any).mediaAssetStore = store;
 

@@ -318,6 +318,20 @@ export function createDrizzleAdapter(
   };
 
   const transaction = async <T>(cb: (tx: DatabaseAdapter<unknown, unknown, unknown>) => Promise<T>): Promise<T> => {
+    // Fail fast (P0.6): batch-only drivers declare
+    // interactiveTransaction: false in capabilities(); honour that
+    // here instead of issuing BEGIN/COMMIT statements D1 cannot make
+    // atomic across requests.
+    if (BATCH_ONLY_DRIVERS.has(driver)) {
+      const error = new Error(
+        `[INTERACTIVE_TRANSACTION_UNSUPPORTED] Driver "${driver}" has no ` +
+        `interactive transactions; use batch() for atomic multi-statement ` +
+        `writes (with client-generated ids for nested creates), or a driver ` +
+        `with interactive transactions such as libSQL.`
+      ) as Error & { code: string };
+      error.code = "INTERACTIVE_TRANSACTION_UNSUPPORTED";
+      throw error;
+    }
     return await db.transaction(async (tx: any) => {
       const txAdapter = createDrizzleAdapter(tx, { dialect, schema: globalSchema, _resolved: { dialect, driver } });
       return await cb(txAdapter);

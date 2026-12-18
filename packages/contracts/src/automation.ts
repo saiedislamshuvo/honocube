@@ -7,6 +7,7 @@ import type { RealtimeEvent } from "./realtime.js";
 import type { ConditionOperator } from "./notifications.js";
 import type { OutboundUrlOptions } from "./outbound-url.js";
 import type { PluginTenantScope, PluginTenancyOptions } from "./plugin-tenant.js";
+import type { RuntimeKind, RuntimeStateConfig } from "./memory-store.js";
 
 export type AutomationTriggerEvent =
   | "create"
@@ -114,6 +115,10 @@ export interface AutomationEngineOptions {
    * maps tenant-less events to the single bucket.
    */
   tenancy?: PluginTenancyOptions;
+  /** Declared deployment shape (P0.6): implicit memory rule/run stores
+   * throw at startup under "workers"/"node-multi". See memory-store. */
+  runtime?: RuntimeKind;
+  state?: RuntimeStateConfig;
 }
 
 export interface AutomationEngine {

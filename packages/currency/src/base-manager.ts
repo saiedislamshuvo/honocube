@@ -21,6 +21,7 @@ import {
   type CurrencyManagerConfig,
   type CurrencyManager,
 } from "@honocube/contracts";
+import { tagMemoryStore } from "@honocube/contracts";
 
 export {
   STANDARD_CURRENCIES,
@@ -271,7 +272,7 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
     );
   };
 
-  return {
+  return tagMemoryStore({
     getBaseCurrency,
     setBaseCurrency,
     listCurrencies,
@@ -288,5 +289,5 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
     convert,
     normalizeToBase,
     formatAmount,
-  };
+  }, "currency.manager");
 }

@@ -10,6 +10,8 @@ import {
   scopeForEventTenant,
   SYSTEM_TENANT_SCOPE,
   PluginTenantConflictError,
+  assertStoreChoice,
+  tagMemoryStore,
 } from "@honocube/contracts";
 import type {
   AutomationRule,
@@ -66,11 +68,29 @@ export function createAutomationEngine(
       ? { ...rule, tenantId: scopeForEventTenant(undefined, options.tenancy)!.tenantId }
       : rule
   );
-  const ruleStore = options.ruleStore ?? createMemoryAutomationRuleStore(initialRules);
+  // Fail-fast defaults (P0.6): implicit memory stores throw under a
+  // declared workers/node-multi runtime; explicit memory warns.
+  assertStoreChoice({
+    concern: "automation.rule-store",
+    store: options.ruleStore,
+    source: options.ruleStore ? undefined : "implicit",
+    runtime: options.runtime,
+    state: options.state,
+  });
+  assertStoreChoice({
+    concern: "automation.run-store",
+    store: options.runStore,
+    source: options.runStore ? undefined : "implicit",
+    runtime: options.runtime,
+    state: options.state,
+  });
+  const ruleStore = options.ruleStore ??
+    tagMemoryStore(createMemoryAutomationRuleStore(initialRules), "automation.rule-store", "implicit");
   const ruleInitialization = options.ruleStore
     ? Promise.all(initialRules.map((rule) => ruleStore.add(rule)))
     : Promise.resolve([]);
-  const runStore = options.runStore ?? createMemoryAutomationRunStore(options.maxLogsLimit || 500);
+  const runStore = options.runStore ??
+    tagMemoryStore(createMemoryAutomationRunStore(options.maxLogsLimit || 500), "automation.run-store", "implicit");
   // Observe initialization rejections immediately so a supplied failing port
   // cannot become an unhandled rejection before its next awaited operation.
   ruleInitialization.catch(() => undefined);

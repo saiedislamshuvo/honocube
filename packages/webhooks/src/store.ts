@@ -19,6 +19,7 @@ import type {
   WebhookDeliveryFilter,
   PluginTenantScope,
 } from "@honocube/contracts";
+import { tagMemoryStore } from "@honocube/contracts";
 import {
   tenantScopeMatches,
   normalizeTenantScope,
@@ -73,7 +74,7 @@ export interface WebhookEndpointStore {
 
 export function createMemoryOutboxStore(): OutboxStore & { entries: OutboxRecord[] } {
   const entries: OutboxRecord[] = [];
-  return {
+  return tagMemoryStore({
     entries,
     record(entry) {
       entries.push(entry);
@@ -94,12 +95,12 @@ export function createMemoryOutboxStore(): OutboxStore & { entries: OutboxRecord
         if (tenantScopeMatches(scope, entries[i]!.tenantId)) entries.splice(i, 1);
       }
     },
-  };
+  }, "webhooks.outbox-store");
 }
 
 export function createMemoryDeliveryStore(maxLogSize = 500): DeliveryStore & { deliveries: WebhookDeliveryRecord[] } {
   const deliveries: WebhookDeliveryRecord[] = [];
-  return {
+  return tagMemoryStore({
     deliveries,
     record(delivery) {
       deliveries.unshift(delivery);
@@ -130,13 +131,13 @@ export function createMemoryDeliveryStore(maxLogSize = 500): DeliveryStore & { d
         if (tenantScopeMatches(scope, deliveries[i]!.tenantId)) deliveries.splice(i, 1);
       }
     },
-  };
+  }, "webhooks.delivery-store");
 }
 
 export function createMemoryWebhookEndpointStore(initial: WebhookEndpoint[] = []): WebhookEndpointStore & { endpoints: Map<string, WebhookEndpoint> } {
   const endpoints = new Map<string, WebhookEndpoint>();
   for (const ep of initial) endpoints.set(ep.id, { ...ep });
-  return {
+  return tagMemoryStore({
     endpoints,
     list(scope) {
       return Array.from(endpoints.values()).filter((ep) =>
@@ -182,5 +183,5 @@ export function createMemoryWebhookEndpointStore(initial: WebhookEndpoint[] = []
       if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return false;
       return endpoints.delete(id);
     },
-  };
+  }, "webhooks.endpoint-store");
 }

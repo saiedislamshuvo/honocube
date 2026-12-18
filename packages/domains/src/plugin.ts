@@ -1,5 +1,5 @@
-import type { Plugin, PluginContext, DomainManager, DomainMapping, PluginAuthorizeContext } from "@honocube/contracts";
-import { guardPluginApp, DomainError, requireTenant } from "@honocube/contracts";
+import type { Plugin, PluginContext, DomainManager, DomainMapping, PluginAuthorizeContext, RuntimeKind, RuntimeStateConfig } from "@honocube/contracts";
+import { guardPluginApp, DomainError, requireTenant, assertStoreChoice, tagMemoryStore } from "@honocube/contracts";
 import { createDomainManager } from "./base-manager.js";
 import { createPersistentDomainManager } from "./manager.js";
 import type { PersistentDomainManager, PersistentDomainManagerOptions } from "./manager.js";
@@ -11,6 +11,9 @@ export type DomainsPluginOptions = Omit<PersistentDomainManagerOptions, "store">
   authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
   /** Explicitly serve admin routes without authorization. Default: false (fail-closed). */
   public?: boolean;
+  /** Declared deployment shape (P0.6); app-level runtime via PluginContext takes precedence. */
+  runtime?: RuntimeKind;
+  state?: RuntimeStateConfig;
 };
 
 /**
@@ -37,8 +40,28 @@ const errorResponse = (c: any, error: any, fallback: string) => {
 };
 
 export function createDomainsPlugin(options: DomainsPluginOptions = {}): Plugin {
-  const { manager: provided, authorize, public: publicAccess, ...config } = options;
-  let manager: PersistentDomainManager | DomainManager = provided ?? createDomainManager(config);
+  const { manager: provided, authorize, public: publicAccess, runtime, state, ...config } = options;
+  let manager: PersistentDomainManager | DomainManager = provided ??
+    tagMemoryStore(createDomainManager(config), "domains.manager", "implicit");
+  // Fail-fast defaults (P0.6): without a provided manager or a
+  // persistent store, domain mappings live only in this process —
+  // implicit, so it throws under workers/node-multi. A provided
+  // memory manager is explicit: allowed with a warning.
+  const assertManager = (rt?: RuntimeKind, st?: RuntimeStateConfig) => {
+    if (provided) {
+      assertStoreChoice({ concern: "domains.manager", store: provided, runtime: rt, state: st });
+    } else if (!config.store) {
+      assertStoreChoice({
+        concern: "domains.manager",
+        store: manager,
+        source: "implicit",
+        runtime: rt,
+        state: st,
+        guidance: "Pass store (persistent domain store) so mappings are shared across instances.",
+      });
+    }
+  };
+  if (runtime !== undefined || state !== undefined) assertManager(runtime, state);
   let pending: Promise<PersistentDomainManager | DomainManager> | undefined = provided
     ? Promise.resolve(provided)
     : undefined;
@@ -57,6 +80,7 @@ export function createDomainsPlugin(options: DomainsPluginOptions = {}): Plugin 
     permissions: ["domains:manage"],
     authorization,
     register(ctx: PluginContext) {
+      assertManager(ctx.runtime ?? runtime, ctx.state ?? state);
       const api = guardPluginApp(ctx.app, authorization, "domains");
       api.get("/domains/resolve", async (c: any) => {
         const resolvedManager = await ensureManager();

@@ -1,4 +1,5 @@
 import type { NotificationRule, PluginTenantScope } from "@honocube/contracts";
+import { tagMemoryStore } from "@honocube/contracts";
 import {
   tenantScopeMatches,
   assertTenantCreateAllowed,
@@ -18,7 +19,7 @@ export interface NotificationRuleStore {
 
 export function createMemoryNotificationRuleStore(initialRules: NotificationRule[] = []): NotificationRuleStore {
   const rules = new Map(initialRules.map((rule) => [rule.id, rule]));
-  return {
+  return tagMemoryStore({
     add(rule, scope) {
       const existing = rules.get(rule.id);
       assertTenantCreateAllowed(existing?.tenantId, Boolean(existing), rule.tenantId, scope);
@@ -46,5 +47,5 @@ export function createMemoryNotificationRuleStore(initialRules: NotificationRule
       if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return false;
       return rules.delete(id);
     },
-  };
+  }, "notifications.rule-store");
 }

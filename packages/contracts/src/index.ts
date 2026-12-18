@@ -21,6 +21,7 @@ export * from "./template.js";
 export * from "./notifications.js";
 export * from "./plugin.js";
 export * from "./plugin-tenant.js";
+export * from "./memory-store.js";
 export * from "./email.js";
 export * from "./charts.js";
 export * from "./scanner.js";

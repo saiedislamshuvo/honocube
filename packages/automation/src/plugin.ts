@@ -13,16 +13,15 @@ import {
   requireTenant,
   isPluginTenantConflictError,
   singleTenantScope,
+  assertStoreChoice,
 } from "@honocube/contracts";
 import {
   createAutomationEngine,
   type AutomationEngineExOptions,
 } from "./engine.js";
-import {
-  createMemoryAutomationRuleStore,
-  createMemoryAutomationRunStore,
-  type AutomationRuleStore,
-  type AutomationRunStore,
+import type {
+  AutomationRuleStore,
+  AutomationRunStore,
 } from "./store.js";
 
 export interface AutomationPluginOptions extends AutomationEngineExOptions {
@@ -48,6 +47,24 @@ export function createAutomationPlugin(options: AutomationPluginOptions = {}): P
       }
     }
   }
+  // Factory-time fail-fast when the deployment shape is declared here
+  // (P0.6); otherwise register() asserts with the app-level runtime.
+  if (options.runtime !== undefined || options.state !== undefined) {
+    assertStoreChoice({
+      concern: "automation.rule-store",
+      store: options.ruleStore,
+      source: options.ruleStore ? undefined : "implicit",
+      runtime: options.runtime,
+      state: options.state,
+    });
+    assertStoreChoice({
+      concern: "automation.run-store",
+      store: options.runStore,
+      source: options.runStore ? undefined : "implicit",
+      runtime: options.runtime,
+      state: options.state,
+    });
+  }
   let engine: AutomationEngine | undefined;
 
   const authorization = { authorize: options.authorize, public: options.public, message: "Unauthorized to manage automations." };
@@ -66,12 +83,17 @@ export function createAutomationPlugin(options: AutomationPluginOptions = {}): P
           ? { ...rule, tenantId: singleTenantScope(options.tenancy).tenantId }
           : rule
       );
+      // Stores are NOT pre-created here: passing them through lets the
+      // engine distinguish implicit memory defaults from explicit
+      // stores and assert against the app-level runtime (P0.6).
       engine = createAutomationEngine({
         ...options,
-        initialRules: options.ruleStore ? initialRules : [],
+        initialRules,
         eventBus: ctx.eventBus,
-        ruleStore: options.ruleStore ?? createMemoryAutomationRuleStore(initialRules),
-        runStore: options.runStore ?? createMemoryAutomationRunStore(options.maxLogsLimit),
+        ruleStore: options.ruleStore,
+        runStore: options.runStore,
+        runtime: ctx.runtime ?? options.runtime,
+        state: ctx.state ?? options.state,
       });
       (ctx.app as any).automationEngine = engine;
 

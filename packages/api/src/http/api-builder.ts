@@ -223,6 +223,10 @@ export function buildApi<
     app: createPluginApp(api, globalMiddleware, contextSetter, plugin),
     eventBus,
     resources: resourceInfo,
+    // Fail-fast defaults (P0.6): declared runtime/state threaded so
+    // plugin factories can refuse implicit memory stores at startup.
+    runtime: (versionOrOptions as any)?.runtime ?? globalConfig?.runtime,
+    state: (versionOrOptions as any)?.state ?? globalConfig?.state,
     afterCommit: (tx, handler) => registerAfterCommit(tx as any, handler),
   }));
   if (plugins.length > 0) {

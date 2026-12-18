@@ -1,3 +1,4 @@
+import { tagMemoryStore } from "@honocube/contracts";
 import type {
   EventBus,
   EventBusSubscriber,
@@ -16,7 +17,7 @@ export function createEventBus(): EventBus {
     { filter: EventBusSubscriptionFilter; subscriber: EventBusSubscriber }
   >();
 
-  return {
+  return tagMemoryStore({
     publish(eventInput) {
       counter++;
       const event: RealtimeEvent = {
@@ -101,5 +102,5 @@ export function createEventBus(): EventBus {
     subscriberCount() {
       return subscriptions.size;
     },
-  };
+  }, "event-bus");
 }

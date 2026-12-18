@@ -13,6 +13,8 @@ import type {
   InAppNotification,
   PluginAuthorizeContext,
   PluginTenancyOptions,
+  RuntimeKind,
+  RuntimeStateConfig,
 } from "@honocube/contracts";
 import {
   guardPluginApp,
@@ -20,15 +22,15 @@ import {
   tenantScopeMatches,
   isPluginTenantConflictError,
   singleTenantScope,
+  assertStoreChoice,
 } from "@honocube/contracts";
 import {
   createNotificationEngine,
-  createNotificationStore,
   type NotificationStore,
   type ChannelHandler,
   type NotificationEngine,
 } from "./engine.js";
-import { createMemoryNotificationRuleStore, type NotificationRuleStore } from "./rule-store.js";
+import type { NotificationRuleStore } from "./rule-store.js";
 
 export interface NotificationsPluginOptions {
   store?: NotificationStore;
@@ -44,6 +46,9 @@ export interface NotificationsPluginOptions {
   public?: boolean;
   /** Cap for the in-memory dispatch history. */
   maxHistorySize?: number;
+  /** Declared deployment shape (P0.6); app-level runtime via PluginContext takes precedence. */
+  runtime?: RuntimeKind;
+  state?: RuntimeStateConfig;
 }
 
 export function createNotificationsPlugin(
@@ -58,6 +63,22 @@ export function createNotificationsPlugin(
         );
       }
     }
+  }
+  if (options.runtime !== undefined || options.state !== undefined) {
+    assertStoreChoice({
+      concern: "notifications.store",
+      store: options.store,
+      source: options.store ? undefined : "implicit",
+      runtime: options.runtime,
+      state: options.state,
+    });
+    assertStoreChoice({
+      concern: "notifications.rule-store",
+      store: options.ruleStore,
+      source: options.ruleStore ? undefined : "implicit",
+      runtime: options.runtime,
+      state: options.state,
+    });
   }
   let engine: NotificationEngine | undefined;
 
@@ -77,14 +98,18 @@ export function createNotificationsPlugin(
           ? { ...rule, tenantId: singleTenantScope(options.tenancy).tenantId }
           : rule
       );
+      // Stores pass through uncreated so the engine can distinguish
+      // implicit memory defaults from explicit stores (P0.6).
       engine = createNotificationEngine({
         eventBus: ctx.eventBus,
-        store: options.store ?? createNotificationStore(),
-        ruleStore: options.ruleStore ?? createMemoryNotificationRuleStore(initialRules),
-        initialRules: options.ruleStore ? initialRules : undefined,
+        store: options.store,
+        ruleStore: options.ruleStore,
+        initialRules,
         channelHandlers: options.channelSenders,
         maxHistorySize: options.maxHistorySize,
         tenancy: options.tenancy,
+        runtime: ctx.runtime ?? options.runtime,
+        state: ctx.state ?? options.state,
       });
       (ctx.app as any).notificationEngine = engine;
 

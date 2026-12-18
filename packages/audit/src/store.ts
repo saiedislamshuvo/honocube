@@ -9,7 +9,7 @@
  */
 
 import type { AuditEntry, AuditQueryFilter, PluginTenantScope } from "@honocube/contracts";
-import { tenantScopeMatches } from "@honocube/contracts";
+import { tenantScopeMatches, tagMemoryStore } from "@honocube/contracts";
 
 export interface AuditLogStore {
   record(
@@ -100,5 +100,5 @@ export function createMemoryAuditLogStore(options: {
     }
   };
 
-  return { record, getEntries, getEntry, getRecordTrail, clear };
+  return tagMemoryStore({ record, getEntries, getEntry, getRecordTrail, clear }, "audit.store");
 }

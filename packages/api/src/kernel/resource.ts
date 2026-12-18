@@ -1,4 +1,5 @@
 import { Hono, Context } from "hono";
+import { assertNonAtomicStrategy, assertRuntimeConfig, assertStoreChoice } from "@honocube/contracts";
 import { ApiError, errorBody, ValidationError } from "../utils/errors.js";
 import { hasAtomicClaim, wrapLegacyIdempotencyStorage } from "../utils/idempotency.js";
 import { createIdempotencyMiddleware } from "../kernel/idempotency-middleware.js";
@@ -59,6 +60,17 @@ export function defineResourceRouter<
 ): ResourceApp<Env, TSelect, TInsert> {
   const { resourceConfig: RESOURCE_CONFIG, realtimePolicy: REALTIME_POLICY } = symbols;
   const app = new Hono<{ Bindings: Env }>();
+
+  // Fail-fast defaults (P0.6) for standalone defineResource callers who
+  // bypass createApp's assertions; warn-once dedupes the createApp path.
+  assertRuntimeConfig(globalConfig?.runtime, globalConfig?.state);
+  if (globalConfig?.strategy === "none") {
+    assertNonAtomicStrategy({
+      runtime: globalConfig.runtime,
+      state: globalConfig.state,
+      warn: (message: string) => { if (globalConfig.logger?.warn) globalConfig.logger.warn(message); else console.warn(message); },
+    });
+  }
 
   const getAdapter = createAdapterResolver(globalConfig, config);
   const versionControl: { field: string; strategy: "optimistic" } | undefined =
@@ -228,13 +240,28 @@ export function defineResourceRouter<
   // supplies a shared memory default) or explicitly configured, so two
   // resources never silently split the key space.
   const resolveIdempotencyStorage = (): IdempotencyStorage => {
-    const configured = config.idempotency?.storage ?? globalConfig?.idempotency?.storage;
+    const configured = config.idempotency?.storage ?? globalConfig?.idempotency?.storage ?? (globalConfig as any)?._defaultIdempotencyStorage;
     if (!configured) {
       throw new Error(
         `Idempotency is enabled for resource "${config.name}" but no storage is configured. ` +
         `Pass idempotency.storage (app or resource level); there is no per-resource memory fallback.`
       );
     }
+    // Fail-fast defaults (P0.6): the app-level implicit memory storage
+    // is tagged "implicit", so enabling idempotency on a resource
+    // under a declared workers/node-multi runtime refuses here even
+    // when createApp could not know idempotency would be enabled. An
+    // explicitly passed memory storage warns and is allowed.
+    assertStoreChoice({
+      concern: "idempotency",
+      store: configured,
+      runtime: globalConfig?.runtime,
+      state: globalConfig?.state,
+      warn: (message: string) => { if (globalConfig?.logger?.warn) globalConfig.logger.warn(message); else console.warn(message); },
+      guidance:
+        "Pass idempotency.storage implementing claim/complete/release over a " +
+        "shared store (reference SQL in the README); no D1/shared store ships yet.",
+    });
     if (hasAtomicClaim(configured)) return configured;
     const allowLegacy =
       config.idempotency?.allowLegacyStorage ?? globalConfig?.idempotency?.allowLegacyStorage;

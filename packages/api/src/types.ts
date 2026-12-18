@@ -36,6 +36,8 @@ import type {
   PluginCapabilities,
   PluginAuthorization,
   PluginRouteOptions,
+  RuntimeKind,
+  RuntimeStateConfig,
 } from "@honocube/contracts";
 
 export type {
@@ -70,12 +72,27 @@ export type {
   WebhookEndpointConfig,
   WebhookEndpoint,
   WebhookDeliveryRecord,
+  RuntimeKind,
+  MemoryStorePolicy,
+  RuntimeStateConfig,
+  MemoryStoreSource,
+  MemoryStoreTag,
 } from "@honocube/contracts";
 
 export {
   definePlugin,
   createPluginRouteGuard,
   PLUGIN_API_VERSION,
+  assertStoreChoice,
+  assertNonAtomicStrategy,
+  assertRuntimeConfig,
+  tagMemoryStore,
+  isMemoryStore,
+  memoryStoreTag,
+  memoryStoreCode,
+  resetMemoryStoreWarnings,
+  MemoryStoreError,
+  MEMORY_STORE_TAG,
 } from "@honocube/contracts";
 
 export type ApiErrorStatus = 400 | 401 | 403 | 404 | 409 | 412 | 422 | 429 | 500 | 501 | 503;
@@ -462,6 +479,14 @@ export type ComputedFieldDefinition<TRecord = any, AppContext = any, TResult = a
 export interface IdempotencyConfig {
   enabled?: boolean;
   ttlMs?: number; // default 24h (86400000ms)
+  /**
+   * Storage port. No shared/D1 implementation ships in P0.6 (port-only
+   * decision): the implicit default is the in-memory storage, which
+   * fails fast under a declared workers/node-multi runtime. For a
+   * shared deployment implement `claim/complete/release` over your
+   * database — reference SQL is in the README "Fail-fast defaults"
+   * section.
+   */
   storage?: IdempotencyStorage;
   /**
    * In-flight claim lease: a crashed request's claim can be reclaimed
@@ -528,6 +553,10 @@ export interface ApiOptions {
   plugins?: Plugin[];
   /** Realtime event bus (also forwarded from createApp). */
   eventBus?: EventBus;
+  /** Declared deployment shape for standalone defineApi (P0.6);
+   * createApp's runtime takes precedence when both are set. */
+  runtime?: RuntimeKind;
+  state?: RuntimeStateConfig;
 }
 
 export interface PaginationMeta {
@@ -1325,6 +1354,21 @@ export type {
 export interface AppConfig<Env extends Record<string, unknown> = Record<string, unknown>, AppContext = any> {
   adapter: DatabaseAdapter<any, any, any> | ((c: Context<{ Bindings: Env }>) => DatabaseAdapter<any, any, any>);
   strategy?: DatabaseStrategy; // "batch" | "transaction" | "none"
+  /**
+   * Declared deployment shape (P0.6). Never sniffed. Undeclared is
+   * warn-only; "node-single" makes in-memory defaults correct and
+   * silent; "node-multi"/"workers" make *implicit* in-memory defaults
+   * (rate-limit, idempotency, event bus, plugin stores) throw at
+   * startup, and `strategy: "none"` throw unless explicitly allowed.
+   * Explicitly passed memory stores remain allowed with a warning.
+   */
+  runtime?: RuntimeKind;
+  /**
+   * Process-local state policy (P0.6): `memoryStores: "allow"` is the
+   * explicit opt-out of the fail-fast defaults, `"warn"` downgrades
+   * throws to warnings, `"throw"` refuses any memory store.
+   */
+  state?: RuntimeStateConfig;
   middleware?: MiddlewareHandler<{ Bindings: Env }>[];
   schema?: Record<string, any>; // Global schema for convenience
   logger?: AppLogger; // Global framework logger

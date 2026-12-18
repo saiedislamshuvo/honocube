@@ -5,6 +5,7 @@
  */
 
 import type { AutomationRule, AutomationExecutionResult, PluginTenantScope } from "@honocube/contracts";
+import { tagMemoryStore } from "@honocube/contracts";
 import {
   tenantScopeMatches,
   assertTenantCreateAllowed,
@@ -35,7 +36,7 @@ export function createMemoryAutomationRuleStore(
   const rules = new Map<string, AutomationRule>();
   for (const rule of initialRules) rules.set(rule.id, { ...rule });
 
-  return {
+  return tagMemoryStore({
     add(rule, scope) {
       const existing = rules.get(rule.id);
       assertTenantCreateAllowed(existing?.tenantId, Boolean(existing), rule.tenantId, scope);
@@ -65,12 +66,12 @@ export function createMemoryAutomationRuleStore(
       if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return false;
       return rules.delete(id);
     },
-  };
+  }, "automation.rule-store");
 }
 
 export function createMemoryAutomationRunStore(maxLogs = 500): AutomationRunStore & { runs: AutomationExecutionResult[] } {
   const runs: AutomationExecutionResult[] = [];
-  return {
+  return tagMemoryStore({
     runs,
     record(result) {
       runs.unshift(result);
@@ -85,5 +86,5 @@ export function createMemoryAutomationRunStore(maxLogs = 500): AutomationRunStor
         if (tenantScopeMatches(scope, runs[i]!.tenantId)) runs.splice(i, 1);
       }
     },
-  };
+  }, "automation.run-store");
 }

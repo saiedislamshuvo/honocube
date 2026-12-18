@@ -15,6 +15,8 @@ import type {
   OutboundUrlOptions,
   PluginAuthorizeContext,
   PluginTenancyOptions,
+  RuntimeKind,
+  RuntimeStateConfig,
 } from "@honocube/contracts";
 import {
   guardPluginApp,
@@ -22,6 +24,8 @@ import {
   scopeForEventTenant,
   tenantScopeMatches,
   isPluginTenantConflictError,
+  assertStoreChoice,
+  tagMemoryStore,
 } from "@honocube/contracts";
 import {
   isWebhookEventMatch,
@@ -63,6 +67,9 @@ export interface WebhookPluginOptions {
   retryBackoffMs?: number;
   /** "async" schedules delivery after the current task; "sync" awaits it. */
   mode?: "async" | "sync";
+  /** Declared deployment shape (P0.6); app-level runtime via PluginContext takes precedence. */
+  runtime?: RuntimeKind;
+  state?: RuntimeStateConfig;
 }
 
 /** Endpoint secrets are write-only: never returned in list/detail/create. */
@@ -76,7 +83,8 @@ export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin 
   // Static endpoints are operator configuration: fail fast at boot on
   // a destination the egress policy would block at delivery time.
   for (const ep of options.endpoints ?? []) validateOutboundUrl(ep.url, options.outbound);
-  const endpointStore = options.endpointStore ?? createMemoryWebhookEndpointStore();
+  const endpointStore = options.endpointStore ??
+    tagMemoryStore(createMemoryWebhookEndpointStore(), "webhooks.endpoint-store", "implicit");
   const staticEndpoints = (options.endpoints ?? []).map((ep) => {
     if (options.tenancy?.mode === "single") {
       return { ...ep, tenantId: ep.tenantId ?? scopeForEventTenant(undefined, options.tenancy)!.tenantId };
@@ -94,8 +102,20 @@ export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin 
   const endpointRegistration = Promise.all(
     staticEndpoints.map((ep) => endpointStore.register(ep))
   );
-  const outboxStore = options.outboxStore ?? createMemoryOutboxStore();
-  const deliveryStore = options.deliveryStore ?? createMemoryDeliveryStore();
+  const outboxStore = options.outboxStore ??
+    tagMemoryStore(createMemoryOutboxStore(), "webhooks.outbox-store", "implicit");
+  const deliveryStore = options.deliveryStore ??
+    tagMemoryStore(createMemoryDeliveryStore(), "webhooks.delivery-store", "implicit");
+  // Fail-fast defaults (P0.6): each implicit memory store throws under
+  // a declared workers/node-multi runtime; explicit memory warns.
+  const assertStores = (runtime?: RuntimeKind, state?: RuntimeStateConfig) => {
+    assertStoreChoice({ concern: "webhooks.endpoint-store", store: endpointStore, runtime, state });
+    assertStoreChoice({ concern: "webhooks.outbox-store", store: outboxStore, runtime, state });
+    assertStoreChoice({ concern: "webhooks.delivery-store", store: deliveryStore, runtime, state });
+  };
+  if (options.runtime !== undefined || options.state !== undefined) {
+    assertStores(options.runtime, options.state);
+  }
   const fetchFn = options.fetchFn ?? globalThis.fetch;
   const maxAttempts = options.maxAttempts ?? 3;
   const retryBackoffMs = options.retryBackoffMs ?? 1000;
@@ -199,6 +219,7 @@ export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin 
     },
 
     register(ctx: PluginContext) {
+      assertStores(ctx.runtime ?? options.runtime, ctx.state ?? options.state);
       const api = guardPluginApp(ctx.app, authorization, "webhooks");
 
 

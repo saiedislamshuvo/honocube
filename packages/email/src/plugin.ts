@@ -6,12 +6,14 @@
  * adapters — honocube ships no SMTP/API client.
  */
 
-import type { Plugin, PluginContext, EmailTemplate, EmailLayout, EmailPort, PluginAuthorizeContext, PluginTenancyOptions } from "@honocube/contracts";
+import type { Plugin, PluginContext, EmailTemplate, EmailLayout, EmailPort, PluginAuthorizeContext, PluginTenancyOptions, RuntimeKind, RuntimeStateConfig } from "@honocube/contracts";
 import {
   guardPluginApp,
   requireTenant,
   tenantScopeMatches,
   isPluginTenantConflictError,
+  assertStoreChoice,
+  tagMemoryStore,
 } from "@honocube/contracts";
 import { renderEmailTemplate } from "./templates.js";
 import type { EmailTemplateStore } from "./store.js";
@@ -28,10 +30,19 @@ export interface EmailPluginOptions {
   tenancy?: PluginTenancyOptions;
   /** Explicitly serve admin routes without authorization. Default: false (fail-closed). */
   public?: boolean;
+  /** Declared deployment shape (P0.6); app-level runtime via PluginContext takes precedence. */
+  runtime?: RuntimeKind;
+  state?: RuntimeStateConfig;
 }
 
 export function createEmailPlugin(options: EmailPluginOptions = {}): Plugin {
-  const store = options.store ?? createMemoryEmailTemplateStore();
+  const store = options.store ??
+    tagMemoryStore(createMemoryEmailTemplateStore(), "email.store", "implicit");
+  const assertStore = (runtime?: RuntimeKind, state?: RuntimeStateConfig) =>
+    assertStoreChoice({ concern: "email.store", store, runtime, state });
+  if (options.runtime !== undefined || options.state !== undefined) {
+    assertStore(options.runtime, options.state);
+  }
 
   const authorization = { authorize: options.authorize, public: options.public, message: "Unauthorized to manage email templates." };
 
@@ -43,6 +54,7 @@ export function createEmailPlugin(options: EmailPluginOptions = {}): Plugin {
     authorization,
 
     register(ctx: PluginContext) {
+      assertStore(ctx.runtime ?? options.runtime, ctx.state ?? options.state);
       const api = guardPluginApp(ctx.app, authorization, "email");
       (api as any).emailTemplateStore = store;
 

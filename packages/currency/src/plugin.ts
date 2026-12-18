@@ -7,8 +7,8 @@
  * `refreshRates()` — honocube ships none (RFC 0003 Phase 1.8).
  */
 
-import type { Plugin, PluginContext, PluginAuthorizeContext } from "@honocube/contracts";
-import { guardPluginApp } from "@honocube/contracts";
+import type { Plugin, PluginContext, PluginAuthorizeContext, RuntimeKind, RuntimeStateConfig } from "@honocube/contracts";
+import { guardPluginApp, assertStoreChoice, tagMemoryStore } from "@honocube/contracts";
 import type { CurrencyManager } from "@honocube/contracts";
 import { createCurrencyManager } from "./base-manager.js";
 import { createPersistentCurrencyManager } from "./manager.js";
@@ -34,6 +34,9 @@ export interface CurrencyPluginOptions extends PersistentCurrencyManagerConfig {
    * of silently mounting global mutation behind a tenant-level gate.
    */
   scope: "global";
+  /** Declared deployment shape (P0.6); app-level runtime via PluginContext takes precedence. */
+  runtime?: RuntimeKind;
+  state?: RuntimeStateConfig;
 }
 
 export function createCurrencyPlugin(options: CurrencyPluginOptions): Plugin {
@@ -44,8 +47,28 @@ export function createCurrencyPlugin(options: CurrencyPluginOptions): Plugin {
         "actions with a platform-admin authorize hook."
     );
   }
-  const { manager: provided, authorize, public: publicAccess, scope: _scope, ...config } = options;
-  let manager: CurrencyManager | PersistentCurrencyManager = provided ?? createCurrencyManager(config);
+  const { manager: provided, authorize, public: publicAccess, scope: _scope, runtime, state, ...config } = options;
+  let manager: CurrencyManager | PersistentCurrencyManager = provided ??
+    tagMemoryStore(createCurrencyManager(config), "currency.manager", "implicit");
+  // Fail-fast defaults (P0.6): without a provided manager AND both
+  // persistent stores, part of the catalog/rates lives only in this
+  // process's memory — implicit, so it throws under workers/node-multi.
+  // A provided memory manager is explicit: allowed with a warning.
+  const assertManager = (rt?: RuntimeKind, st?: RuntimeStateConfig) => {
+    if (provided) {
+      assertStoreChoice({ concern: "currency.manager", store: provided, runtime: rt, state: st });
+    } else if (!(config.store && config.rateStore)) {
+      assertStoreChoice({
+        concern: "currency.manager",
+        store: manager,
+        source: "implicit",
+        runtime: rt,
+        state: st,
+        guidance: "Pass both store and rateStore (or a persistent manager) so currencies and rates are shared.",
+      });
+    }
+  };
+  if (runtime !== undefined || state !== undefined) assertManager(runtime, state);
   let persistentManager: Promise<PersistentCurrencyManager> | undefined = provided
     ? Promise.resolve(provided as PersistentCurrencyManager)
     : undefined;
@@ -67,6 +90,7 @@ export function createCurrencyPlugin(options: CurrencyPluginOptions): Plugin {
     authorization,
 
     register(ctx: PluginContext) {
+      assertManager(ctx.runtime ?? runtime, ctx.state ?? state);
       const api = guardPluginApp(ctx.app, authorization, "currency");
       (api as any).currencyManager = manager;
 

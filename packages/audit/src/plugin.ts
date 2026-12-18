@@ -18,12 +18,15 @@ import type {
   PluginContext,
   PluginAuthorizeContext,
   PluginTenancyOptions,
+  RuntimeKind,
+  RuntimeStateConfig,
 } from "@honocube/contracts";
 import {
   guardPluginApp,
   requireTenant,
   scopeForEventTenant,
   tenantScopeMatches,
+  assertStoreChoice,
 } from "@honocube/contracts";
 import type { AuditLogStore } from "./store.js";
 
@@ -45,6 +48,9 @@ export interface AuditPluginOptions {
    * opt-out: `{ mode: "single" }` (one bucket, legacy unstamped rows).
    */
   tenancy?: PluginTenancyOptions;
+  /** Declared deployment shape (P0.6); app-level runtime via PluginContext takes precedence. */
+  runtime?: RuntimeKind;
+  state?: RuntimeStateConfig;
 }
 
 /** Actor identity from resolved context only — never from the body. */
@@ -62,6 +68,15 @@ const resolvedActorId = (c: any): string | number | null => {
 
 export function createAuditPlugin(options: AuditPluginOptions): Plugin {
   const { store, authorize, public: publicAccess } = options;
+  // Audit already requires an explicit store (the P0.6 precedent), so
+  // there is no implicit default to refuse; an explicitly passed
+  // memory store is allowed with a warning under multi-instance
+  // runtimes, like every other concern.
+  const assertStore = (runtime?: RuntimeKind, state?: RuntimeStateConfig) =>
+    assertStoreChoice({ concern: "audit.store", store, runtime, state });
+  if (options.runtime !== undefined || options.state !== undefined) {
+    assertStore(options.runtime, options.state);
+  }
 
   const authorization = { authorize, public: publicAccess, message: "Unauthorized to manage audit logs." };
 
@@ -83,6 +98,7 @@ export function createAuditPlugin(options: AuditPluginOptions): Plugin {
     },
 
     register(ctx: PluginContext) {
+      assertStore(ctx.runtime ?? options.runtime, ctx.state ?? options.state);
       const api = guardPluginApp(ctx.app, authorization, "audit");
 
       // GET /audit-logs

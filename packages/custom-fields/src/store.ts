@@ -5,6 +5,7 @@
  */
 
 import type { CustomFieldDefinition, PluginTenantScope } from "@honocube/contracts";
+import { tagMemoryStore } from "@honocube/contracts";
 import {
   tenantScopeMatches,
   assertTenantCreateAllowed,
@@ -37,7 +38,7 @@ export function createMemoryCustomFieldDefStore(
     store.set(def.id, def);
   }
 
-  return {
+  return tagMemoryStore({
     list(scope, collection) {
       let items = Array.from(store.values()).filter((d) =>
         tenantScopeMatches(scope, d.tenantId)
@@ -78,5 +79,5 @@ export function createMemoryCustomFieldDefStore(
         if (tenantScopeMatches(scope, def.tenantId)) store.delete(id);
       }
     },
-  };
+  }, "custom-fields.store");
 }

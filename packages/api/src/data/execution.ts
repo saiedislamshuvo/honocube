@@ -1,4 +1,4 @@
-import type { DatabaseAdapter, DatabaseStrategy } from "../adapters/base.js";
+import { assumedCapabilities, type DatabaseAdapter, type DatabaseStrategy } from "../adapters/base.js";
 import { ApiError } from "../utils/errors.js";
 import { flushAfterCommit, discardAfterCommit, createRequestContext } from "./post-commit.js";
 
@@ -73,6 +73,22 @@ export function createTransactionRunner(
     const strategy = resolveStrategy(adapter);
 
     if (strategy === "transaction" || forceTransaction) {
+      // Fail fast (P0.6): a batch-only driver (D1, neon-http,
+      // sqlite-proxy) has no interactive transaction to force. The
+      // write pipeline refuses the known cases earlier with a more
+      // specific code (D1_NESTED_TRANSACTION_UNSUPPORTED,
+      // ATOMIC_BATCH_GUARD_REQUIRED); this guard stops any other path
+      // from issuing a BEGIN the driver cannot honour and then
+      // running statements non-atomically under a transaction's name.
+      const caps = assumedCapabilities(adapter);
+      if (!caps.interactiveTransaction) {
+        throw new ApiError(500, "INTERACTIVE_TRANSACTION_UNSUPPORTED",
+          `Driver "${caps.driver}" has no interactive transactions, so this ` +
+          `write cannot run in a transaction. Use the batch strategy ` +
+          `(supplying client-generated ids for nested creates), split the ` +
+          `write into separate calls, or use a driver with interactive ` +
+          `transactions such as libSQL. Nothing was written.`);
+      }
       let context: DatabaseAdapter<any, any, any> | undefined;
       let result: T;
       try {

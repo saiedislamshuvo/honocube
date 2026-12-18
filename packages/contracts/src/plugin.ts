@@ -18,6 +18,7 @@
 import type { AuditEntry } from "./audit.js";
 import type { OutboxRecord } from "./outbox.js";
 import type { RealtimeEvent } from "./realtime.js";
+import type { RuntimeKind, RuntimeStateConfig } from "./memory-store.js";
 
 /** The plugin API version this release of the kernel speaks. */
 export const PLUGIN_API_VERSION = 1 as const;
@@ -129,6 +130,16 @@ export interface PluginContext<AppContext = unknown> {
   /** Read-only registry of composed resources (names/paths only). */
   resources: Readonly<Record<string, PluginResourceInfo>>;
   /**
+   * Declared deployment shape from `createApp({ runtime })` (P0.6),
+   * threaded so a plugin whose store defaulted to memory can fail
+   * fast at registration under workers/node-multi instead of silently
+   * splitting state per isolate/instance. Absent = undeclared
+   * (warn-only); the kernel never sniffs the runtime.
+   */
+  runtime?: RuntimeKind;
+  /** State policy from `createApp({ state })` (P0.6); see memory-store. */
+  state?: RuntimeStateConfig;
+  /**
    * Enqueue behavior to run after the given transaction commits. Used by
    * transactional plugin work (e.g. webhook delivery after outbox write).
    */
@@ -227,7 +238,15 @@ export interface PluginAuthorization<AppContext = unknown> {
 
 /** Options every first-party plugin factory accepts for its routes. */
 export type PluginRouteOptions<AppContext = unknown> =
-  PluginAuthorization<AppContext>;
+  PluginAuthorization<AppContext> & {
+    /**
+     * Declared deployment shape for standalone factory use (P0.6).
+     * When the plugin is mounted through `createApp`, the app-level
+     * `runtime`/`state` threaded via `PluginContext` take precedence.
+     */
+    runtime?: RuntimeKind;
+    state?: RuntimeStateConfig;
+  };
 
 /**
  * The shared fail-closed plugin route guard. The kernel applies it to every

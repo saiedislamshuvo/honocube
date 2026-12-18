@@ -14,6 +14,7 @@
 // Domain contracts and helpers live in @honocube/contracts (RFC 0003 Phase
 // 2.1); re-exported so the public @honocube/api surface is unchanged.
 import { DomainError } from "@honocube/contracts";
+import { tagMemoryStore } from "@honocube/contracts";
 import type {
   DomainType,
   DomainStatus,
@@ -396,7 +397,7 @@ export function createDomainManager(options: DomainManagerOptions = {}): DomainM
     domains.clear();
   };
 
-  return {
+  return tagMemoryStore({
     registerDomain,
     getDomain,
     listDomains,
@@ -407,5 +408,5 @@ export function createDomainManager(options: DomainManagerOptions = {}): DomainM
     extractSubdomain,
     isReservedSubdomain,
     clear,
-  };
+  }, "domains.manager");
 }
