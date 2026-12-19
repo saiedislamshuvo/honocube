@@ -73,8 +73,15 @@ export function createDrizzleAutomationRuleStore(options: { db: any; table: any 
       return rule && tenantScopeMatches(scope, rule.tenantId) ? rule : undefined;
     },
     async list(scope, resource) {
-      const cond = tenantCond(scope, table.tenantId);
-      let query = db.select().from(table);
+      // Resource predicate in SQL (perf B): dispatch enumerates per event,
+      // so only wildcard + matching-resource rules cross the wire. The JS
+      // filters below stay as the tenant/resource backstop.
+      const conds: any[] = [tenantCond(scope, table.tenantId)];
+      if (resource && resource !== "*") {
+        conds.push(or(eq(table.resource, "*"), eq(table.resource, resource)));
+      }
+      let query = db.select().from(table).$dynamic();
+      const cond = andAll(conds);
       if (cond) query = query.where(cond);
       const rows = await query;
       let items = rows.map(fromRow).filter((r: AutomationRule) =>

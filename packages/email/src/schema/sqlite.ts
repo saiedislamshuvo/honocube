@@ -2,7 +2,7 @@
  * Canonical SQLite email-template row shape. Complete shared contracts are
  * preserved as JSON where a portable SQL type is not appropriate.
  */
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
 
 export function declareEmailTemplateTable(name = "email_templates") {
   return sqliteTable(name, {
@@ -25,5 +25,8 @@ export function declareEmailTemplateTable(name = "email_templates") {
     tenantId: text("tenant_id"),
     createdAt: integer("created_at"), // epoch milliseconds
     updatedAt: integer("updated_at"), // epoch milliseconds
-  });
+  }, (table) => [
+    // Template list: tenant + category/locale filters (perf B).
+    index(`${name}_tenant_category_locale_idx`).on(table.tenantId, table.category, table.locale),
+  ]);
 }

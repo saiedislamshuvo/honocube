@@ -44,6 +44,43 @@ describe("Optional-package schema exports and metadata (issue #336)", () => {
     }
   });
 
+  it("keeps factory-declared indexes in parity with checked-in SQL (perf B)", () => {
+    // Indexes the plugin list/dispatch predicates rely on. Currency
+    // needs none: code and (from_code,to_code) are primary keys.
+    const expected: Record<string, string[]> = {
+      notifications: ["notifications_tenant_read_created_idx", "notification_rules_resource_enabled_idx"],
+      automation: ["automation_rules_resource_enabled_idx", "automation_runs_tenant_timestamp_idx"],
+      media: ["media_assets_tenant_collection_record_idx", "media_assets_record_idx"],
+      audit: ["audit_logs_tenant_record_timestamp_idx", "audit_logs_record_idx", "audit_logs_timestamp_idx"],
+      webhooks: ["webhook_outbox_status_retry_idx", "webhook_deliveries_tenant_timestamp_idx", "webhook_endpoints_tenant_idx"],
+      "custom-fields": ["custom_fields_collection_tenant_idx"],
+      email: ["email_templates_tenant_category_locale_idx"],
+      domains: ["tenant_domains_tenant_idx", "tenant_domains_domain_unique"],
+    };
+    for (const pkg of schemaPackages) {
+      for (const dialect of ["sqlite", "postgres", "mysql"]) {
+        const sqlPath = join(repoRoot, pkg, "schema", `${dialect}.sql`);
+        const factoryPath = join(repoRoot, pkg, "src", "schema", `${dialect}.ts`);
+        if (!existsSync(sqlPath) || !existsSync(factoryPath)) continue;
+        const sql = readFileSync(sqlPath, "utf8");
+        const factory = readFileSync(factoryPath, "utf8");
+        const sqlIndexes = [...sql.matchAll(/(?:UNIQUE )?INDEX (?:IF NOT EXISTS )?([a-z0-9_]+)/g)].map((m) => m[1]!);
+        const factorySuffixes = [...factory.matchAll(/(?:uniqueIndex|index)\(`\$\{name\}(_[a-z0-9_]+)`\)/g)].map((m) => m[1]!);
+        // Every checked-in index is declared by the factory (as
+        // `${name}<suffix>`) and vice versa — neither side drifts.
+        for (const name of sqlIndexes) {
+          expect(factorySuffixes.some((s) => name.endsWith(s)), `${pkg}/${dialect}: SQL index ${name} not declared in factory`).toBe(true);
+        }
+        for (const suffix of factorySuffixes) {
+          expect(sqlIndexes.some((n) => n.endsWith(suffix)), `${pkg}/${dialect}: factory index ${suffix} missing from SQL`).toBe(true);
+        }
+        for (const name of expected[pkg] ?? []) {
+          expect(sqlIndexes, `${pkg}/${dialect} must ship ${name}`).toContain(name);
+        }
+      }
+    }
+  });
+
   it("advertises every real Drizzle adapter and only real adapters", () => {
     for (const pkg of schemaPackages) {
       const manifest = readPackageJson(pkg);

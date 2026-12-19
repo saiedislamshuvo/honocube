@@ -5,4 +5,4 @@ CREATE TABLE IF NOT EXISTS custom_fields (
   placeholder TEXT, description TEXT, required BOOLEAN, position INTEGER,
   tenant_id TEXT
 );
-CREATE INDEX IF NOT EXISTS custom_fields_collection_idx ON custom_fields (collection);
+CREATE INDEX IF NOT EXISTS custom_fields_collection_tenant_idx ON custom_fields (collection, tenant_id);

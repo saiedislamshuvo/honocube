@@ -64,8 +64,12 @@ export function createDrizzleEmailTemplateStore(options: { db: any; table: any }
   };
   const store: EmailTemplateStore = {
     async list(scope, filter) {
+      // Category/locale equality in SQL (perf B); JS filters as backstop.
+      const conds: any[] = [tenantCond(scope, table.tenantId)];
+      if (filter?.category) conds.push(eq(table.category, filter.category));
+      if (filter?.locale) conds.push(eq(table.locale, filter.locale));
       let query = db.select().from(table).$dynamic();
-      const cond = tenantCond(scope, table.tenantId);
+      const cond = andAll(conds);
       if (cond) query = query.where(cond);
       let items = (await query).map(fromRow).filter((t: EmailTemplate) =>
         tenantScopeMatches(scope, t.tenantId)

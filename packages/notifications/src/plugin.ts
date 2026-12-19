@@ -128,9 +128,13 @@ export function createNotificationsPlugin(
         const items = (await engine!.store.list(tenant.scope, { read, limit })).filter((n) =>
           tenantScopeMatches(tenant.scope, n.tenantId)
         );
-        const unreadCount = (await engine!.store.list(tenant.scope, { read: false })).filter(
-          (n) => tenantScopeMatches(tenant.scope, n.tenantId)
-        ).length;
+        // count(*) when the store supports it (perf B); custom stores
+        // without count fall back to the scoped list length.
+        const unreadCount = engine!.store.count
+          ? await engine!.store.count(tenant.scope, { read: false })
+          : (await engine!.store.list(tenant.scope, { read: false })).filter(
+              (n) => tenantScopeMatches(tenant.scope, n.tenantId)
+            ).length;
         return c.json({ data: items, total: items.length, unreadCount });
       });
 

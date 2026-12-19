@@ -213,6 +213,32 @@ keeps installing as one train.
 - Every publishable package ships a README and LICENSE; `files`
   arrays list only files that exist.
 
+### Performance (paved road A + B)
+
+- List `meta.total` can be opted out per resource
+  (`pagination: { total: "never" }`) or per request (`?total=false`);
+  request-scoped memoisation for app context/roles/adapter factory;
+  field-permission evaluation hoisted out of the per-row loop; SSE
+  frames serialised once per event.
+- Plugin stores push predicates into SQL: automation/notification
+  dispatch enumerates only wildcard + matching-resource rules,
+  notification inbox read/limit and unread `count(*)` (new optional
+  `NotificationStore.count`, list-length fallback for custom stores),
+  mark-all-read is a single tenant-scoped `UPDATE`, webhook delivery
+  status filters before `LIMIT` (full pages), and custom-fields /
+  email / media / currency lookups filter in SQL. JS tenant checks
+  remain as backstop.
+- Plugin schema factories and checked-in `schema/<dialect>.sql` now
+  declare the indexes those predicates need (outbox status/retry,
+  deliveries tenant/timestamp, notifications tenant/read/created,
+  rules resource/enabled, custom-fields collection/tenant, audit
+  tenant/resource/record/timestamp, email/media/domains composites).
+  Existing tables are not altered — add the indexes in your migration.
+- New docs guide: Performance & Index Guidance (composite indexes per
+  query shape, aggregate and MySQL partial-index caveats). An
+  `indexGuidance()` generation API is deferred pending a design
+  decision on its shape/enforcement.
+
 ### Migration notes (brief)
 
 1. Create `honocube_write_guard` (batch drivers) and

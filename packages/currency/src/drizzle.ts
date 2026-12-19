@@ -30,7 +30,15 @@ export function createDrizzleCurrencyStore(options: { db: any; table: any }): Cu
       await db.delete(table).where(eq(table.code, code.toUpperCase()));
       return true;
     },
-    async getBaseCurrency() { return (await store.list()).find((c) => c.isBase)?.code; },
+    async getBaseCurrency() {
+      // is_base predicate + LIMIT 1 in SQL (perf B), not list-and-find.
+      const [r] = await db
+        .select({ code: table.code })
+        .from(table)
+        .where(eq(table.isBase, true))
+        .limit(1);
+      return r?.code;
+    },
     async setBaseCurrency(code) {
       const upper = code.toUpperCase();
       const next = await store.get(upper);
@@ -64,9 +72,12 @@ export function createDrizzleExchangeRateStore(options: { db: any; table: any })
       return rate;
     },
     async delete(from, to) {
-      const existing = (await store.list()).find((r) => r.from === from.toUpperCase() && r.to === to.toUpperCase());
+      // Rate lookup by (from,to) in SQL (perf B) — the composite PK
+      // serves it; no full rate-table transfer to check existence.
+      const pair = and(eq(table.from, from.toUpperCase()), eq(table.to, to.toUpperCase()));
+      const [existing] = await db.select({ from: table.from }).from(table).where(pair).limit(1);
       if (!existing) return false;
-      await db.delete(table).where(and(eq(table.from, from.toUpperCase()), eq(table.to, to.toUpperCase())));
+      await db.delete(table).where(pair);
       return true;
     },
     async clear() { await db.delete(table); },

@@ -11,3 +11,5 @@ CREATE TABLE IF NOT EXISTS notification_rules (
   conditions TEXT, match_all INTEGER, template TEXT NOT NULL,
   channels TEXT NOT NULL, tenant_id TEXT
 );
+CREATE INDEX IF NOT EXISTS notifications_tenant_read_created_idx ON notifications (tenant_id, read, created_at);
+CREATE INDEX IF NOT EXISTS notification_rules_resource_enabled_idx ON notification_rules (resource, enabled);

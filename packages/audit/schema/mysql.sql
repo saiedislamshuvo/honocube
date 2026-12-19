@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   ip VARCHAR(64),
   user_agent TEXT,
   timestamp TIMESTAMP NOT NULL,
+  INDEX audit_logs_tenant_record_timestamp_idx (tenant_id, resource, record_id, timestamp),
   INDEX audit_logs_record_idx (resource, record_id),
   INDEX audit_logs_timestamp_idx (timestamp)
 );

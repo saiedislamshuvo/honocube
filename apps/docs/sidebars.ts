@@ -49,6 +49,7 @@ const sidebars: SidebarsConfig = {
         'guides/workflows-and-state-machines',
         'guides/audit-trail-and-webhooks',
         'guides/multi-tenancy-and-rbac',
+        'guides/performance',
         'guides/computed-fields-and-naming-series',
         'guides/custom-actions',
         'guides/theme-contract',

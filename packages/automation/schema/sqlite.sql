@@ -12,3 +12,5 @@ CREATE TABLE IF NOT EXISTS automation_runs (
   actions_executed INTEGER NOT NULL DEFAULT 0, action_details TEXT,
   tenant_id TEXT
 );
+CREATE INDEX IF NOT EXISTS automation_rules_resource_enabled_idx ON automation_rules (resource, enabled);
+CREATE INDEX IF NOT EXISTS automation_runs_tenant_timestamp_idx ON automation_runs (tenant_id, timestamp);

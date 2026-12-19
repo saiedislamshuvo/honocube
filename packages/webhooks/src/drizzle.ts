@@ -4,7 +4,7 @@
  * behave identically across SQLite/Postgres/MySQL.
  */
 
-import { eq, and, desc, lte, isNull, or } from "drizzle-orm";
+import { eq, and, desc, lte, isNull, isNotNull, or, gte, lt } from "drizzle-orm";
 import type {
   OutboxRecord,
   WebhookDeliveryRecord,
@@ -181,21 +181,30 @@ export function createDrizzleDeliveryStore(options: { db: any; table: any }): De
       const conds: any[] = [tenantCond(scope, table.tenantId)];
       if (filter?.endpointUrl) conds.push(eq(table.endpointUrl, filter.endpointUrl));
       if (filter?.event) conds.push(eq(table.event, filter.event));
-      let query = db.select().from(table);
+      // Status predicate in SQL, BEFORE limit (perf B): filtering after
+      // LIMIT returned short/empty pages whenever the newest rows were
+      // mostly the other status. Success = no error and 2xx; failure is
+      // its exact negation (NULL status_code counts as failure).
+      if (filter?.status === "success") {
+        conds.push(isNull(table.error), gte(table.statusCode, 200), lt(table.statusCode, 300));
+      } else if (filter?.status === "failure") {
+        conds.push(or(
+          isNotNull(table.error),
+          isNull(table.statusCode),
+          lt(table.statusCode, 200),
+          gte(table.statusCode, 300)
+        ));
+      }
+      let query = db.select().from(table).$dynamic();
       const where = andAll(conds);
       if (where) query = query.where(where);
       query = query.orderBy(desc(table.timestamp));
       if (filter?.limit && filter.limit > 0) query = query.limit(filter.limit);
       const rows = await query;
-      let result = rows.map(fromRow).filter((d: WebhookDeliveryRecord) =>
+      // JS tenant backstop only; status was decided in SQL.
+      return rows.map(fromRow).filter((d: WebhookDeliveryRecord) =>
         tenantScopeMatches(scope, d.tenantId)
       );
-      if (filter?.status === "success") {
-        result = result.filter((d: WebhookDeliveryRecord) => !d.error && d.statusCode != null && d.statusCode >= 200 && d.statusCode < 300);
-      } else if (filter?.status === "failure") {
-        result = result.filter((d: WebhookDeliveryRecord) => Boolean(d.error) || d.statusCode == null || d.statusCode < 200 || d.statusCode >= 300);
-      }
-      return result;
     },
     async clear(scope) {
       const cond = tenantCond(scope, table.tenantId);

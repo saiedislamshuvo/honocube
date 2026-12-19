@@ -32,6 +32,12 @@ export interface NotificationStore {
   // mark-all-read only touches the caller's tenant, and there is no
   // implicit all-tenants mode. Operator code passes SYSTEM scope.
   list(scope: PluginTenantScope, filter?: { read?: boolean; limit?: number }): InAppNotification[] | Promise<InAppNotification[]>;
+  /**
+   * Optional count without transferring rows (perf B): SQL stores answer
+   * with count(*). Callers fall back to `list(...).length` when a custom
+   * store does not implement it, so existing stores keep working.
+   */
+  count?(scope: PluginTenantScope, filter?: { read?: boolean }): number | Promise<number>;
   get(id: string, scope: PluginTenantScope): (InAppNotification | undefined) | Promise<InAppNotification | undefined>;
   markAsRead(id: string, scope: PluginTenantScope): boolean | Promise<boolean>;
   markAllAsRead(scope: PluginTenantScope): number | Promise<number>;
@@ -88,6 +94,15 @@ export function createNotificationStore(): NotificationStore {
       items.sort((a, b) => b.createdAt - a.createdAt);
       if (filter.limit && filter.limit > 0) items = items.slice(0, filter.limit);
       return items;
+    },
+    count(scope, filter = {}) {
+      let total = 0;
+      for (const n of notifications.values()) {
+        if (!tenantScopeMatches(scope, n.tenantId)) continue;
+        if (filter.read !== undefined && n.read !== filter.read) continue;
+        total++;
+      }
+      return total;
     },
     get(id, scope) {
       const n = notifications.get(id);
@@ -223,7 +238,9 @@ export function createNotificationEngine(options: NotificationEngineOptions = {}
           ? scopeForEventTenant(undefined, options.tenancy)!.tenantId
           : undefined);
       const effectiveEvent = { ...event, tenantId: effectiveTenantId };
-      const matching = (await ruleStore.list(SYSTEM_TENANT_SCOPE)).filter((rule) =>
+      // Dispatch passes the event resource (perf B) so SQL stores only
+      // return wildcard + matching rules; evaluateRule still decides.
+      const matching = (await ruleStore.list(SYSTEM_TENANT_SCOPE, event.resource)).filter((rule) =>
         evaluateRule(rule, effectiveEvent)
       );
       const output: DispatchedNotification[] = [];

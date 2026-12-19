@@ -17,3 +17,6 @@ CREATE TABLE IF NOT EXISTS webhook_endpoints (
   enabled INTEGER NOT NULL DEFAULT 1, tenant_id TEXT,
   created_at TEXT, updated_at TEXT
 );
+CREATE INDEX IF NOT EXISTS webhook_outbox_status_retry_idx ON webhook_outbox (status, next_retry_at);
+CREATE INDEX IF NOT EXISTS webhook_deliveries_tenant_timestamp_idx ON webhook_deliveries (tenant_id, timestamp);
+CREATE INDEX IF NOT EXISTS webhook_endpoints_tenant_idx ON webhook_endpoints (tenant_id);

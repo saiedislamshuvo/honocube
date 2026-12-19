@@ -1,4 +1,4 @@
-import { desc, eq, and, or, isNull } from "drizzle-orm";
+import { desc, eq, and, or, isNull, sql } from "drizzle-orm";
 import type { InAppNotification, NotificationRule, PluginTenantScope } from "@honocube/contracts";
 import {
   tenantScopeMatches,
@@ -44,14 +44,34 @@ export function createDrizzleNotificationStore(options: { db: any; table: any })
       return n;
     },
     async list(scope, filter = {}) {
+      // read + limit in SQL (perf B): a limit=50 inbox page no longer
+      // transfers the tenant's whole notification history. JS filters
+      // below stay as the tenant/read backstop.
+      const conds: any[] = [tenantCond(scope, table.tenantId)];
+      if (filter.read !== undefined) conds.push(eq(table.read, filter.read));
       let query = db.select().from(table).$dynamic();
-      const cond = tenantCond(scope, table.tenantId);
+      const cond = andAll(conds);
       if (cond) query = query.where(cond);
-      let rows = (await query.orderBy(desc(table.createdAt))).map(fromRow).filter(
+      query = query.orderBy(desc(table.createdAt));
+      if (filter.limit && filter.limit > 0) query = query.limit(filter.limit);
+      let rows = (await query).map(fromRow).filter(
         (n: InAppNotification) => tenantScopeMatches(scope, n.tenantId)
       );
       if (filter.read !== undefined) rows = rows.filter((n: InAppNotification) => n.read === filter.read);
       return filter.limit && filter.limit > 0 ? rows.slice(0, filter.limit) : rows;
+    },
+    async count(scope, filter = {}) {
+      // count(*) in SQL (perf B) — the unread badge must not transfer
+      // every unread row just to measure its length. No tenant column +
+      // multi-tenant scope fails closed (there is no JS backstop here).
+      if (!table.tenantId && scope.mode === "multi") return 0;
+      const conds: any[] = [tenantCond(scope, table.tenantId)];
+      if (filter.read !== undefined) conds.push(eq(table.read, filter.read));
+      let query = db.select({ value: sql`count(*)` }).from(table).$dynamic();
+      const cond = andAll(conds);
+      if (cond) query = query.where(cond);
+      const [row] = await query;
+      return Number(row?.value ?? 0);
     },
     async get(id, scope) {
       const [row] = await db
@@ -72,11 +92,24 @@ export function createDrizzleNotificationStore(options: { db: any; table: any })
       return true;
     },
     async markAllAsRead(scope) {
-      let changed = 0;
-      for (const item of await store.list(scope, { read: false })) {
-        if (await store.markAsRead(item.id, scope)) changed++;
+      // One UPDATE (perf B), not list + per-row get/update. The tenant
+      // predicate is in the WHERE, so only the caller's unread rows
+      // change; the count comes from RETURNING where the dialect has
+      // it (SQLite/Postgres) or the driver result packet (MySQL).
+      // No tenant column + multi-tenant scope fails closed.
+      if (!table.tenantId && scope.mode === "multi") return 0;
+      const cond = andAll([tenantCond(scope, table.tenantId), eq(table.read, false)]);
+      let query = db.update(table).set({ read: true }).$dynamic();
+      if (cond) query = query.where(cond);
+      if (typeof query.returning === "function") {
+        const rows = await query.returning({ id: table.id });
+        return rows.length;
       }
-      return changed;
+      const raw: any = await query;
+      const changed = Number(
+        raw?.affectedRows ?? raw?.rowsAffected ?? raw?.rowCount ?? raw?.changes ?? raw?.meta?.changes ?? 0
+      );
+      return Number.isFinite(changed) ? changed : 0;
     },
     async delete(id, scope) {
       const existing = await store.get(id, scope);
@@ -130,8 +163,13 @@ export function createDrizzleNotificationRuleStore(options: { db: any; table: an
       return rule && tenantScopeMatches(scope, rule.tenantId) ? rule : undefined;
     },
     async list(scope, resource) {
+      // Resource predicate in SQL (perf B), JS filters as backstop.
+      const conds: any[] = [tenantCond(scope, table.tenantId)];
+      if (resource && resource !== "*") {
+        conds.push(or(eq(table.resource, "*"), eq(table.resource, resource)));
+      }
       let query = db.select().from(table).$dynamic();
-      const cond = tenantCond(scope, table.tenantId);
+      const cond = andAll(conds);
       if (cond) query = query.where(cond);
       const rules = (await query).map(fromRow).filter((r: NotificationRule) =>
         tenantScopeMatches(scope, r.tenantId)

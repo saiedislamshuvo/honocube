@@ -280,7 +280,10 @@ export function createAutomationEngine(
 
     async getRules(resource, scope = SYSTEM_TENANT_SCOPE) {
       await ruleInitialization;
-      const all = (await ruleStore.list(scope)).filter((r) =>
+      // Pass the resource through so SQL stores push the predicate down
+      // (perf B); "*" means "all rules" here, so it is not passed (the
+      // store-level "*" filter would mean wildcard-rules-only in memory).
+      const all = (await ruleStore.list(scope, resource && resource !== "*" ? resource : undefined)).filter((r) =>
         tenantScopeMatches(scope, r.tenantId)
       );
       if (resource && resource !== "*") {
@@ -338,7 +341,10 @@ export function createAutomationEngine(
           : undefined);
       const effectiveEvent = { ...event, tenantId: effectiveTenantId };
 
-      for (const rule of await ruleStore.list(SYSTEM_TENANT_SCOPE)) {
+      // Dispatch passes the event resource (perf B): SQL stores return
+      // only wildcard + matching rules instead of the whole rule table.
+      // The enabled/event/tenant checks below are unchanged.
+      for (const rule of await ruleStore.list(SYSTEM_TENANT_SCOPE, event.resource)) {
         if (!rule.enabled) continue;
 
         // 1. Resource match

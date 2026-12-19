@@ -3,7 +3,7 @@
  * The single column contract — `schema/mysql.sql` is generated from this.
  */
 
-import { mysqlTable, varchar, text, json, int, boolean } from "drizzle-orm/mysql-core";
+import { mysqlTable, varchar, text, json, int, boolean, index } from "drizzle-orm/mysql-core";
 
 export function declareCustomFieldTable(name = "custom_fields") {
   return mysqlTable(name, {
@@ -19,5 +19,9 @@ export function declareCustomFieldTable(name = "custom_fields") {
     required: boolean("required"),
     position: int("position"),
     tenantId: varchar("tenant_id", { length: 64 }),
-  });
+  }, (table) => [
+    // Definition list: collection + tenant scope (perf B). The
+    // collection prefix also serves collection-only lookups.
+    index(`${name}_collection_tenant_idx`).on(table.collection, table.tenantId),
+  ]);
 }

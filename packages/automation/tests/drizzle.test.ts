@@ -75,3 +75,35 @@ describe("Drizzle automation persistence (issue #349)", () => {
     })).json()) as any).data.enabled).toBe(false);
   });
 });
+
+describe("Automation dispatch resource pushdown (perf B)", () => {
+  it("processEvent passes the event resource and only matching/wildcard rules run", async () => {
+    const { createMemoryAutomationRuleStore } = await import("../src/store.js");
+    const mk = (id: string, resource: string) => ({
+      id, name: id, enabled: true, resource, event: "create",
+      actions: [{ type: "log_activity" }], tenantId: "tenant-a",
+    }) as any;
+    const inner = createMemoryAutomationRuleStore([
+      mk("r-tickets", "tickets"), mk("r-orders", "orders"), mk("r-all", "*"),
+    ]);
+    const seen: Array<string | undefined> = [];
+    const ruleStore = {
+      ...inner,
+      list(scope: any, resource?: string) {
+        seen.push(resource);
+        return inner.list(scope, resource);
+      },
+    };
+    const engine = createAutomationEngine({ ruleStore: ruleStore as any });
+    const results = await engine.processEvent({
+      resource: "tickets", type: "create", data: { id: 1 }, tenantId: "tenant-a",
+    } as any);
+    expect(seen).toContain("tickets");
+    expect(results.map((r) => r.ruleId).sort()).toEqual(["r-all", "r-tickets"]);
+    // getRules passes the resource through too ("*" still means all).
+    seen.length = 0;
+    expect(await engine.getRules("orders")).toHaveLength(2);
+    expect(seen).toContain("orders");
+    expect(await engine.getRules("*")).toHaveLength(3);
+  });
+});

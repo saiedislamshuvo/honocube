@@ -3,7 +3,7 @@
  * The single column contract — `schema/postgres.sql` is generated from these.
  */
 
-import { pgTable, text, integer, jsonb, timestamp, boolean } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, jsonb, timestamp, boolean, index } from "drizzle-orm/pg-core";
 
 export function declareOutboxTable(name = "webhook_outbox") {
   return pgTable(name, {
@@ -20,7 +20,10 @@ export function declareOutboxTable(name = "webhook_outbox") {
     nextRetryAt: timestamp("next_retry_at", { withTimezone: true, mode: "string" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }),
-  });
+  }, (table) => [
+    // Due-work poll: status + retry time (perf B).
+    index(`${name}_status_retry_idx`).on(table.status, table.nextRetryAt),
+  ]);
 }
 
 export function declareWebhookDeliveryTable(name = "webhook_deliveries") {
@@ -38,7 +41,10 @@ export function declareWebhookDeliveryTable(name = "webhook_deliveries") {
     responseBody: text("response_body"),
     tenantId: text("tenant_id"),
     timestamp: timestamp("timestamp", { withTimezone: true, mode: "string" }).notNull(),
-  });
+  }, (table) => [
+    // Delivery log list: tenant scope, newest first (perf B).
+    index(`${name}_tenant_timestamp_idx`).on(table.tenantId, table.timestamp),
+  ]);
 }
 
 export function declareWebhookEndpointTable(name = "webhook_endpoints") {
@@ -54,5 +60,8 @@ export function declareWebhookEndpointTable(name = "webhook_endpoints") {
     tenantId: text("tenant_id"),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }),
     updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }),
-  });
+  }, (table) => [
+    // Endpoint list is tenant-scoped (perf B).
+    index(`${name}_tenant_idx`).on(table.tenantId),
+  ]);
 }

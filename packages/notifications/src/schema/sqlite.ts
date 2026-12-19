@@ -3,7 +3,7 @@
  * The single column contract — `schema/sqlite.sql` is generated from these.
  */
 
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
 
 export function declareNotificationTable(name = "notifications") {
   return sqliteTable(name, {
@@ -18,7 +18,10 @@ export function declareNotificationTable(name = "notifications") {
     read: integer("read", { mode: "boolean" }).notNull().default(false),
     createdAt: integer("created_at").notNull(),
     tenantId: text("tenant_id"),
-  });
+  }, (table) => [
+    // Inbox list / unread count / mark-all-read (perf B).
+    index(`${name}_tenant_read_created_idx`).on(table.tenantId, table.read, table.createdAt),
+  ]);
 }
 
 export function declareNotificationRuleTable(name = "notification_rules") {
@@ -34,5 +37,8 @@ export function declareNotificationRuleTable(name = "notification_rules") {
     template: text("template").notNull(), // JSON
     channels: text("channels").notNull(), // JSON
     tenantId: text("tenant_id"),
-  });
+  }, (table) => [
+    // Dispatch enumerates wildcard + matching-resource rules (perf B).
+    index(`${name}_resource_enabled_idx`).on(table.resource, table.enabled),
+  ]);
 }

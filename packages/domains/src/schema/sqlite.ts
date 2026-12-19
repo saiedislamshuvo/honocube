@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export function declareTenantDomainTable(name = "tenant_domains") {
   return sqliteTable(name, {
@@ -21,5 +21,6 @@ export function declareTenantDomainTable(name = "tenant_domains") {
     // store level even when two instances race past the manager check.
     // Existing duplicate rows must be deduped before this index is added.
     uniqueIndex(`${name}_domain_unique`).on(table.domain),
+    index(`${name}_tenant_idx`).on(table.tenantId),
   ]);
 }

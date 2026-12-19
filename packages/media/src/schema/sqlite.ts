@@ -3,7 +3,7 @@
  * The single column contract — `schema/sqlite.sql` is generated from this.
  */
 
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
 
 export function declareMediaAssetTable(name = "media_assets") {
   return sqliteTable(name, {
@@ -19,5 +19,10 @@ export function declareMediaAssetTable(name = "media_assets") {
     tenantId: text("tenant_id"),
     createdAt: text("created_at"),
     updatedAt: text("updated_at"),
-  });
+  }, (table) => [
+    // Asset list: tenant + collection/record filters (perf B); the
+    // collection/record index serves system-scope collection lookups.
+    index(`${name}_tenant_collection_record_idx`).on(table.tenantId, table.collection, table.recordId),
+    index(`${name}_record_idx`).on(table.collection, table.recordId),
+  ]);
 }

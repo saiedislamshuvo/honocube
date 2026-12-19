@@ -3,7 +3,7 @@
  * The single column contract — `schema/sqlite.sql` is generated from these.
  */
 
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
 
 export function declareAutomationRuleTable(name = "automation_rules") {
   return sqliteTable(name, {
@@ -19,7 +19,10 @@ export function declareAutomationRuleTable(name = "automation_rules") {
     matchAll: integer("match_all", { mode: "boolean" }),
     actions: text("actions").notNull(), // JSON
     tenantId: text("tenant_id"),
-  });
+  }, (table) => [
+    // Dispatch enumerates wildcard + matching-resource rules (perf B).
+    index(`${name}_resource_enabled_idx`).on(table.resource, table.enabled),
+  ]);
 }
 
 export function declareAutomationRunTable(name = "automation_runs") {
@@ -35,5 +38,8 @@ export function declareAutomationRunTable(name = "automation_runs") {
     actionsExecuted: integer("actions_executed").notNull().default(0),
     actionDetails: text("action_details"), // JSON
     tenantId: text("tenant_id"),
-  });
+  }, (table) => [
+    // Run-log list: tenant scope, newest first, limited (perf B).
+    index(`${name}_tenant_timestamp_idx`).on(table.tenantId, table.timestamp),
+  ]);
 }

@@ -75,8 +75,11 @@ export function createDrizzleCustomFieldDefStore(options: {
   };
   return {
     async list(scope, collection) {
+      // Collection equality in SQL (perf B); JS filters stay as backstop.
+      const conds: any[] = [tenantCond(scope, table.tenantId)];
+      if (collection) conds.push(eq(table.collection, collection));
       let query = db.select().from(table).$dynamic();
-      const cond = tenantCond(scope, table.tenantId);
+      const cond = andAll(conds);
       if (cond) query = query.where(cond);
       const rows = await query;
       let items = rows.map(fromRow).filter((d: CustomFieldDefinition) =>

@@ -6,3 +6,4 @@ CREATE TABLE IF NOT EXISTS media_assets (
   created_at TEXT, updated_at TEXT
 );
 CREATE INDEX IF NOT EXISTS media_assets_record_idx ON media_assets (collection, record_id);
+CREATE INDEX IF NOT EXISTS media_assets_tenant_collection_record_idx ON media_assets (tenant_id, collection, record_id);

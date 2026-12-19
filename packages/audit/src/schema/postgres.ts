@@ -3,7 +3,7 @@
  * The single column contract — `schema/postgres.sql` is generated from this.
  */
 
-import { pgTable, text, jsonb, timestamp } from "drizzle-orm/pg-core";
+import { pgTable, text, jsonb, timestamp, index } from "drizzle-orm/pg-core";
 
 export function declareAuditTable(name = "audit_logs") {
   return pgTable(name, {
@@ -22,7 +22,14 @@ export function declareAuditTable(name = "audit_logs") {
     ip: text("ip"),
     userAgent: text("user_agent"),
     timestamp: timestamp("timestamp", { withTimezone: true, mode: "string" }).notNull(),
-  });
+  }, (table) => [
+    // Record trail / filtered entries: tenant + resource + record,
+    // newest first (perf B). Record/timestamp indexes serve
+    // system-scope resource and time-range lookups.
+    index(`${name}_tenant_record_timestamp_idx`).on(table.tenantId, table.resource, table.recordId, table.timestamp),
+    index(`${name}_record_idx`).on(table.resource, table.recordId),
+    index(`${name}_timestamp_idx`).on(table.timestamp),
+  ]);
 }
 
 export type AuditTable = ReturnType<typeof declareAuditTable>;

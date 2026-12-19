@@ -45,6 +45,16 @@ describe("honocube generate (Issue #268)", () => {
     expect(domains.factoryImport).toContain("declareTenantDomainTable");
   });
 
+  it("emits the perf-B plugin indexes in generated DDL", () => {
+    const webhooks = generate("webhooks", { dialect: "mysql", out: tmpOut() });
+    expect(webhooks.files[0].sql).toContain("webhook_outbox_status_retry_idx");
+    expect(webhooks.files[0].sql).toContain("webhook_deliveries_tenant_timestamp_idx");
+    const notifications = generate("notifications", { dialect: "sqlite", out: tmpOut() });
+    expect(notifications.files[0].sql).toContain("notifications_tenant_read_created_idx");
+    const audit = generate("audit", { dialect: "postgres", out: tmpOut() });
+    expect(audit.files[0].sql).toContain("audit_logs_tenant_record_timestamp_idx");
+  });
+
   it("refuses honestly for unknown plugins and missing dialects", () => {
     expect(() => generate("nope")).toThrow(/Unknown plugin/);
     // import is the one plugin package with no tables of its own.

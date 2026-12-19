@@ -20,3 +20,4 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 CREATE INDEX IF NOT EXISTS audit_logs_record_idx ON audit_logs (resource, record_id);
 CREATE INDEX IF NOT EXISTS audit_logs_timestamp_idx ON audit_logs (timestamp);
+CREATE INDEX IF NOT EXISTS audit_logs_tenant_record_timestamp_idx ON audit_logs (tenant_id, resource, record_id, timestamp);

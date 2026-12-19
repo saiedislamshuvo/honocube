@@ -21,3 +21,4 @@ CREATE TABLE IF NOT EXISTS email_templates (
   created_at INTEGER,
   updated_at INTEGER
 );
+CREATE INDEX IF NOT EXISTS email_templates_tenant_category_locale_idx ON email_templates (tenant_id, category, locale);

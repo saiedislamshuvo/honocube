@@ -3,7 +3,7 @@
  * The single column contract — `schema/sqlite.sql` is generated from these.
  */
 
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
 
 export function declareOutboxTable(name = "webhook_outbox") {
   return sqliteTable(name, {
@@ -20,7 +20,10 @@ export function declareOutboxTable(name = "webhook_outbox") {
     nextRetryAt: text("next_retry_at"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at"),
-  });
+  }, (table) => [
+    // Due-work poll: status + retry time (perf B).
+    index(`${name}_status_retry_idx`).on(table.status, table.nextRetryAt),
+  ]);
 }
 
 export function declareWebhookDeliveryTable(name = "webhook_deliveries") {
@@ -38,7 +41,10 @@ export function declareWebhookDeliveryTable(name = "webhook_deliveries") {
     responseBody: text("response_body"),
     tenantId: text("tenant_id"),
     timestamp: text("timestamp").notNull(),
-  });
+  }, (table) => [
+    // Delivery log list: tenant scope, newest first (perf B).
+    index(`${name}_tenant_timestamp_idx`).on(table.tenantId, table.timestamp),
+  ]);
 }
 
 export function declareWebhookEndpointTable(name = "webhook_endpoints") {
@@ -54,5 +60,8 @@ export function declareWebhookEndpointTable(name = "webhook_endpoints") {
     tenantId: text("tenant_id"),
     createdAt: text("created_at"),
     updatedAt: text("updated_at"),
-  });
+  }, (table) => [
+    // Endpoint list is tenant-scoped (perf B).
+    index(`${name}_tenant_idx`).on(table.tenantId),
+  ]);
 }

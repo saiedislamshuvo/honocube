@@ -52,8 +52,13 @@ export function createDrizzleMediaAssetStore(options: { db: any; table: any }): 
   };
   const store: MediaAssetStore = {
     async list(scope, filter) {
+      // Collection/recordId equality in SQL (perf B); record_id is stored
+      // as text, so compare the string form. JS filters stay as backstop.
+      const conds: any[] = [tenantCond(scope, table.tenantId)];
+      if (filter?.collection) conds.push(eq(table.collection, filter.collection));
+      if (filter?.recordId !== undefined) conds.push(eq(table.recordId, String(filter.recordId)));
       let query = db.select().from(table).$dynamic();
-      const cond = tenantCond(scope, table.tenantId);
+      const cond = andAll(conds);
       if (cond) query = query.where(cond);
       let items = (await query).map(fromRow).filter((a: MediaAsset) =>
         tenantScopeMatches(scope, a.tenantId)

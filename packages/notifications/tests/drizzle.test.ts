@@ -39,3 +39,70 @@ describe("Durable notifications (issue #351)", () => {
     expect(await restored.removeRule(rule.id)).toBe(true);
   });
 });
+
+describe("Notification store SQL pushdown (perf B)", () => {
+  it("counts unread with count(*), lists read+limit, and mark-all-read returns the tenant-scoped count", async () => {
+    const { tenantScope } = await import("@honocube/contracts");
+    const { createNotificationStore } = await import("../src/engine.js");
+    const client = createClient({ url: ":memory:" });
+    const db = drizzle(client);
+    await client.execute(`CREATE TABLE notifications (id TEXT PRIMARY KEY, rule_id TEXT, title TEXT NOT NULL, body TEXT NOT NULL, severity TEXT NOT NULL DEFAULT 'info', resource TEXT, record_id TEXT, data TEXT, read INTEGER NOT NULL DEFAULT false, created_at INTEGER NOT NULL, tenant_id TEXT)`);
+    const store = createDrizzleNotificationStore({ db, table: declareNotificationTable() });
+    for (let i = 0; i < 10; i++) {
+      await store.add({
+        id: `a${i}`, title: "t", body: "b", severity: "info",
+        read: i < 4, createdAt: i, tenantId: "tenant-a",
+      } as any);
+    }
+    await store.add({
+      id: "b0", title: "t", body: "b", severity: "info",
+      read: false, createdAt: 99, tenantId: "tenant-b",
+    } as any);
+
+    const scopeA = tenantScope("tenant-a");
+    expect(await store.count!(scopeA, { read: false })).toBe(6);
+    expect(await store.count!(scopeA)).toBe(10);
+    expect(await store.count!(tenantScope("tenant-b"), { read: false })).toBe(1);
+    // read + limit in SQL: newest unread first, full page.
+    const page = await store.list(scopeA, { read: false, limit: 3 });
+    expect(page.map((n) => n.id)).toEqual(["a9", "a8", "a7"]);
+
+    // Single UPDATE: only tenant-a's 6 unread change; tenant-b untouched.
+    expect(await store.markAllAsRead(scopeA)).toBe(6);
+    expect(await store.count!(scopeA, { read: false })).toBe(0);
+    expect(await store.count!(tenantScope("tenant-b"), { read: false })).toBe(1);
+    expect(await store.markAllAsRead(scopeA)).toBe(0);
+
+    // Memory store implements the same optional count.
+    const memory = createNotificationStore();
+    await memory.add({ id: "m1", title: "t", body: "b", severity: "info", read: false, createdAt: 1, tenantId: "tenant-a" } as any);
+    await memory.add({ id: "m2", title: "t", body: "b", severity: "info", read: true, createdAt: 2, tenantId: "tenant-a" } as any);
+    expect(await memory.count!(scopeA, { read: false })).toBe(1);
+    expect(await memory.count!(scopeA)).toBe(2);
+  });
+
+  it("dispatch passes the event resource to the rule store", async () => {
+    const { createMemoryNotificationRuleStore } = await import("../src/rule-store.js");
+    const inner = createMemoryNotificationRuleStore([
+      { id: "r-tickets", name: "tickets", enabled: true, resource: "tickets", event: "create",
+        template: { title: "t", body: "b" }, channels: [{ type: "in_app" }], tenantId: "tenant-a" } as any,
+      { id: "r-orders", name: "orders", enabled: true, resource: "orders", event: "create",
+        template: { title: "t", body: "b" }, channels: [{ type: "in_app" }], tenantId: "tenant-a" } as any,
+    ]);
+    const seen: Array<string | undefined> = [];
+    const ruleStore = {
+      ...inner,
+      list(scope: any, resource?: string) {
+        seen.push(resource);
+        return inner.list(scope, resource);
+      },
+    };
+    const engine = createNotificationEngine({ ruleStore: ruleStore as any });
+    const results = await engine.processEvent({
+      resource: "tickets", type: "create", data: { id: 1 }, tenantId: "tenant-a",
+    } as any);
+    expect(seen).toContain("tickets");
+    expect(results).toHaveLength(1);
+    expect(results[0]!.ruleId).toBe("r-tickets");
+  });
+});
