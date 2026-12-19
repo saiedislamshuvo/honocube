@@ -16,6 +16,39 @@ Nothing here is published. Internal dependency ranges and package
 versions are intentionally untouched until that gate, so the workspace
 keeps installing as one train.
 
+### Performance — paved road A
+
+- **Count opt-out:** `pagination: { total: "never" }` or per-request
+  `?total=false` skips the list COUNT query (normal, FTS-fallback and
+  ranked branches; ranked relation append still runs its local count
+  when it needs the offset). Meta omits `total`/`totalPages` instead
+  of fabricating them; offset `hasNext` is proved by fetching
+  `limit + 1` rows. `total` is now a reserved query parameter, and
+  OpenAPI `PaginationMeta.total` is no longer required. Empty cursor
+  pages report `hasNext: false, hasPrev: false` — only what the
+  extra-row fetch proved. Ranked `meta.total` remains the full match
+  count, uncapped by `search.virtualTable.maxCandidates`.
+- **Request-scoped capability memoisation:** `getContext` resolves
+  once per request and the same appContext snapshot is shared by
+  handlers, realtime, custom actions, import and idempotency;
+  `auth.getRole` memoises per appContext, `auth.can` per
+  appContext + permission for record-independent calls only, and
+  adapter factories resolve once per request. Rejections are never
+  cached. Capabilities are a request-start snapshot: mid-request
+  changes land next request, except SSE re-authorization, which
+  deliberately takes a fresh snapshot.
+- **FLAC hoist:** record-independent field rules (boolean, role
+  array, role string without `auth.can`) evaluate once per
+  projection/write batch instead of per row, reusing
+  `deniedReadFields` where the caller computed it; function and
+  `auth.can` string rules still evaluate per row against the same
+  snapshot.
+- **SSE serialise-once:** one event fanned out to many streams is
+  JSON-encoded once (WeakMap frame cache, byte-identical frames);
+  the in-memory event bus indexes subscriptions by resource plus a
+  wildcard bucket with tenant/type allow-sets precomputed at
+  subscribe time. No `EventBus` interface change.
+
 ### Breaking — security (P0.1)
 
 - **Domains:** registering an existing (normalized) domain answers

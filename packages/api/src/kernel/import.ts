@@ -1,5 +1,6 @@
 import { ApiError } from "../utils/errors.js";
 import { projectSystemRecord } from "./project-system.js";
+import { resolveAppContext } from "../auth/request-context.js";
 
 /**
  * Mounts the single import route (epic #384 phase 6):
@@ -18,7 +19,7 @@ import { projectSystemRecord } from "./project-system.js";
  */
 export function mountImportRoutes(app: any, deps: any) {
   const {
-    config, globalConfig, getAdapter, checkRateLimit, checkAccess,
+    config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess,
     resolveTenancyContext, buildConstraintConditions, writePipeline,
     emitEvent, invalidateCache, versionControl, methods, finalize,
   } = deps;
@@ -45,8 +46,10 @@ export function mountImportRoutes(app: any, deps: any) {
     c,
     config,
     getAdapter,
+    // Shared request snapshot: import rows see the same appContext the
+    // route resolved, however many times the executor asks.
     getContext: async (cc: any) =>
-      (globalConfig?.getContext ? await globalConfig.getContext(cc) : {}) as any,
+      (getContext ? await getContext(cc) : await resolveAppContext(cc, globalConfig)) as any,
     checkRateLimit: (cc: any, appContext: any) => checkRateLimit(cc, appContext),
     checkAccess,
     resolveTenancy: (cc: any, appContext: any, adapter: any) =>

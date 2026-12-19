@@ -6,6 +6,7 @@ import { createMemoryRateLimitStore, parseWindow } from "../utils/rate-limit.js"
 import { getClientIp, isTrustProxy } from "../http/request-info.js";
 import { getUserRoles } from "../policy/roles.js";
 import { deniedReadFields } from "../policy/access/field.js";
+import { canMemoised } from "../auth/permission.js";
 
 /** cyrb53 — small deterministic hash; cache keys need no crypto strength. */
 function hashPolicy(material: string): string {
@@ -86,7 +87,7 @@ export function createServicePolicies(globalConfig: any, config: any) {
         if (typeof permission !== "string") continue;
         let granted = false;
         try {
-          granted = Boolean(await globalConfig.auth.can(appContext, permission, undefined));
+          granted = await canMemoised(globalConfig.auth, appContext, permission, undefined);
         } catch {
           granted = false;
         }

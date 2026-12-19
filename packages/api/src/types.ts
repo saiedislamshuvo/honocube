@@ -878,6 +878,18 @@ export interface ResourcePaginationConfig {
   defaultLimit?: number;
   maxLimit?: number;
   cursorColumn?: string;
+  /**
+   * Whether list responses run the COUNT query behind `meta.total` /
+   * `meta.totalPages`. Default `"always"`. `"never"` skips the count on
+   * every list request (clients cannot re-enable it): meta omits
+   * `total`/`totalPages` and `hasNext` is proved by fetching one extra
+   * row. Per request, `?total=false` opts out the same way on an
+   * `"always"` resource. For relevance-ranked search, `meta.total` is
+   * the full match count and is not capped by
+   * `search.virtualTable.maxCandidates`, so it can exceed the reachable
+   * ranked window when a cap is set.
+   */
+  total?: "always" | "never";
 }
 
 export interface ResourceAggregateConfig {
@@ -1418,6 +1430,16 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
   storage?: AppStorage; // Global storage provider
   mediaBaseUrl?: string; // e.g., 'https://cdn.example.com/'
   onEvent?: (event: ResourceEvent<AppContext>) => Promise<void> | void;
+  /**
+   * Resolves the caller's appContext. Called ONCE per request: the
+   * result is the request-start capability snapshot shared by every
+   * surface (handlers, realtime, actions, import, idempotency), and
+   * role/permission checks memoise against that object's identity.
+   * Mutating capabilities mid-request therefore does not take effect
+   * until the next request; SSE re-authorization deliberately takes a
+   * fresh snapshot so revocation lands on live streams. A rejection is
+   * not cached — the next surface to ask retries.
+   */
   getContext?: (c: Context<{ Bindings: Env }>) => Promise<AppContext> | AppContext;
   tenancy?: TenancyConfig<Env, AppContext>;
   /**
@@ -1437,7 +1459,17 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
     resolve?: (
       c: Context<{ Bindings: Env }>
     ) => Promise<{ id: string | number; roles?: string[]; tenantId?: string | number | null; [key: string]: unknown } | null> | { id: string | number; roles?: string[]; tenantId?: string | number | null; [key: string]: unknown } | null;
+    /**
+     * Permission check. Record-independent calls (`record` undefined)
+     * are memoised per request-start appContext + permission; calls
+     * with a record always evaluate. Rejections are not cached.
+     */
     can?: (appContext: AppContext, permission: string, record?: any) => boolean | Promise<boolean>;
+    /**
+     * Role resolution, memoised per request-start appContext: one call
+     * per request however many rows/fields check roles. Rejections are
+     * not cached.
+     */
     getRole?: (appContext: AppContext) => string | string[] | null | undefined | Promise<string | string[] | null | undefined>;
   };
   namingSeries?: {

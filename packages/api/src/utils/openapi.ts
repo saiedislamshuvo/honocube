@@ -176,16 +176,16 @@ export function generateOpenApiSpec(
     PaginationMeta: {
       type: "object",
       properties: {
-        total: { type: "integer", example: 100 },
+        total: { type: "integer", example: 100, description: "Full match count. Omitted when the count is opted out (pagination.total: \"never\" or ?total=false)." },
         limit: { type: "integer", example: 20 },
         page: { type: "integer", example: 1 },
-        totalPages: { type: "integer", example: 5 },
+        totalPages: { type: "integer", example: 5, description: "Omitted together with total when the count is opted out." },
         nextCursor: { type: "string", nullable: true },
         prevCursor: { type: "string", nullable: true },
         hasNext: { type: "boolean", example: true },
         hasPrev: { type: "boolean", example: false },
       },
-      required: ["total", "limit"],
+      required: ["limit"],
     },
   };
 
@@ -262,6 +262,9 @@ export function generateOpenApiSpec(
       ];
 
       const paginationType = config?.pagination?.type ?? "both";
+      if (config?.pagination?.total !== "never") {
+        queryParams.push({ name: "total", in: "query", schema: { type: "string", enum: ["true", "false"] }, description: "Set to 'false' to skip the COUNT query: meta omits total/totalPages and hasNext is proved by fetching one extra row" });
+      }
       if (paginationType !== "cursor") {
         queryParams.push({ name: "page", in: "query", schema: { type: "integer" }, description: "Page number for offset pagination" });
       }

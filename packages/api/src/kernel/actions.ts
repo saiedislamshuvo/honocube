@@ -1,5 +1,6 @@
 import { validateWith } from "../core/validation.js";
 import type { ResourceMethodName } from "./method-registry.js";
+import { resolveAppContext } from "../auth/request-context.js";
 
 /** Custom actions inherit the resource policy of the mapped operation. */
 const ACTION_METHOD_MAP: Record<string, ResourceMethodName> = {
@@ -28,7 +29,7 @@ export function mountCustomActions(app: any, deps: any) {
       // Resolve the adapter early, so a missing one is reported before any
       // work is done.
       getAdapter(c);
-      const appContext = (globalConfig?.getContext ? await globalConfig.getContext(c) : {});
+      const appContext = deps.getContext ? await deps.getContext(c) : await resolveAppContext(c, globalConfig);
       await deps.checkRateLimit(c, appContext);
       await deps.checkAccess(appContext, ACTION_METHOD_MAP[action.method] ?? "list", undefined, {
         public: action.public,

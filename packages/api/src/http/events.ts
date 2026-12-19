@@ -19,7 +19,7 @@ export function mountRealtimeEvents(
   app: any,
   globalConfig: any,
   config: any,
-  realtimeSubscription: (c: Context) => Promise<any>,
+  realtimeSubscription: (c: Context, options?: { fresh?: boolean }) => Promise<any>,
   methods?: Set<string>
 ) {
   const isRealtimeEnabled =
@@ -48,7 +48,7 @@ export function mountRealtimeEvents(
         {
           maxBufferedEvents: resourceRealtime.maxBufferedEvents ?? globalRealtime.maxBufferedEvents,
           reauthIntervalMs: resourceRealtime.reauthIntervalMs ?? globalRealtime.reauthIntervalMs,
-          reauthorize: async () => Boolean(await realtimeSubscription(c)),
+          reauthorize: async () => Boolean(await realtimeSubscription(c, { fresh: true })),
         }
       );
     });

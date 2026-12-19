@@ -15,12 +15,24 @@ export const DEFAULT_STRATEGY: DatabaseStrategy = "batch";
  * request-scoped factory so bindings are resolved per request.
  */
 export function createAdapterResolver(globalConfig: any, config: any) {
+  // Factory adapters resolve once per request: handlers, tenancy,
+  // idempotency scoping and the transaction runner all share the one
+  // instance the factory produced for this `c`. A throwing factory is
+  // not cached.
+  const perRequest = new WeakMap<object, DatabaseAdapter<any, any, any>>();
   return (c: any): DatabaseAdapter<any, any, any> => {
+    const cacheable = c !== null && (typeof c === "object" || typeof c === "function");
+    if (cacheable) {
+      const memo = perRequest.get(c);
+      if (memo) return memo;
+    }
     const adapter = config.adapter ?? globalConfig?.adapter;
     if (!adapter) {
       throw ApiError.internal(`Adapter not found for resource: ${config.name}. Ensure it is provided in defineResource or createApp.`);
     }
-    return typeof adapter === "function" ? adapter(c) : adapter;
+    const resolved = typeof adapter === "function" ? adapter(c) : adapter;
+    if (cacheable) perRequest.set(c, resolved);
+    return resolved;
   };
 }
 

@@ -92,7 +92,7 @@ export async function batchUpdateResources(deps: any, c: any) {
   );
 
   const data = finalize
-    ? await Promise.all(written.map(({ record }: any) => finalize(record, appContext, config, c, "detail", tenancy)))
+    ? await finalize(written.map(({ record }: any) => record), appContext, config, c, "detail", tenancy)
     : written.map(({ record }: any) => record);
   return c.json({ success: true, updated: written.filter((w: any) => !w.unit.noop).length, data });
 }

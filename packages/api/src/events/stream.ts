@@ -9,6 +9,26 @@ export interface RealtimeStreamOptions {
   reauthorize?: () => Promise<boolean>;
 }
 
+/**
+ * Serialise-once frame cache: one event object fanned out to N streams
+ * is JSON-encoded once, not N times. WeakMap-keyed, so frames die with
+ * the event. Events are immutable once published (ids-only payloads);
+ * mutating an event after first delivery would serve the cached frame.
+ */
+const frameCache = new WeakMap<object, string>();
+
+export function eventFrame(event: any): string {
+  if (event !== null && (typeof event === "object" || typeof event === "function")) {
+    let frame = frameCache.get(event);
+    if (frame === undefined) {
+      frame = `data: ${JSON.stringify(event)}\n\n`;
+      frameCache.set(event, frame);
+    }
+    return frame;
+  }
+  return `data: ${JSON.stringify(event)}\n\n`;
+}
+
 export const DEFAULT_MAX_BUFFERED_EVENTS = 100;
 export const DEFAULT_MAX_SUBSCRIBERS = 1000;
 export const DEFAULT_REAUTH_INTERVAL_MS = 5 * 60 * 1000;
@@ -80,7 +100,7 @@ export const realtimeStreamResponse = (
   const stream = new ReadableStream({
     start(controller) {
       controllerRef = controller;
-      unsubscribe = subscribed((event) => send(`data: ${JSON.stringify(event)}\n\n`));
+      unsubscribe = subscribed((event) => send(eventFrame(event)));
       send(": connected\n\n");
       pingTimer = setInterval(() => send(": ping\n\n"), keepAliveMs);
       (pingTimer as any)?.unref?.();

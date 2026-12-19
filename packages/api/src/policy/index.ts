@@ -27,8 +27,9 @@ export function createPolicyEnforcer(globalConfig: any, config: any) {
     record?: any
   ): Promise<boolean> => evaluateFieldRule(rule, globalConfig, appContext, record);
 
-  const sanitizeWritePayload = async (data: any, appContext: any, existingRecord?: any) =>
-    sanitizeWritePayloadImpl(config, globalConfig, data, appContext, existingRecord);
+  const sanitizeWritePayload = async (
+    data: any, appContext: any, existingRecord?: any, hoist?: Map<string, Promise<boolean>>
+  ) => sanitizeWritePayloadImpl(config, globalConfig, data, appContext, existingRecord, hoist);
 
   const checkAccess = async (
     appContext: any,

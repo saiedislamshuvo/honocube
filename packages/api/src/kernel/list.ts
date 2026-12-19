@@ -30,7 +30,8 @@ export interface ListDeps {
   resolveWith(target: "list" | "detail" | "slug"): any;
   finalize(
     row: any, appContext: any, config: any, c: any,
-    method: "list" | "detail", tenancy: any
+    method: "list" | "detail", tenancy: any,
+    options?: { deniedFields?: Set<string> }
   ): Promise<any>;
 }
 
@@ -64,6 +65,18 @@ export async function listResources(deps: ListDeps, c: any) {
   const rawCursor = queryParams.cursor || queryParams.after || queryParams.before;
   const paginationType = config.pagination?.type ?? "both";
   const isCursorRequest = Boolean(rawCursor) || Boolean(queryParams.direction) || (paginationType === "cursor" && queryParams.page === undefined);
+
+  // Count opt-out: `pagination: { total: "never" }` (server-paved) or
+  // `?total=false` (per request) skips the COUNT query entirely. Meta
+  // then omits total/totalPages — never fabricated — and hasNext is
+  // proved by fetching limit+1 rows. A resource configured "never"
+  // cannot be re-enabled by `?total=true`.
+  if (queryParams.total !== undefined && queryParams.total !== "true" && queryParams.total !== "false") {
+    throw new ApiError(400, "INVALID_PAGINATION",
+      `Invalid 'total': expected 'true' or 'false', got '${queryParams.total}'.`,
+      { total: queryParams.total });
+  }
+  const includeTotal = config.pagination?.total !== "never" && queryParams.total !== "false";
 
   // Relevance ranking is offset-paginated: bm25 rank is not a keyset
   // column, so cursor pages over it would silently skip/duplicate rows.
@@ -194,7 +207,7 @@ export async function listResources(deps: ListDeps, c: any) {
     }
     const allowedFilters = config.filter?.allow || [];
     for (const [key, value] of Object.entries(queryParams)) {
-      if (["limit", "page", "q", "sort", "order", "cursor", "after", "before", "direction", "trashed"].includes(key)) continue;
+      if (["limit", "page", "q", "sort", "order", "cursor", "after", "before", "direction", "trashed", "total"].includes(key)) continue;
       if (value === "" || value == null) continue;
       const rangeMatch = key.match(/^(.+)__(gte|lte|gt|lt|like)$/);
       let field: string = key;
@@ -276,22 +289,30 @@ export async function listResources(deps: ListDeps, c: any) {
   const baseWhere = buildBaseWhere(false);
   const dataWhere = buildDataWhere(false);
   const queryKey = config.queryKey ?? config.name;
-  const fetchLimit = isCursorRequest ? limit + 1 : limit;
+  // limit+1 proves hasNext whenever there is no total to compare
+  // against (cursor pages always; offset pages in no-total mode).
+  const fetchLimit = isCursorRequest || !includeTotal ? limit + 1 : limit;
 
   /**
    * Two-phase relevance search (P0.4): one JOIN for the page's ranked
    * ids (tenancy/scope/softDelete/filter applied before LIMIT), then
    * hydrate through the adapter and reorder in JS. Relation-only
    * matches append after the local ranked window, ordered by id ASC.
-   * The total count query is the unchanged unranked count.
+   * The total count query is the unchanged unranked count: meta.total
+   * is the full match count (local + relation), NOT capped by
+   * `maxCandidates` — with a cap, total can exceed the reachable
+   * ranked window. In no-total mode neither count runs unless the
+   * relation append needs the local count to place its offset, and
+   * the window widens to limit+1 so hasNext is proved, not guessed.
    */
-  const runRankedSearch = async (): Promise<[any[], number]> => {
+  const runRankedSearch = async (): Promise<[any[], number | undefined]> => {
     const cols = adapter.getColumns(config.table) as Record<string, any>;
     const ops = adapter.getOperators();
     const offsetVal = offset ?? 0;
+    const window = includeTotal ? limit : limit + 1;
     const localLimit = maxCandidates !== undefined
-      ? Math.max(0, Math.min(limit, maxCandidates - offsetVal))
-      : limit;
+      ? Math.max(0, Math.min(window, maxCandidates - offsetVal))
+      : window;
     const relationSubs = searchSubqueries(false).relation;
 
     const rankedQuery = localLimit > 0 ? buildFts5RankedIdQuery({
@@ -308,12 +329,9 @@ export async function listResources(deps: ListDeps, c: any) {
       sqlTag: adapter.getSql(),
     }) : null;
 
-    const [rankedRows, totalCount, localCount] = await Promise.all([
+    const [rankedRows, totalCount] = await Promise.all([
       rankedQuery ? adapter.queryRaw(rankedQuery) : Promise.resolve([]),
-      adapter.count(config.table, baseWhere),
-      relationSubs.length > 0
-        ? adapter.count(config.table, buildBaseWhere(false, "local"))
-        : Promise.resolve(0),
+      includeTotal ? adapter.count(config.table, baseWhere) : Promise.resolve(undefined),
     ]);
 
     const ids = (rankedRows as any[]).map((r: any) => r.id);
@@ -331,12 +349,15 @@ export async function listResources(deps: ListDeps, c: any) {
       rows = ids.map((id: any) => byId.get(id)).filter(Boolean);
     }
 
-    if (relationSubs.length > 0 && ids.length < limit) {
+    if (relationSubs.length > 0 && ids.length < window) {
+      // The local count is only needed here, to place the relation
+      // offset past the local matches; a full local window skips it.
+      const localCount = await adapter.count(config.table, buildBaseWhere(false, "local"));
       const effectiveLocal = maxCandidates !== undefined
         ? Math.min(localCount, maxCandidates)
         : localCount;
       const relationOffset = Math.max(0, offsetVal - effectiveLocal);
-      const relationLimit = limit - ids.length;
+      const relationLimit = window - ids.length;
       const relationWhere = (c2: any, ops2: any) => {
         const base = buildBaseWhere(false, "relation")(c2, ops2);
         const localSubs = searchSubqueries(false).local;
@@ -356,14 +377,14 @@ export async function listResources(deps: ListDeps, c: any) {
   };
 
   let rawRows: any[];
-  let total: number;
+  let total: number | undefined;
   try {
     if (rankedSearch) {
       [rawRows, total] = await runRankedSearch();
     } else {
       [rawRows, total] = await Promise.all([
         adapter.findMany(config.table, { limit: fetchLimit, offset, orderBy: sqlOrderBy, where: cursorObj ? dataWhere : baseWhere, with: withTree, queryKey }),
-        adapter.count(config.table, baseWhere)
+        includeTotal ? adapter.count(config.table, baseWhere) : Promise.resolve(undefined)
       ]);
     }
   } catch (err: any) {
@@ -374,7 +395,7 @@ export async function listResources(deps: ListDeps, c: any) {
       const fallbackOrderBy = config.defaultSort ?? { field: "id", direction: "desc" };
       [rawRows, total] = await Promise.all([
         adapter.findMany(config.table, { limit: fetchLimit, offset, orderBy: fallbackOrderBy, where: cursorObj ? fallbackDataWhere : fallbackBaseWhere, with: withTree, queryKey }),
-        adapter.count(config.table, fallbackBaseWhere)
+        includeTotal ? adapter.count(config.table, fallbackBaseWhere) : Promise.resolve(undefined)
       ]);
     } else {
       throw err;
@@ -387,7 +408,13 @@ export async function listResources(deps: ListDeps, c: any) {
   if (isCursorRequest) {
     const hasExtra = rawRows.length > limit;
     pageRows = hasExtra ? rawRows.slice(0, limit) : rawRows;
-    if (direction === "next") {
+    if (pageRows.length === 0) {
+      // Empty page: claim only what the limit+1 fetch proved — neither
+      // direction. A cursor's existence does not prove rows still
+      // exist on the other side of it.
+      hasNext = false;
+      hasPrev = false;
+    } else if (direction === "next") {
       hasNext = hasExtra;
       hasPrev = Boolean(rawCursor);
     } else {
@@ -398,7 +425,12 @@ export async function listResources(deps: ListDeps, c: any) {
   } else {
     const curPage = page ?? 1;
     hasPrev = curPage > 1;
-    hasNext = (curPage * limit) < total;
+    if (includeTotal) {
+      hasNext = (curPage * limit) < (total as number);
+    } else {
+      hasNext = rawRows.length > limit;
+      pageRows = hasNext ? rawRows.slice(0, limit) : rawRows;
+    }
   }
 
   let resultRows = pageRows;
@@ -416,17 +448,22 @@ export async function listResources(deps: ListDeps, c: any) {
   const prevCursor = (hasPrev && resultRows.length > 0) ? encodeCursor(resultRows[0]) : null;
   const includeCursorMeta = Boolean(rawCursor) || Boolean(queryParams.direction) || paginationType === "cursor";
   const includeOffsetMeta = page !== undefined && paginationType !== "cursor" && !rawCursor;
-  const totalPages = limit > 0 ? Math.ceil(total / limit) : 0;
-
   const meta: Record<string, any> = {
-    total,
-    ...(includeOffsetMeta ? { page, limit, totalPages } : { limit }),
-    ...(includeCursorMeta ? { nextCursor, prevCursor, hasNext, hasPrev } : {})
+    // total/totalPages only when a count actually ran.
+    ...(includeTotal
+      ? { total, ...(includeOffsetMeta ? { totalPages: limit > 0 ? Math.ceil((total as number) / limit) : 0 } : {}) }
+      : {}),
+    ...(includeOffsetMeta ? { page, limit } : { limit }),
+    ...(includeCursorMeta || (includeOffsetMeta && !includeTotal)
+      ? { ...(includeCursorMeta ? { nextCursor, prevCursor } : {}), hasNext, hasPrev }
+      : {})
   };
 
   const response = {
     success: true,
-    data: await Promise.all(resultRows.map(r => finalize(r, appContext, config, c, "list", tenancy))),
+    // One projection batch for the page: record-independent FLAC and
+    // config hoists are shared, reusing the denied set computed above.
+    data: await finalize(resultRows, appContext, config, c, "list", tenancy, { deniedFields }),
     meta
   };
 

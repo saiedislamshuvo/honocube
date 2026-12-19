@@ -6,6 +6,7 @@ import { createIdempotencyMiddleware } from "../kernel/idempotency-middleware.js
 import { createAdapterResolver, createStrategyResolver, createTransactionRunner } from "../data/execution.js";
 import { createAuditSeams } from "../extensions/audit.js";
 import { createPolicyEnforcer } from "../policy/index.js";
+import { resolveAppContext } from "../auth/request-context.js";
 import { validateFieldRules } from "../policy/access/field.js";
 import { createProjector } from "../kernel/projection.js";
 import { getTimestampFieldsFor } from "../kernel/timestamps.js";
@@ -89,6 +90,12 @@ export function defineResourceRouter<
   // Fail fast on unrecognized field-rule shapes (H13): a typo'd rule must
   // throw here, not silently disable FLAC at request time.
   validateFieldRules(config);
+  if (config.pagination?.total !== undefined &&
+      config.pagination.total !== "always" && config.pagination.total !== "never") {
+    throw new Error(
+      `Resource '${config.name}': pagination.total must be "always" or "never", got '${config.pagination.total}'.`
+    );
+  }
   // Audit Configuration Resolution — the kernel computes the entry (diffs,
   // masking, actor) and fans it out to plugins' auditSink (RFC 0003 Phase
   // 3.1). Persistence lives in @honocube/audit or a custom plugin.
@@ -185,7 +192,9 @@ export function defineResourceRouter<
     }
   };
 
-  const getContext = async (c: Context) => (globalConfig?.getContext ? await globalConfig.getContext(c) : {}) as AppContext;
+  // Request-scoped snapshot: resolved once per request, shared by every
+  // surface (handlers, idempotency, realtime, actions, import).
+  const getContext = async (c: Context) => resolveAppContext(c, globalConfig) as Promise<AppContext>;
 
   /**
    * Resolves the execution strategy to use for a request.
@@ -287,7 +296,7 @@ export function defineResourceRouter<
   // deployments without tenancy, where the raw key was previously shared
   // across actors (H5).
   const scopedIdempotencyKey = async (c: Context<{ Bindings: Env }>, rawKey: string): Promise<string> => {
-    const appContext = (globalConfig.getContext ? await globalConfig.getContext(c) : {}) as AppContext;
+    const appContext = await getContext(c);
     const actorId = await resolveActorId(c, appContext);
     const actorScope = actorId != null && actorId !== "" ? String(actorId) : "anonymous";
     const resourceSkipsTenancy =
@@ -573,7 +582,7 @@ export function defineResourceRouter<
     emitEvent, invalidateCache, versionControl, methods, finalize,
   });
   // Custom Actions
-  mountCustomActions(app, { config, globalConfig, getAdapter, checkRateLimit, checkAccess });
+  mountCustomActions(app, { config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess });
 
   /**
    * Answers a request that no route of this resource handled.

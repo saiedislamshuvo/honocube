@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import { ApiError, errorBody, ValidationError } from "../utils/errors.js";
 import type { EventBusSubscriptionFilter } from "../types.js";
+import { resolveAppContext } from "../auth/request-context.js";
 
 /**
  * Builds the HTTP event-stream policy for a resource. The returned callback
@@ -18,9 +19,10 @@ export function createRealtimePolicy(
   resolveTenancyContext: (c: Context, appContext: any, adapter: any) => Promise<any>,
   getAdapter: (c: Context) => any,
   methods?: Set<string>
-): (c: Context) => Promise<EventBusSubscriptionFilter | undefined> {
-  const realtimeSubscription = async (c: Context) => {
-    const appContext = (globalConfig?.getContext ? await globalConfig.getContext(c) : {});
+): (c: Context, options?: { fresh?: boolean }) => Promise<EventBusSubscriptionFilter | undefined> {
+  const realtimeSubscription = async (c: Context, options?: { fresh?: boolean }) => {
+    // Shared request snapshot; SSE reauth passes fresh so revocation lands.
+    const appContext = await resolveAppContext(c, globalConfig, options);
     await checkRateLimit(c, appContext);
     await checkAccess(appContext, methods && !methods.has("list") && methods.has("detail") ? "detail" : "list");
 
@@ -55,7 +57,7 @@ export function createRealtimePolicy(
     return c.json({ success: false, error: { code: "INTERNAL_ERROR", message: "Internal Server Error" } }, 500);
   };
 
-  return async (c: Context): Promise<EventBusSubscriptionFilter | undefined> => {
+  return async (c: Context, options?: { fresh?: boolean }): Promise<EventBusSubscriptionFilter | undefined> => {
     const middleware = [...(globalConfig?.middleware ?? []), ...(config.middleware ?? [])];
     let i = -1;
     const dispatch = async (index: number): Promise<void> => {
@@ -66,7 +68,7 @@ export function createRealtimePolicy(
         if (index < middleware.length) {
           result = await middleware[index]!(c as any, () => dispatch(index + 1));
         } else {
-          result = await realtimeSubscription(c);
+          result = await realtimeSubscription(c, options);
           c.set("honocube.realtime.filter", result);
         }
       } catch (err) {

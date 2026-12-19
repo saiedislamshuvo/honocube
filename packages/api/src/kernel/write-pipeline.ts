@@ -13,6 +13,7 @@ import {
 } from "../utils/occ.js";
 import { assumedCapabilities, normalizeWriteResult } from "../adapters/base.js";
 import { createRequestContext, flushAfterCommit, discardAfterCommit } from "../data/post-commit.js";
+import { isRecordIndependentFieldRule } from "../policy/access/field.js";
 
 /**
  * The shared write pipeline (epic #384 phase 3).
@@ -69,6 +70,10 @@ export function createWritePipeline(deps: any) {
   const effects = createWriteEffects(deps);
 
   const workflowField = () => config.workflow?.field ?? "status";
+  // One record-independent write-FLAC decision map per request ctx,
+  // shared by every unit in a batch (sanitize + resanitize).
+  const flacWriteHoist = (ctx: any): Map<string, Promise<boolean>> =>
+    (ctx.flacWriteHoist ??= new Map());
   const workflowInitial = () => config.workflow?.initial ?? "draft";
   const relationNames = (): string[] => [
     ...((config.relations?.many ?? []).map((r: any) => r.name)),
@@ -123,7 +128,18 @@ export function createWritePipeline(deps: any) {
     if (config.fields) {
       for (const [fieldName, rule] of Object.entries(config.fields as Record<string, any>)) {
         if (rule.write !== undefined && fieldName in out && !(fieldName in trustedValues)) {
-          const allowed = await evaluateFieldRule(rule.write, ctx.appContext, unit.existing);
+          let allowed: boolean;
+          if (isRecordIndependentFieldRule(rule.write, globalConfig)) {
+            const hoist = flacWriteHoist(ctx);
+            let decision = hoist.get(fieldName);
+            if (!decision) {
+              decision = evaluateFieldRule(rule.write, ctx.appContext) as Promise<boolean>;
+              hoist.set(fieldName, decision);
+            }
+            allowed = await decision;
+          } else {
+            allowed = await evaluateFieldRule(rule.write, ctx.appContext, unit.existing);
+          }
           if (!allowed) delete out[fieldName];
         }
       }
@@ -217,7 +233,7 @@ export function createWritePipeline(deps: any) {
     }
 
     // 2. FLAC sanitize (per row) + plugin write-validation seam.
-    let data = await sanitizeWritePayload({ ...unit.data }, ctx.appContext, unit.existing);
+    let data = await sanitizeWritePayload({ ...unit.data }, ctx.appContext, unit.existing, flacWriteHoist(ctx));
     const validationTenancy = unitTenancy(ctx, unit);
     const tenantField = validationTenancy?.tenantField ?? "tenantId";
     const validationTenantRaw =

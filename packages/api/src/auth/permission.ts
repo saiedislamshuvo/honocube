@@ -14,6 +14,50 @@ export interface PermissionInput {
 }
 
 /**
+ * Record-independent `auth.can` memo, keyed by (auth identity,
+ * appContext identity, permission). The appContext is the request-start
+ * capability snapshot, so this is request-scoped in practice: repeated
+ * record-independent checks (access, cache fingerprint, denied-field
+ * derivation) pay one `can` per permission per request. Calls WITH a
+ * record are never memoised — the answer may depend on the row.
+ * Rejections are evicted, never cached.
+ */
+const canMemos = new WeakMap<object, WeakMap<object, Map<string, Promise<boolean>>>>();
+
+const isObjectLike = (v: any): v is object =>
+  v !== null && (typeof v === "object" || typeof v === "function");
+
+export async function canMemoised(
+  auth: any,
+  appContext: any,
+  permission: string,
+  record?: any
+): Promise<boolean> {
+  if (record !== undefined || !isObjectLike(auth) || !isObjectLike(appContext)) {
+    return !!await auth.can(appContext, permission, record);
+  }
+  let byContext = canMemos.get(auth);
+  if (!byContext) {
+    byContext = new WeakMap();
+    canMemos.set(auth, byContext);
+  }
+  let byPermission = byContext.get(appContext);
+  if (!byPermission) {
+    byPermission = new Map();
+    byContext.set(appContext, byPermission);
+  }
+  let memo = byPermission.get(permission);
+  if (!memo) {
+    memo = (async () => !!await (auth as any).can(appContext, permission, undefined))();
+    byPermission.set(permission, memo);
+    memo.catch(() => {
+      if (byPermission!.get(permission) === memo) byPermission!.delete(permission);
+    });
+  }
+  return memo;
+}
+
+/**
  * Normalizes the contracts.AuthPort.can(actor, action, resource) shape to the
  * runtime AppConfig.auth.can(appContext, permission, record) form. App-level
  * adapters keep receiving the appContext they already know; only the call
@@ -31,7 +75,7 @@ export async function authorizePermission(
 
   const actor = input.actor ?? null;
   const appContext = input.appContext ?? actor;
-  return !!await auth.can(appContext, input.action, input.resource);
+  return canMemoised(auth, appContext, input.action, input.resource);
 }
 
 /** Convenience composition for resource and workflow permission rules. */

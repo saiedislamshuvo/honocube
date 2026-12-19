@@ -31,6 +31,7 @@ export const ordersResource = defineResource({
 | `defaultLimit` | `number` | `20` | Default number of records returned per page. |
 | `maxLimit` | `number` | `100` | Maximum allowable `limit` parameter. Values above this are capped. |
 | `cursorField` | `string` | Primary key | The column used for ordering and cursor navigation. |
+| `total` | `"always" \| "never"` | `"always"` | Whether list responses run the COUNT query behind `meta.total`. See below. |
 
 ---
 
@@ -97,3 +98,37 @@ ORDER BY created_at DESC, id DESC
 ```
 
 This guarantees that cursor pagination remains 100% deterministic, even with identical timestamp values across millions of rows.
+
+---
+
+## Skipping the count (`total`)
+
+The `meta.total` / `meta.totalPages` fields cost a `COUNT(*)` over the
+filtered set on every list request. When a client only needs
+next/previous navigation, skip it:
+
+- Per request: `GET /orders?limit=25&total=false`
+- Per resource: `pagination: { total: "never" }` (clients cannot
+  re-enable it with `?total=true`)
+
+In no-total mode the meta omits `total` and `totalPages` — they are
+never fabricated — and `hasNext` is proved by fetching one extra row
+(`limit + 1`) instead of comparing against a count:
+
+```json
+{
+  "success": true,
+  "data": [ "..." ],
+  "meta": { "page": 1, "limit": 25, "hasNext": true, "hasPrev": false }
+}
+```
+
+Cursor pages work the same way (`nextCursor` / `prevCursor` /
+`hasNext` / `hasPrev`, no `total`). An empty cursor page reports
+`hasNext: false, hasPrev: false`: only what the extra-row fetch
+proved, never inferred from the cursor's existence.
+
+For relevance-ranked search, `meta.total` (when present) is the full
+match count, including relation-only matches, and is not capped by
+`search.virtualTable.maxCandidates` — with a cap set, `total` can
+exceed the number of rows reachable through the ranked window.

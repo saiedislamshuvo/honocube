@@ -9,6 +9,7 @@ import { ApiError, errorBody } from "../utils/errors.js";
 import { createPluginApp, registerPlugins } from "../plugin/index.js";
 import { registerAfterCommit } from "../data/post-commit.js";
 import { assertImportPluginInstalled } from "../kernel/import.js";
+import { resolveAppContext } from "../auth/request-context.js";
 
 
 /**
@@ -34,9 +35,9 @@ export function buildApi<
   const { resourceConfig: RESOURCE_CONFIG, apiConfig: API_CONFIG, realtimePolicy: REALTIME_POLICY } = configSymbols;
   const globalMiddleware = [...(globalConfig?.middleware ?? [])];
   const contextSetter = async (c: Context, next: () => Promise<void>) => {
-    if (globalConfig?.getContext && (c as any).get?.("appContext") === undefined) {
-      (c as any).set("appContext", await globalConfig.getContext(c));
-    }
+    // One request-start snapshot, shared with resource handlers via the
+    // memo on the Hono context (also published as `appContext`).
+    await resolveAppContext(c, globalConfig);
     await next();
   };
 
@@ -190,8 +191,12 @@ export function buildApi<
         maxBufferedEvents: (globalRealtime as any).maxBufferedEvents,
         reauthIntervalMs: (globalRealtime as any).reauthIntervalMs,
         reauthorize: async () => {
+          // Fresh snapshot on the first policy, shared by the rest:
+          // revocation must land on live streams.
+          let fresh = true;
           for (const [, resourceApp] of selected) {
-            if (!(await (resourceApp as any)[REALTIME_POLICY](c))) return false;
+            if (!(await (resourceApp as any)[REALTIME_POLICY](c, { fresh }))) return false;
+            fresh = false;
           }
           return true;
         },

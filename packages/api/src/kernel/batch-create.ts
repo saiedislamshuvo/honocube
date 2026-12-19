@@ -56,8 +56,8 @@ export async function batchCreateResources(deps: any, c: any) {
     }
   );
 
-  const data = await Promise.all(
-    written.map(({ record }: any) => finalize(record, appContext, config, c, "detail", tenancy))
+  const data = await finalize(
+    written.map(({ record }: any) => record), appContext, config, c, "detail", tenancy
   );
   return c.json({ success: true, created: written.length, data }, 201);
 }

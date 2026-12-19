@@ -1,5 +1,6 @@
 import { ApiError } from "../../utils/errors.js";
 import { getUserRoles } from "../roles.js";
+import { canMemoised } from "../../auth/permission.js";
 
 export type FieldRuleValue =
   | boolean
@@ -15,6 +16,20 @@ export function isValidFieldRuleValue(rule: unknown): rule is FieldRuleValue {
     typeof rule === "function" ||
     (Array.isArray(rule) && rule.every((r) => typeof r === "string"))
   );
+}
+
+/**
+ * Whether a field rule's answer cannot depend on the record: booleans,
+ * role arrays, and role strings when no `auth.can` engine is configured
+ * (a string WITH `auth.can` receives the record, and function rules
+ * always do). Record-independent rules are evaluated once per
+ * projection/write batch instead of once per row.
+ */
+export function isRecordIndependentFieldRule(rule: unknown, globalConfig: any): boolean {
+  if (typeof rule === "boolean") return true;
+  if (Array.isArray(rule)) return rule.every((r) => typeof r === "string");
+  if (typeof rule === "string") return !globalConfig?.auth?.can;
+  return false;
 }
 
 /**
@@ -97,7 +112,7 @@ export async function evaluateFieldRule(
     }
     if (typeof rule === "string") {
       if (globalConfig?.auth?.can) {
-        return Boolean(await globalConfig.auth.can(appContext, rule, record));
+        return await canMemoised(globalConfig.auth, appContext, rule, record);
       }
       const userRoles = await getUserRoles(globalConfig, appContext);
       return userRoles.includes(rule);
@@ -118,7 +133,9 @@ export async function sanitizeWritePayload(
   globalConfig: any,
   data: any,
   appContext: any,
-  existingRecord?: any
+  existingRecord?: any,
+  /** Shared across one write batch: record-independent write decisions. */
+  hoist?: Map<string, Promise<boolean>>
 ): Promise<any> {
   if (!config.fields || typeof data !== "object" || data === null) return data;
 
@@ -126,7 +143,17 @@ export async function sanitizeWritePayload(
 
   for (const [fieldName, rule] of Object.entries(config.fields as Record<string, any>)) {
     if (rule.write !== undefined && fieldName in data) {
-      const isAllowed = await evaluateFieldRule(rule.write, globalConfig, appContext, existingRecord);
+      let isAllowed: boolean;
+      if (hoist && isRecordIndependentFieldRule(rule.write, globalConfig)) {
+        let decision = hoist.get(fieldName);
+        if (!decision) {
+          decision = evaluateFieldRule(rule.write, globalConfig, appContext);
+          hoist.set(fieldName, decision);
+        }
+        isAllowed = await decision;
+      } else {
+        isAllowed = await evaluateFieldRule(rule.write, globalConfig, appContext, existingRecord);
+      }
       if (!isAllowed) {
         if (strategy === "reject") {
           throw new ApiError(
@@ -150,7 +177,11 @@ export async function sanitizeWritePayload(
  * hidden field can be probed value-by-value through filter counts even
  * though it never appears in a response body.
  */
-export async function deniedReadFields(
+const deniedMemos = new WeakMap<object, WeakMap<object, WeakMap<object, Promise<Set<string>>>>>();
+const isObjectLike = (v: any): v is object =>
+  v !== null && (typeof v === "object" || typeof v === "function");
+
+async function resolveDeniedReadFields(
   config: any,
   globalConfig: any,
   appContext: any
@@ -162,4 +193,28 @@ export async function deniedReadFields(
     }
   }
   return denied;
+}
+
+export async function deniedReadFields(
+  config: any,
+  globalConfig: any,
+  appContext: any
+): Promise<Set<string>> {
+  // Memoised per (config, globalConfig, appContext) identity: list,
+  // cache-key derivation and projection share one evaluation per
+  // request-start capability snapshot. Rejections are evicted.
+  if (!isObjectLike(config) || !isObjectLike(globalConfig) || !isObjectLike(appContext)) {
+    return resolveDeniedReadFields(config, globalConfig, appContext);
+  }
+  let byGlobal = deniedMemos.get(config);
+  if (!byGlobal) { byGlobal = new WeakMap(); deniedMemos.set(config, byGlobal); }
+  let byContext = byGlobal.get(globalConfig);
+  if (!byContext) { byContext = new WeakMap(); byGlobal.set(globalConfig, byContext); }
+  let memo = byContext.get(appContext);
+  if (!memo) {
+    memo = resolveDeniedReadFields(config, globalConfig, appContext);
+    byContext.set(appContext, memo);
+    memo.catch(() => { if (byContext!.get(appContext) === memo) byContext!.delete(appContext); });
+  }
+  return new Set(await memo);
 }
