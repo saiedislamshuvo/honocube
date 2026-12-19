@@ -92,7 +92,16 @@ export function requireExpectedVersion(
  * The value written into the version column on a successful update.
  */
 export function nextVersionValue(expectedVersion: unknown): any {
-  return (expectedVersion as any) + 1;
+  // A bigint version column reads back as a bigint (mode "bigint") or
+  // as a string (JSON payloads, mode "string" drivers). `(expected) + 1`
+  // on a string CONCATENATES — "2" became "21", silently corrupting
+  // every later CAS comparison. Increment numerically, preserving the
+  // representation the caller supplied and exactness beyond 2^53.
+  if (typeof expectedVersion === "bigint") return expectedVersion + 1n;
+  if (typeof expectedVersion === "string" && /^-?\d+$/.test(expectedVersion.trim())) {
+    return (BigInt(expectedVersion.trim()) + 1n).toString();
+  }
+  return Number(expectedVersion) + 1;
 }
 
 /**

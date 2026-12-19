@@ -346,10 +346,14 @@ describe("multi-row insert (safe subset)", () => {
     });
     expect(createDrizzleAdapter({} as any, { dialect: "sqlite", driver: "d1" }).capabilities())
       .toMatchObject({ driver: "d1", maxParams: 100 });
-    expect(createDrizzleAdapter({} as any, { dialect: "postgresql" }).capabilities())
+    // Known drivers budget by dialect; an unidentified driver is
+    // conservative (100) until declared explicitly.
+    expect(createDrizzleAdapter({} as any, { dialect: "postgresql", driver: "postgres-js" }).capabilities())
       .toMatchObject({ returning: true, maxParams: 65535 });
-    expect(createDrizzleAdapter({} as any, { dialect: "mysql" }).capabilities())
+    expect(createDrizzleAdapter({} as any, { dialect: "mysql", driver: "mysql2" }).capabilities())
       .toMatchObject({ returning: false, maxParams: 65535 });
+    expect(createDrizzleAdapter({} as any, { dialect: "postgresql" }).capabilities())
+      .toMatchObject({ driver: "unknown", maxParams: 100, interactiveTransaction: false });
 
     // MySQL-shaped mock db: insert().values(rows) packet, then the
     // client-id re-read through select().from().$dynamic().where().

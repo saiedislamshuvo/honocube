@@ -22,7 +22,10 @@ function mockMysqlDb(packet: any, rows: any[] = [{ id: 7, title: "x" }]) {
 
 describe("WriteResult / MySQL packet normalization", () => {
   it("affectedRows=0 update is a CAS miss, never the packet as record", async () => {
-    const db = mockMysqlDb({ affectedRows: 0, insertId: 0 });
+    // No row matches the composed predicate on re-read: a real CAS
+    // miss. (A matched-but-unchanged row re-reads successfully and
+    // reports matched instead \u2014 see dialect-correctness.test.ts.)
+    const db = mockMysqlDb({ affectedRows: 0, insertId: 0 }, []);
     const adapter: any = createDrizzleAdapter(db as any, { dialect: "mysql" });
     const result = await adapter.updateResult(posts, 7, { title: "y" });
     expect(result.affectedRows).toBe(0);

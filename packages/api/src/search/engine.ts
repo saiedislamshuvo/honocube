@@ -1,5 +1,16 @@
 import { ResourceSearchConfig, ResourceVirtualTableConfig, ResourceTsvectorConfig } from "../types.js";
 import { DatabaseAdapter } from "../adapters/base.js";
+import { ApiError } from "../utils/errors.js";
+
+/**
+ * A search configuration that cannot run on the configured dialect.
+ * Always loud (500, never a silent LIKE degrade): a strategy typo or a
+ * dialect mismatch must surface at startup/first use, and the list
+ * FTS-fallback must never mask it as a transient FTS failure.
+ */
+export function invalidSearchConfig(message: string): ApiError {
+  return new ApiError(500, "INVALID_SEARCH_CONFIG", message);
+}
 
 /**
  * Sanitizes a raw user search string into a valid SQLite / D1 FTS5 query.
@@ -47,6 +58,14 @@ export function sanitizeFts5Query(query: string): string {
 
 /**
  * Resolves the effective full-text search strategy based on configuration and database dialect.
+ *
+ * Explicit strategies are validated against the dialect and refuse
+ * loudly on mismatch \u2014 `fts5` is SQLite/D1 only, `tsvector`
+ * PostgreSQL only, `fulltext` MySQL only. Silently degrading any of
+ * them to LIKE hid misconfiguration behind wrong (substring, unranked,
+ * index-less) results. `auto` picks the dialect's full-text engine
+ * only when its backing structure is declared (FTS5 virtual table,
+ * tsvector config, MySQL `fulltext` config), otherwise LIKE.
  */
 export function resolveSearchStrategy(
   config?: ResourceSearchConfig,
@@ -56,17 +75,37 @@ export function resolveSearchStrategy(
 
   const requested = config.strategy ?? "auto";
   if (requested !== "auto") {
+    const requiredDialect = { fts5: "sqlite", tsvector: "postgresql", fulltext: "mysql" } as const;
+    if (requested === "like") return "like";
+    const required = (requiredDialect as any)[requested];
+    if (!required) {
+      throw invalidSearchConfig(
+        `Unknown search strategy "${requested}". Expected "auto", "fts5", "tsvector", "fulltext" or "like".`
+      );
+    }
+    if (required !== dialect) {
+      throw invalidSearchConfig(
+        `Search strategy "${requested}" requires the ${required} dialect, but this resource runs on ${dialect}. ` +
+        `Fix search.strategy for this dialect; refusing to silently degrade to LIKE search.`
+      );
+    }
+    if (requested === "fts5" && !config.virtualTable?.tableName) {
+      throw invalidSearchConfig(
+        `Search strategy "fts5" requires search.virtualTable.tableName (the FTS5 virtual table). ` +
+        `Refusing to silently degrade to LIKE search.`
+      );
+    }
     return requested;
   }
 
-  // Auto-detect based on dialect and available configuration
+  // Auto-detect based on dialect and declared backing structure.
   if (dialect === "sqlite" && config.virtualTable?.tableName) {
     return "fts5";
   }
-  if (dialect === "postgresql" && (config.tsvector || config.strategy === "tsvector")) {
+  if (dialect === "postgresql" && config.tsvector) {
     return "tsvector";
   }
-  if (dialect === "mysql" && config.strategy === "fulltext") {
+  if (dialect === "mysql" && config.fulltext) {
     return "fulltext";
   }
 
@@ -102,7 +141,11 @@ export function buildLikeCondition(
   const escaped = escapeLikePattern(term);
   const pattern = mode === "prefix" ? `${escaped}%` : `%${escaped}%`;
   const escapeClause = dialect === "mysql" ? "ESCAPE '\\\\'" : "ESCAPE '\\'";
-  return sqlTag`${column} LIKE ${pattern} ${sqlTag.raw(escapeClause)}`;
+  // PostgreSQL LIKE is case-SENSITIVE (SQLite/MySQL default collations
+  // are not), so the same search silently missed rows there. ILIKE is
+  // the case-insensitive form every other dialect already behaves as.
+  const operator = dialect === "postgresql" ? "ILIKE" : "LIKE";
+  return sqlTag`${column} ${sqlTag.raw(operator)} ${pattern} ${sqlTag.raw(escapeClause)}`;
 }
 
 const FTS5_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -264,6 +307,40 @@ export function buildTsvectorCondition(
 }
 
 /**
+ * Sanitizes a raw user search string into a MySQL boolean-mode
+ * full-text query: every term required (`+term`) with prefix matching
+ * (`term*`), operators/punctuation stripped so user input cannot
+ * inject boolean syntax. Returns "" when no term survives.
+ */
+export function sanitizeFulltextQuery(query: string): string {
+  if (!query || typeof query !== "string") return "";
+  const terms = query
+    .split(/\s+/)
+    .map((term) => term.replace(/[^\p{L}\p{N}_]/gu, ""))
+    .filter(Boolean);
+  return terms.map((term) => `+${term}*`).join(" ");
+}
+
+/**
+ * Builds `MATCH (cols...) AGAINST (? IN BOOLEAN MODE)` for MySQL.
+ * The column list must match a FULLTEXT index exactly or MySQL
+ * refuses the query \u2014 that error is deliberately loud (a missing
+ * index is a deployment bug, not a reason to degrade to LIKE).
+ * Returns null when the query has no searchable term.
+ */
+export function buildFulltextCondition(
+  fields: string[],
+  q: string,
+  cols: Record<string, any>,
+  sqlTag: any
+): any {
+  const sanitized = sanitizeFulltextQuery(q);
+  if (!sanitized || fields.length === 0) return null;
+  const colList = sqlTag.join(fields.map((f) => sqlTag`${cols[f]}`), sqlTag`, `);
+  return sqlTag`MATCH (${colList}) AGAINST (${sanitized} IN BOOLEAN MODE)`;
+}
+
+/**
  * Search fields that may be written into a search index (H16): the
  * configured fields minus `hidden` fields and fields whose FLAC read
  * rule is not literally `true`. The index is a system audience with no
@@ -312,7 +389,13 @@ export function buildSearchSubqueries(params: {
   const cols = adapter.getColumns(config.table) as Record<string, any>;
   const allFields = ((config.search.fields || []) as string[]);
 
-  if (strategy === "fts5" && config.search.virtualTable?.tableName) {
+  if (strategy === "fts5") {
+    if (!config.search.virtualTable?.tableName) {
+      throw invalidSearchConfig(
+        `Resource '${config.name}': search strategy "fts5" requires search.virtualTable.tableName. ` +
+        `Refusing to silently degrade to LIKE search.`
+      );
+    }
     const sanitizedQ = sanitizeFts5Query(q);
     if (sanitizedQ) {
       local.push(buildFts5Subquery(
@@ -320,7 +403,28 @@ export function buildSearchSubqueries(params: {
         config.search.virtualTable.weights, allFields, sqlTag, fields
       ));
     }
+  } else if (strategy === "fulltext") {
+    if (fields.length === 0) {
+      throw invalidSearchConfig(
+        `Resource '${config.name}': search strategy "fulltext" requires searchable fields ` +
+        `matching a MySQL FULLTEXT index. Refusing to silently degrade to LIKE search.`
+      );
+    }
+    const matchCondition = buildFulltextCondition(fields, q, cols, sqlTag);
+    if (matchCondition) {
+      const searchConds = [matchCondition];
+      if (tenantCondition) searchConds.push(tenantCondition);
+      local.push(adapter.getDb()
+        .select({ id: adapter.getColumn(config.table as any, "id") })
+        .from(config.table).where(ops.and(...searchConds)));
+    }
   } else if (strategy === "tsvector") {
+    if (fields.length === 0 && !config.search.tsvector?.column) {
+      throw invalidSearchConfig(
+        `Resource '${config.name}': search strategy "tsvector" requires searchable fields ` +
+        `or search.tsvector.column. Refusing to silently degrade to LIKE search.`
+      );
+    }
     if (fields.length > 0 || allFields.length === 0) {
       // A precomputed tsvector column may embed denied fields; when the
       // caller may not read every configured field, build the vector

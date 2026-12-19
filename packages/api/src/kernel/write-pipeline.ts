@@ -1,4 +1,5 @@
-import { ApiError } from "../utils/errors.js";
+import { ApiError, errorChainMatches } from "../utils/errors.js";
+import { stampForColumn, coerceForColumn, valuesEqual } from "./column-values.js";
 import { projectSystemRecord } from "./project-system.js";
 import { applyWriteTenant } from "../policy/write-tenancy.js";
 import { resolveValidators, validateWith } from "../core/validation.js";
@@ -88,6 +89,13 @@ export function createWritePipeline(deps: any) {
   const effects = createWriteEffects(deps);
 
   const workflowField = () => config.workflow?.field ?? "status";
+  // Column-aware stamping: date-mode timestamp columns (pg/mysql
+  // timestamp/datetime, sqlite integer timestamp) take a Date;
+  // string-mode/text columns take an ISO string. A blanket ISO string
+  // crashed the pg/mysql date-mode mapper (value.toISOString is not a
+  // function) on every create/update/soft-delete.
+  const stamp = (ctx: any, field: string) =>
+    stampForColumn(ctx.adapter.getColumn?.(config.table, field));
   // One record-independent write-FLAC decision map per request ctx,
   // shared by every unit in a batch (sanitize + resanitize).
   const flacWriteHoist = (ctx: any): Map<string, Promise<boolean>> =>
@@ -240,7 +248,7 @@ export function createWritePipeline(deps: any) {
       // conflict instead of double-applying.
       const data: any = { [config.softDelete]: null };
       const ts = getTimestampFields();
-      if (ts?.updated) data[ts.updated] = new Date().toISOString();
+      if (ts?.updated) data[ts.updated] = stamp(ctx, ts.updated);
       if (versionControl) {
         unit.expectedVersion = unit.existing[versionControl.field];
         data[versionControl.field] = nextVersionValue(unit.expectedVersion);
@@ -356,7 +364,9 @@ export function createWritePipeline(deps: any) {
     //    mutation, against the validated payload.
     if (unit.detectUnchanged && unit.kind === "update" && !unit.hasRelations) {
       const keys = Object.keys(validated).filter((k) => k !== versionControl?.field);
-      if (keys.every((k) => validated[k] === unit.existing[k])) {
+      // Type-aware: Date vs ISO string, decimal "1.50" vs 1.5 and
+      // bigint-string vs payload must not read as "changed".
+      if (keys.every((k) => valuesEqual(validated[k], unit.existing[k]))) {
         unit.unchanged = true;
         unit.data = validated;
         return unit;
@@ -366,9 +376,13 @@ export function createWritePipeline(deps: any) {
     // 10. Timestamps + OCC version bump.
     const ts = getTimestampFields();
     if (ts) {
-      const now = new Date().toISOString();
-      if (unit.kind === "create" && ts.created && !(ts.created in validated)) validated[ts.created] = now;
-      if (ts.updated) validated[ts.updated] = now;
+      const now = new Date();
+      if (unit.kind === "create" && ts.created && !(ts.created in validated)) {
+        validated[ts.created] = stampForColumn(ctx.adapter.getColumn?.(config.table, ts.created), now);
+      }
+      if (ts.updated) {
+        validated[ts.updated] = stampForColumn(ctx.adapter.getColumn?.(config.table, ts.updated), now);
+      }
     }
     if (versionControl && unit.kind === "update") {
       const vField = versionControl.field;
@@ -443,7 +457,8 @@ export function createWritePipeline(deps: any) {
     }
     if (versionControl && (unit.kind === "update" || unit.kind === "restore") && unit.expectedVersion !== undefined) {
       const ops = tx.getOperators();
-      const versionCondition = ops.eq(ctx.adapter.getColumn(config.table as any, versionControl.field), unit.expectedVersion);
+      const versionColumn = ctx.adapter.getColumn(config.table as any, versionControl.field);
+      const versionCondition = ops.eq(versionColumn, coerceForColumn(versionColumn, unit.expectedVersion));
       predicate = predicate ? ops.and(predicate, versionCondition) : versionCondition;
     }
     return predicate;
@@ -653,7 +668,7 @@ export function createWritePipeline(deps: any) {
         // delete (H22): affectedRows decides; 0 is not a success and
         // emits no outbox/audit/event.
         const result = config.softDelete
-          ? await updateResult(tx, unit, { [config.softDelete]: new Date().toISOString() }, unit.predicate)
+          ? await updateResult(tx, unit, { [config.softDelete]: stamp(ctx, config.softDelete) }, unit.predicate)
           : await deleteResult(tx, unit);
         if (result.affectedRows === 0) throw casMissError(unit);
         record = unit.existing;
@@ -767,7 +782,7 @@ export function createWritePipeline(deps: any) {
         stmtIndex = stmts.length;
         if (config.softDelete) {
           stmts.push(tx.updateStmt(config.table, unit.id,
-            { [config.softDelete]: new Date().toISOString() }, unit.predicate));
+            { [config.softDelete]: stamp(ctx, config.softDelete) }, unit.predicate));
         } else {
           stmts.push(tx.deleteStmt(config.table, unit.id, unit.predicate));
         }
@@ -800,8 +815,11 @@ export function createWritePipeline(deps: any) {
       results = stmts.length > 0 ? await tx.batch(stmts) : [];
     } catch (error: any) {
       if (guard) {
-        if (/honocube_write_guard|no such table|doesn't exist|does not exist/i.test(String(error?.message ?? error)) &&
-            /no such table|doesn't exist|does not exist|undefined table/i.test(String(error?.message ?? error))) {
+        // Walk the cause chain: drivers wrap the real message
+        // (DrizzleQueryError -> LibsqlError -> SqliteError), so
+        // matching only error.message missed the missing-table case
+        // on exactly the batch drivers the guard exists for.
+        if (errorChainMatches(error, /no such table|doesn't exist|does not exist|undefined table|relation .* does not exist/i)) {
           throw new ApiError(500, "ATOMIC_BATCH_GUARD_TABLE_MISSING",
             `atomicity.writeGuard is configured but the guard table "${guard}" does not exist. ` +
             `Create it with the schema factories or the README DDL. Nothing was written.`);
@@ -846,8 +864,17 @@ export function createWritePipeline(deps: any) {
           record = unit.existing;
         } else if (unit.kind === "create") {
           record = result.record ?? unit.data;
+        } else if (result.affectedRows === 0 || !result.record) {
+          // With a guard statement the CAS predicate was verified
+          // inside this same atomic batch, so a MySQL packet reporting
+          // 0 CHANGED rows is a matched-but-unchanged update, not a
+          // CAS miss (false 409). Without a guard, 0 stays a miss.
+          if (guard && unit.kind !== "create") {
+            record = { ...unit.existing, ...unit.data, id: unit.id };
+          } else {
+            throw casMissError(unit);
+          }
         } else {
-          if (result.affectedRows === 0 || !result.record) throw casMissError(unit);
           record = result.record;
         }
       } else {

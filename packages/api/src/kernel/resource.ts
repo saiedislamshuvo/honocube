@@ -17,6 +17,7 @@ import { createRealtimePolicy } from "../http/realtime.js";
 import { createUploadProcessor } from "../kernel/uploads.js";
 import { generateSeriesNumber as generateSeriesNumberImpl } from "../kernel/naming-series.js";
 import { listResources } from "../kernel/list.js";
+import { resolveSearchStrategy } from "../search/engine.js";
 import { batchUpdateResources } from "../kernel/batch-update.js";
 import { batchCreateResources } from "../kernel/batch-create.js";
 import { batchTransitionResources } from "../kernel/batch-transition.js";
@@ -95,6 +96,35 @@ export function defineResourceRouter<
     throw new Error(
       `Resource '${config.name}': pagination.total must be "always" or "never", got '${config.pagination.total}'.`
     );
+  }
+  // Dialect conformance, startup where possible: with a concrete
+  // (non-factory) adapter the dialect/driver are known now, so a
+  // search strategy that cannot run on this dialect refuses at
+  // define time instead of degrading to LIKE per request, and a
+  // Workers runtime with an unidentified driver (minified bundles
+  // destroy constructor-name detection) must declare its driver
+  // explicitly. Factory adapters (per-request bindings) validate on
+  // first use through the same resolveSearchStrategy / capabilities.
+  {
+    const concreteAdapter: any = config.adapter ?? globalConfig?.adapter;
+    if (concreteAdapter && typeof concreteAdapter !== "function") {
+      const dialect = concreteAdapter.getDialect?.() ??
+        concreteAdapter.capabilities?.()?.dialect;
+      if (config.search && dialect) {
+        resolveSearchStrategy(config.search, dialect);
+      }
+      if ((globalConfig as any)?.runtime === "workers") {
+        const driver = concreteAdapter.capabilities?.()?.driver;
+        if (!driver || driver === "unknown") {
+          throw new Error(
+            `Resource '${config.name}': runtime "workers" with an unidentified database driver. ` +
+            `Minified Workers bundles destroy constructor-name driver detection, so pass an ` +
+            `explicit driver to createDrizzleAdapter (e.g. driver: "d1") \u2014 atomicity ` +
+            `capabilities are never guessed.`
+          );
+        }
+      }
+    }
   }
   // Audit Configuration Resolution — the kernel computes the entry (diffs,
   // masking, actor) and fans it out to plugins' auditSink (RFC 0003 Phase

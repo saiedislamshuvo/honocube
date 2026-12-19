@@ -1,4 +1,4 @@
-import { ApiError } from "../utils/errors.js";
+import { ApiError, errorChainMatches } from "../utils/errors.js";
 import { buildLikeCondition } from "../search/engine.js";
 
 /**
@@ -86,10 +86,8 @@ function resolveTenantKey(config: any, data: any, tenancy: any): string {
 function isMissingTableError(err: any): boolean {
   // Driver errors hide the real message in the cause chain
   // (DrizzleQueryError -> LibsqlError -> SqliteError).
-  const messages: string[] = [];
-  for (let e = err; e; e = e.cause) messages.push(String(e?.message ?? e));
-  return /no such table|doesn't exist|does not exist|undefined table|relation .* does not exist|table .* not found/i
-    .test(messages.join(" "));
+  return errorChainMatches(err,
+    /no such table|doesn't exist|does not exist|undefined table|relation .* does not exist|table .* not found/i);
 }
 
 async function allocateFromCounterTable(

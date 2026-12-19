@@ -1591,6 +1591,17 @@ export interface ResourceTsvectorConfig {
   rankingFunction?: "ts_rank" | "ts_rank_cd";
 }
 
+export interface ResourceFulltextConfig {
+  /**
+   * Declares that a MySQL FULLTEXT index exists over `search.fields`
+   * (the MATCH column list must match the index exactly). Presence of
+   * this config is what lets `strategy: "auto"` select fulltext on
+   * MySQL; without it auto falls back to LIKE rather than guessing an
+   * index exists.
+   */
+  index?: string;
+}
+
 export interface ResourceSearchConfig<TSelect = any> {
   /** Fields on the main table to include in search */
   fields?: (keyof TSelect | string)[];
@@ -1600,11 +1611,15 @@ export interface ResourceSearchConfig<TSelect = any> {
 
   /**
    * Search strategy:
-   * - "auto": Detects dialect (d1/sqlite -> fts5 if configured, pg -> tsvector, mysql -> fulltext, fallback -> like)
-   * - "fts5": Uses SQLite/D1 FTS5 virtual table
-   * - "tsvector": Uses PostgreSQL tsvector & GIN index
-   * - "fulltext": Uses MySQL fulltext index
-   * - "like": Substring matching (default fallback)
+   * - "auto": dialect full-text when its backing structure is declared
+   *   (sqlite virtualTable -> fts5, pg tsvector -> tsvector, mysql
+   *   fulltext config -> fulltext), otherwise LIKE
+   * - "fts5": SQLite/D1 FTS5 virtual table (sqlite only)
+   * - "tsvector": PostgreSQL tsvector (postgresql only)
+   * - "fulltext": MySQL MATCH ... AGAINST boolean mode (mysql only)
+   * - "like": substring matching (ILIKE on PostgreSQL)
+   * An explicit strategy on the wrong dialect refuses loudly at
+   * startup/first use; it never silently degrades to LIKE.
    */
   strategy?: "auto" | "fts5" | "tsvector" | "fulltext" | "like";
 
@@ -1617,6 +1632,12 @@ export interface ResourceSearchConfig<TSelect = any> {
    * PostgreSQL tsvector configuration
    */
   tsvector?: ResourceTsvectorConfig;
+
+  /**
+   * MySQL FULLTEXT declaration (see ResourceFulltextConfig). Required
+   * for `strategy: "auto"` to select fulltext on MySQL.
+   */
+  fulltext?: ResourceFulltextConfig | true;
 }
 
 export interface ResourceConfig<

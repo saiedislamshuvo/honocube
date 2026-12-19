@@ -80,3 +80,27 @@ export class ValidationError extends Error {
     this.name = "ValidationError";
   }
 }
+
+/**
+ * Every message in an error's `cause` chain, outermost first. Driver
+ * errors hide the real message several causes deep
+ * (DrizzleQueryError -> LibsqlError -> SqliteError; mysql2/pg wrap
+ * similarly), so any mapping that pattern-matches only `err.message`
+ * silently misses on exactly the drivers it was written for. All
+ * error-shape detection (missing table, unique conflict, guard
+ * table) must match against this chain, never the top message alone.
+ */
+export function errorChainMessages(err: unknown): string[] {
+  const messages: string[] = [];
+  const seen = new Set<unknown>();
+  for (let e: any = err; e && !seen.has(e); e = e.cause) {
+    seen.add(e);
+    messages.push(String(e?.message ?? e));
+  }
+  return messages;
+}
+
+/** True when any message in the cause chain matches `pattern`. */
+export function errorChainMatches(err: unknown, pattern: RegExp): boolean {
+  return pattern.test(errorChainMessages(err).join(" "));
+}

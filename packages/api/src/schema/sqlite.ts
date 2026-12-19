@@ -32,6 +32,7 @@
  * then call the seed helper below (or run the equivalent upsert).
  */
 import { sqliteTable, text, integer, primaryKey, check, index } from "drizzle-orm/sqlite-core";
+import { errorChainMatches } from "../utils/errors.js";
 import { sql, param } from "drizzle-orm";
 import type {
   IdempotencyRecord,
@@ -84,8 +85,10 @@ export async function seedSqliteNamingCounter(
   try {
     await run.call(executor, bound);
   } catch (err: any) {
-    // Unique conflict: raise the floor with an UPDATE instead.
-    if (!/unique|duplicate|conflict|primary/i.test(String(err?.message ?? err))) throw err;
+    // Unique conflict: raise the floor with an UPDATE instead. Walk
+    // the cause chain \u2014 drivers wrap the real message, and matching
+    // only err.message rethrew genuine conflicts as failures.
+    if (!errorChainMatches(err, /unique|duplicate|conflict|primary/i)) throw err;
     const update = sql`update ${sql.identifier(table)} set value = case when value < ${seed.value} then ${seed.value} else value end
       where tenant_id = ${seed.tenantId ?? ""} and series = ${seed.series}`;
     await run.call(executor, update);

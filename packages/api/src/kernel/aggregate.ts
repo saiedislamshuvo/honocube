@@ -2,6 +2,7 @@ import { ApiError } from "../utils/errors.js";
 import { evaluateFieldRule, deniedReadFields } from "../policy/access/field.js";
 import { parseLimit } from "./pagination.js";
 import { buildDateBucketSql } from "./date-buckets.js";
+import { stampForColumn, coerceForColumn } from "./column-values.js";
 import {
   resolveSearchStrategy,
   buildSearchSubqueries,
@@ -134,7 +135,7 @@ export async function aggregateResources(deps: any, c: any) {
     if (cols[field]) {
       conditions.push(isLike
         ? buildLikeCondition(cols[field], String(value), sqlTag, dialect)
-        : op(cols[field], value));
+        : op(cols[field], coerceForColumn(cols[field], value)));
     }
   }
 
@@ -155,22 +156,25 @@ export async function aggregateResources(deps: any, c: any) {
   }
 
   if (dateCol) {
-    if (fromParam) conditions.push(ops.gte(cols[dateCol], fromParam));
-    if (toParam) conditions.push(ops.lte(cols[dateCol], toParam));
+    // Bounds shaped by the date column: Date for date-mode columns,
+    // ISO string for text/string-mode (a string bound crashed the
+    // pg/mysql date-mode mapper).
+    if (fromParam) conditions.push(ops.gte(cols[dateCol], coerceForColumn(cols[dateCol], fromParam)));
+    if (toParam) conditions.push(ops.lte(cols[dateCol], coerceForColumn(cols[dateCol], toParam)));
     if (timeframe) {
       const tfLower = timeframe.toLowerCase();
       if (tfLower === "today") {
         const start = new Date();
         start.setUTCHours(0, 0, 0, 0);
-        conditions.push(ops.gte(cols[dateCol], start.toISOString()));
+        conditions.push(ops.gte(cols[dateCol], stampForColumn(cols[dateCol], start)));
       } else if (tfLower === "yesterday") {
         const start = new Date();
         start.setUTCDate(start.getUTCDate() - 1);
         start.setUTCHours(0, 0, 0, 0);
         const end = new Date(start);
         end.setUTCHours(23, 59, 59, 999);
-        conditions.push(ops.gte(cols[dateCol], start.toISOString()));
-        conditions.push(ops.lte(cols[dateCol], end.toISOString()));
+        conditions.push(ops.gte(cols[dateCol], stampForColumn(cols[dateCol], start)));
+        conditions.push(ops.lte(cols[dateCol], stampForColumn(cols[dateCol], end)));
       } else {
         const match = tfLower.match(/^(\d+)([hdmyw])$/);
         if (!match) {
@@ -190,8 +194,8 @@ export async function aggregateResources(deps: any, c: any) {
           case "m": ms = num * 30 * 86400 * 1000; break;
           case "y": ms = num * 365 * 86400 * 1000; break;
         }
-        const since = new Date(Date.now() - ms).toISOString();
-        conditions.push(ops.gte(cols[dateCol], since));
+        const since = new Date(Date.now() - ms);
+        conditions.push(ops.gte(cols[dateCol], stampForColumn(cols[dateCol], since)));
       }
     }
   }
@@ -356,16 +360,7 @@ export async function aggregateResources(deps: any, c: any) {
   const formatRow = (row: any) => {
     const out = { ...row };
     for (const metric of parsedMetrics) {
-      const val = out[metric.alias];
-      if (metric.fn === "count") {
-        out[metric.alias] = Number(val ?? 0);
-      } else if (metric.fn === "sum") {
-        out[metric.alias] = val != null ? Number(val) : 0;
-      } else if (metric.fn === "avg") {
-        out[metric.alias] = val != null ? Number(Number(val).toFixed(4)) : null;
-      } else if (metric.fn === "min" || metric.fn === "max") {
-        out[metric.alias] = val != null ? (isNaN(Number(val)) ? val : Number(val)) : null;
-      }
+      out[metric.alias] = formatMetricValue(metric.fn, metric.col ? cols[metric.col] : undefined, out[metric.alias]);
     }
     return out;
   };
@@ -412,4 +407,51 @@ export async function aggregateResources(deps: any, c: any) {
   }
 
   return c.json(response);
+}
+
+/**
+ * Shapes one aggregate metric value without losing information:
+ * - Date min/max stays an ISO string (never epoch millis via
+ *   `Number(date)`), text min/max stays text.
+ * - Decimal/numeric and bigint columns keep their exact string form
+ *   where `Number(...)` would round (sum/min/max of a decimal column
+ *   is a decimal, not a float); avg of a decimal column likewise.
+ * - Plain numeric columns keep numbers, except integer strings
+ *   beyond the safe-integer range, which stay exact strings.
+ */
+export function formatMetricValue(fn: string, column: any, val: any): any {
+  if (fn === "count") {
+    if (val == null) return 0;
+    const asNumber = Number(val);
+    return Number.isSafeInteger(asNumber) && String(asNumber) === String(val).trim()
+      ? asNumber
+      : String(val);
+  }
+  if (val == null) return fn === "sum" ? 0 : null;
+  if (val instanceof Date) return val.toISOString();
+  const columnType = String(column?.columnType ?? "");
+  const exactColumn = /Numeric|Decimal|BigInt/i.test(columnType) || column?.dataType === "bigint";
+  if (typeof val === "bigint") {
+    return exactColumn || val > BigInt(Number.MAX_SAFE_INTEGER) || val < BigInt(Number.MIN_SAFE_INTEGER)
+      ? val.toString()
+      : Number(val);
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    const isNumericText = /^-?\d+(\.\d+)?$/.test(trimmed);
+    if (!isNumericText) return val; // text/date min-max stays as-is
+    if (exactColumn) return trimmed;
+    if (/^-?\d+$/.test(trimmed)) {
+      const asNumber = Number(trimmed);
+      return Number.isSafeInteger(asNumber) && String(asNumber) === trimmed
+        ? asNumber
+        : trimmed;
+    }
+    const asNumber = Number(trimmed);
+    return fn === "avg" ? Number(asNumber.toFixed(4)) : asNumber;
+  }
+  if (typeof val === "number") {
+    return fn === "avg" ? Number(val.toFixed(4)) : val;
+  }
+  return val;
 }

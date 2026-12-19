@@ -10,6 +10,7 @@ import { parseLimit, parsePage } from "./pagination.js";
 import { deniedReadFields } from "../policy/access/field.js";
 import { resolveTrashedAccess } from "./trashed.js";
 import { fromBase64Url, toBase64Url } from "./cursor.js";
+import { coerceForColumn } from "./column-values.js";
 
 /**
  * Dependencies for the list operation. These are the closures the factory
@@ -166,14 +167,20 @@ export async function listResources(deps: ListDeps, c: any) {
 
   let sqlOrderBy: any;
   if (isCursorRequest) {
+    // NULL placement is part of the keyset contract and identical on
+    // every dialect (ASC: NULLS LAST, DESC: NULLS FIRST \u2014 the
+    // PostgreSQL convention). Dialect defaults disagree, and without
+    // an explicit placement rows with NULL sort values were silently
+    // dropped between cursor pages.
+    const nullsFor = (dir: "asc" | "desc") => (dir === "asc" ? "last" : "first");
     if (direction === "next") {
       sqlOrderBy = isComposite
-        ? [{ field: sortField, direction: sortDirection }, { field: "id", direction: sortDirection }]
+        ? [{ field: sortField, direction: sortDirection, nulls: nullsFor(sortDirection) }, { field: "id", direction: sortDirection }]
         : [{ field: "id", direction: sortDirection }];
     } else {
       const invDirection: "asc" | "desc" = sortDirection === "desc" ? "asc" : "desc";
       sqlOrderBy = isComposite
-        ? [{ field: sortField, direction: invDirection }, { field: "id", direction: invDirection }]
+        ? [{ field: sortField, direction: invDirection, nulls: nullsFor(invDirection) }, { field: "id", direction: invDirection }]
         : [{ field: "id", direction: invDirection }];
     }
   } else {
@@ -227,7 +234,10 @@ export async function listResources(deps: ListDeps, c: any) {
       if (cols[field]) {
         conditions.push(isLike
           ? buildLikeCondition(cols[field], String(value), adapter.getSql(), dialect)
-          : op(cols[field], value));
+          // Query-string values are strings; date/number/bigint/
+          // boolean columns need their driver type or the mapper /
+          // comparison breaks per dialect.
+          : op(cols[field], coerceForColumn(cols[field], value)));
       }
     }
     return conditions.length > 0 ? and(...conditions) : undefined;
@@ -272,14 +282,36 @@ export async function listResources(deps: ListDeps, c: any) {
         if (cursorVal === undefined || cursorId == null) {
           throw new ApiError(400, "INVALID_CURSOR", `Cursor is missing required '${sortField}' or 'id' field.`);
         }
-        if (isForward) {
-          keysetCond = isDesc
-            ? ops.or(ops.lt(cols[sortField], cursorVal), ops.and(ops.eq(cols[sortField], cursorVal), ops.lt(cols.id, cursorId)))
-            : ops.or(ops.gt(cols[sortField], cursorVal), ops.and(ops.eq(cols[sortField], cursorVal), ops.gt(cols.id, cursorId)));
+        // Keyset predicate over a NULLABLE sort column, matching the
+        // declared NULL placement (ASC NULLS LAST / DESC NULLS
+        // FIRST). Plain `col > ?` comparisons are never true for
+        // NULL, so NULL-sort rows vanished between pages. The scan
+        // direction (forward, or reversed for prev) decides the
+        // formula; the cursor value is coerced to the column type
+        // (a Date sort value round-trips through JSON as ISO text).
+        const scanDesc = isForward ? isDesc : !isDesc;
+        const col = cols[sortField];
+        const value = coerceForColumn(col, cursorVal);
+        const idAfter = scanDesc ? ops.lt(cols.id, cursorId) : ops.gt(cols.id, cursorId);
+        if (cursorVal === null) {
+          keysetCond = scanDesc
+            // DESC NULLS FIRST: after the NULL group comes every
+            // non-NULL row; within it, id descending.
+            ? ops.or(ops.and(ops.isNull(col), idAfter), ops.isNotNull(col))
+            // ASC NULLS LAST: only later NULL rows remain.
+            : ops.and(ops.isNull(col), idAfter);
+        } else if (scanDesc) {
+          keysetCond = ops.or(
+            ops.lt(col, value),
+            ops.and(ops.eq(col, value), idAfter)
+          );
         } else {
-          keysetCond = isDesc
-            ? ops.or(ops.gt(cols[sortField], cursorVal), ops.and(ops.eq(cols[sortField], cursorVal), ops.gt(cols.id, cursorId)))
-            : ops.or(ops.lt(cols[sortField], cursorVal), ops.and(ops.eq(cols[sortField], cursorVal), ops.lt(cols.id, cursorId)));
+          keysetCond = ops.or(
+            ops.gt(col, value),
+            ops.and(ops.eq(col, value), idAfter),
+            // NULLs sort last in ASC: they are all still ahead.
+            ops.isNull(col)
+          );
         }
       }
       return baseCond ? ops.and(baseCond, keysetCond) : keysetCond;
@@ -388,6 +420,9 @@ export async function listResources(deps: ListDeps, c: any) {
       ]);
     }
   } catch (err: any) {
+    // Config errors are never masked by the LIKE fallback: a wrong
+    // strategy/dialect pairing must surface, not degrade silently.
+    if (err instanceof ApiError || err?.code === "INVALID_SEARCH_CONFIG") throw err;
     if (isFtsActive) {
       console.warn(`[HonoCube Search] Full-text search failed (${err.message}), falling back to LIKE search.`);
       const fallbackBaseWhere = buildBaseWhere(true);
@@ -440,7 +475,9 @@ export async function listResources(deps: ListDeps, c: any) {
 
   const encodeCursor = (record: any) => {
     const payload: Record<string, any> = { id: record.id };
-    if (isComposite && record[sortField] !== undefined) payload[sortField] = record[sortField];
+    // Preserve NULL sort values: omitting them made the next page
+    // reject its own cursor (or skip the NULL group entirely).
+    if (isComposite) payload[sortField] = record[sortField] ?? null;
     return toBase64Url(JSON.stringify(payload));
   };
 

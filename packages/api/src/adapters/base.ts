@@ -165,6 +165,13 @@ export interface DatabaseOperators {
 export interface OrderByItem {
   field?: string;
   direction?: "asc" | "desc";
+  /**
+   * Explicit NULL placement. Dialect defaults disagree (PostgreSQL:
+   * NULLS LAST for ASC; MySQL/SQLite: NULLS FIRST), so keyset cursor
+   * pagination declares it and the adapter renders it per dialect
+   * (NULLS FIRST/LAST, or the `(col IS NULL)` ordering on MySQL).
+   */
+  nulls?: "first" | "last";
   raw?: unknown;
   sql?: unknown;
 }

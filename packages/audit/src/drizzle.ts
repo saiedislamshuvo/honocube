@@ -30,6 +30,18 @@ function parseJson(value: unknown): any {
   return value;
 }
 
+/**
+ * Column-aware audit stamp: the shipped MySQL factory declares a
+ * date-mode `timestamp` column whose mapper expects a Date (an ISO
+ * string crashed it), while the PostgreSQL factory is string-mode
+ * and SQLite is text. Shape by the table's actual column.
+ */
+function stampForTable(table: any, value: unknown): unknown {
+  const when = value instanceof Date ? value : new Date(String(value));
+  if (Number.isNaN(when.getTime())) return value;
+  return table?.timestamp?.dataType === "date" ? when : when.toISOString();
+}
+
 function toRow(entry: AuditEntry, table?: any): Record<string, unknown> {
   return {
     // `source` column added by the C4 schema factories; only written
@@ -49,7 +61,7 @@ function toRow(entry: AuditEntry, table?: any): Record<string, unknown> {
     metadata: entry.metadata ? JSON.stringify(entry.metadata) : null,
     ip: entry.ip ?? null,
     userAgent: entry.userAgent ?? null,
-    timestamp: entry.timestamp,
+    timestamp: stampForTable(table, entry.timestamp),
   };
 }
 
@@ -69,7 +81,8 @@ function fromRow(row: any): AuditEntry {
     metadata: parseJson(row.metadata),
     ip: row.ip ?? null,
     userAgent: row.userAgent ?? null,
-    timestamp: row.timestamp,
+    // Date-mode columns read back as Date; the entry contract is ISO text.
+    timestamp: row.timestamp instanceof Date ? row.timestamp.toISOString() : row.timestamp,
   };
 }
 
@@ -101,8 +114,8 @@ export function createDrizzleAuditLogStore(
     if (filter?.recordId !== undefined) conds.push(eq(table.recordId, String(filter.recordId)));
     if (filter?.action) conds.push(eq(table.action, filter.action));
     if (filter?.actorId !== undefined) conds.push(eq(table.actorId, String(filter.actorId)));
-    if (filter?.startDate) conds.push(sql`${table.timestamp} >= ${String(filter.startDate)}`);
-    if (filter?.endDate) conds.push(sql`${table.timestamp} <= ${String(filter.endDate)}`);
+    if (filter?.startDate) conds.push(sql`${table.timestamp} >= ${stampForTable(table, filter.startDate)}`);
+    if (filter?.endDate) conds.push(sql`${table.timestamp} <= ${stampForTable(table, filter.endDate)}`);
 
     let query = db.select().from(table);
     const where = andAll(conds);

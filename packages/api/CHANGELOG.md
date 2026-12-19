@@ -16,6 +16,51 @@ Nothing here is published. Internal dependency ranges and package
 versions are intentionally untouched until that gate, so the workspace
 keeps installing as one train.
 
+### Dialect correctness (PostgreSQL / MySQL / SQLite conformance)
+
+- **Column-aware timestamp stamping:** create/update/soft-delete/
+  restore stamps, aggregate timeframe bounds and list/aggregate
+  filter/cursor values are shaped by the target column — `Date` for
+  date-mode timestamp/datetime columns (PostgreSQL/MySQL, SQLite
+  integer timestamp), ISO string for string-mode/text. Previously a
+  blanket ISO string crashed the pg/mysql date-mode mapper.
+- **OCC:** string/bigint version increments numerically (`"2"` → `"3"`,
+  never `"21"`), exact beyond 2^53.
+- **Search:** PostgreSQL LIKE search is `ILIKE` (case-insensitive like
+  the other dialects). Explicit strategies validate against the
+  dialect (`fts5` sqlite-only, `tsvector` pg-only, `fulltext`
+  mysql-only) and refuse loudly instead of silently degrading to
+  LIKE; the list FTS fallback no longer masks config errors. MySQL
+  `fulltext` is implemented as `MATCH (...) AGAINST (? IN BOOLEAN
+  MODE)` with sanitized `+term*` queries; `strategy: "auto"` selects
+  it only when `search.fulltext` declares the index.
+- **MySQL matched-vs-changed:** a no-op update reporting
+  `affectedRows: 0` is re-read with the CAS predicate and reported as
+  matched, not a false 409 (setting `CLIENT_FOUND_ROWS` on the
+  connection also works and makes the re-read unnecessary).
+- **Driver detection:** unidentified drivers (minified Workers
+  bundles) get conservative capabilities and a loud warning instead
+  of assumed interactive transactions; pass `driver` explicitly.
+  `runtime: "workers"` with an unknown driver refuses at define time.
+  Synchronous drivers (better-sqlite3/bun-sqlite/sql-js) now run the
+  async pipeline inside an explicit serialized BEGIN/COMMIT instead
+  of silently escaping their sync transaction callback.
+- **Date buckets:** identical labels across dialects; week buckets
+  are ISO week-date `2026-W03` everywhere (pg `IYYY-IW`, MySQL
+  `%x-%v`, SQLite computed). Buckets use the timezone the value is
+  read in (session tz / stored wall-clock); no tenant-tz conversion.
+- **Aggregate precision:** Date min/max stays ISO text; decimal and
+  bigint metrics keep exact string form instead of rounding through
+  `Number`.
+- **Cursor NULLs:** keyset pagination over nullable sort columns
+  declares NULL placement (ASC NULLS LAST / DESC NULLS FIRST) and
+  predicates include the NULL group — rows no longer vanish between
+  pages. `findMany` honors `limit: 0` and offset-without-limit on
+  every dialect.
+- **Error cause chains:** seed helpers and guard-table mapping match
+  wrapped driver messages. Import unchanged-detection compares
+  Date/ISO, decimal and bigint representations type-aware.
+
 ### Performance — paved road A
 
 - **Count opt-out:** `pagination: { total: "never" }` or per-request
