@@ -14,7 +14,8 @@
       "dependsOn": ["build", "^check-types"]
     },
     "test": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build"],
+      "env": ["HONOCUBE_DIALECT", "HONOCUBE_PG_URL", "HONOCUBE_MYSQL_URL"]
     },
     "dev": {
       "cache": false,
