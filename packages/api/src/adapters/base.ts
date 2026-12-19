@@ -39,6 +39,14 @@ export interface AdapterCapabilities {
   interactiveTransaction: boolean;
   /** Whether INSERT/UPDATE ... RETURNING yields the written row. */
   returning: boolean;
+  /**
+   * Bind-parameter budget for one statement, used to chunk multi-row
+   * INSERTs (`rowsPerChunk = floor(maxParams / columns)`, minimum 1).
+   * D1: 100, SQLite: 32766, PostgreSQL/MySQL: 65535. Optional for
+   * custom adapters; when absent the kernel budgets conservatively
+   * at 100 rather than guessing a larger limit.
+   */
+  maxParams?: number;
 }
 
 /** True for driver result packets that must never be treated as a record. */
@@ -112,6 +120,8 @@ export function assumedCapabilities(adapter: any): AdapterCapabilities {
     batch: typeof adapter?.supportsBatch === "function" ? adapter.supportsBatch() : true,
     interactiveTransaction: true,
     returning: true,
+    // Unknown driver: conservative multi-row chunk budget.
+    maxParams: 100,
   };
 }
 
@@ -174,6 +184,19 @@ export interface DatabaseAdapter<TTable = unknown, TSelect = unknown, TInsert = 
    */
   insertResult(table: TTable, data: TInsert): Promise<WriteResult<TSelect>>;
   updateResult(table: TTable, id: string | number, data: Partial<TInsert>, where?: unknown): Promise<WriteResult<TSelect>>;
+
+  /**
+   * Optional multi-row INSERT opt-in (imperative/transaction path):
+   * inserts every row in ONE statement and resolves with the written
+   * rows. The kernel only calls it for the safe subset of atomic
+   * batch creates (identical prepared key sets, no relations, no
+   * outbox enlistment, chunked to `capabilities().maxParams`), and
+   * only when the dialect returns rows or every row carries a
+   * client id — on a non-returning dialect the adapter must re-read
+   * the rows by those client ids. Adapters without it keep the
+   * per-row `insertResult` path unchanged.
+   */
+  insertMany?(table: TTable, rows: TInsert[]): Promise<TSelect[]>;
   deleteResult(table: TTable, id: string | number, permanent?: boolean, where?: unknown): Promise<WriteResult<TSelect>>;
 
   /** Driver guarantees; see AdapterCapabilities. */
@@ -272,6 +295,13 @@ export interface DatabaseAdapter<TTable = unknown, TSelect = unknown, TInsert = 
   // returned statement, which in Drizzle replaces the id predicate
   // instead of adding to it (H4).
   insertStmt(table: TTable, data: TInsert): any;
+  /**
+   * Optional multi-row INSERT statement opt-in (driver-batch path):
+   * one statement inserting every row, RETURNING the written rows
+   * where the dialect supports it. Same safe-subset gating as
+   * `insertMany`; adapters without it keep per-row `insertStmt`.
+   */
+  insertManyStmt?(table: TTable, rows: TInsert[]): any;
   updateStmt(table: TTable, id: string | number, data: Partial<TInsert>, where?: unknown): any;
   deleteStmt(table: TTable, id: string | number, where?: unknown): any;
 

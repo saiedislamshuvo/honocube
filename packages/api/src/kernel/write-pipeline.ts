@@ -12,6 +12,9 @@ import {
   occFailedError,
 } from "../utils/occ.js";
 import { assumedCapabilities, normalizeWriteResult } from "../adapters/base.js";
+import {
+  planMultiRowChunks, resolveMaxParams, extractReturnedRows, mapReturnedRows,
+} from "./multi-row-insert.js";
 import { createRequestContext, flushAfterCommit, discardAfterCommit } from "../data/post-commit.js";
 import { isRecordIndependentFieldRule } from "../policy/access/field.js";
 
@@ -505,11 +508,69 @@ export function createWritePipeline(deps: any) {
   const hasRelationData = (unit: any) =>
     relationNames().some((n) => Array.isArray(unit.relationsData?.[n]));
 
+  /**
+   * Safe-subset gate for collapsing consecutive atomic create units
+   * into chunked multi-row INSERTs (see multi-row-insert.ts). Every
+   * condition must hold; anything else keeps the per-row path:
+   * adapter opt-in (`insertManyStmt` for driver batches,
+   * `insertMany` imperatively — custom adapters without them are
+   * untouched), no relation payload, no outbox enlistment, and a
+   * returning dialect or a client id on the row. A unit whose
+   * record identity is consumed per-unit (after-hook, audit diff)
+   * additionally needs the client id, because RETURNING order is
+   * not a contract — position mapping is only for units where
+   * nothing needs to know which returned row was theirs.
+   * Partial/import execution never reaches a multi-unit call here
+   * (one unit per transaction), so it is excluded by construction.
+   */
+  const multiRowEligible = (tx: any, caps: any, mode: "batch" | "imperative") =>
+    (unit: any): boolean => {
+      if (unit.kind !== "create" || unit.unchanged) return false;
+      if (mode === "batch"
+        ? typeof tx.insertManyStmt !== "function"
+        : typeof tx.insertMany !== "function") return false;
+      if (hasRelationData(unit)) return false;
+      if (effects.shouldOutboxUnit(unit)) return false;
+      const hasClientId = unit.data?.id !== undefined && unit.data?.id !== null;
+      if (!caps.returning && !hasClientId) return false;
+      if (!hasClientId && (unit.afterHook || effects.shouldAuditUnit(unit))) return false;
+      return true;
+    };
+
   /** Imperative execution of prepared units inside a transaction. */
   const executeImperative = async (ctx: any, units: any[], tx: any) => {
     const written: Array<{ unit: any; record: any }> = [];
-    for (const unit of units) {
-      if (unit.unchanged) continue;
+    const caps = assumedCapabilities(tx);
+    const eligible = multiRowEligible(tx, caps, "imperative");
+    for (let i = 0; i < units.length;) {
+      const unit = units[i];
+      if (unit.unchanged) { i++; continue; }
+      // Safe-subset multi-row insert: consecutive homogeneous creates
+      // collapse into chunked INSERTs; after-hooks still run per unit
+      // in order, with the record mapped back by client id (or by
+      // position only where no per-unit identity is consumed).
+      const chunks = planMultiRowChunks(units, i, eligible, resolveMaxParams(caps));
+      if (chunks) {
+        for (const chunk of chunks) {
+          const rows = extractReturnedRows(
+            await tx.insertMany(config.table, chunk.map((u: any) => u.data))
+          );
+          const mapped = mapReturnedRows(chunk, rows);
+          for (const chunkUnit of chunk) {
+            const record = mapped.get(chunkUnit);
+            if (!record) {
+              throw new ApiError(500, "WRITE_RESULT_MISSING",
+                "Multi-row insert did not return every written record; " +
+                "refusing to report success.");
+            }
+            chunkUnit.outboxEntry = await effects.persistUnitOutbox(ctx, chunkUnit, record, tx);
+            if (chunkUnit.afterHook) await chunkUnit.afterHook(tx, record);
+            written.push({ unit: chunkUnit, record });
+          }
+        }
+        i += chunks.reduce((n, chunk) => n + chunk.length, 0);
+        continue;
+      }
       let record: any;
       if (unit.kind === "create") {
         const result = await insertResult(tx, unit.data);
@@ -549,6 +610,7 @@ export function createWritePipeline(deps: any) {
       }
       if (unit.afterHook) await unit.afterHook(tx, record);
       written.push({ unit, record });
+      i++;
     }
     return written;
   };
@@ -569,7 +631,14 @@ export function createWritePipeline(deps: any) {
    */
   const executeBatch = async (ctx: any, units: any[], tx: any, hookStmts: any[]) => {
     const stmts: any[] = [...hookStmts];
-    const slots: Array<{ unit: any; stmtIndex: number; outboxEntry?: any }> = [];
+    // Slot mapping: a per-row unit owns its statement; a multi-row
+    // chunk's units share one stmtIndex and are told apart by
+    // rowOffset within the chunk (chunkUnits carries the mapping
+    // context for returned-row assignment).
+    const slots: Array<{
+      unit: any; stmtIndex: number; rowOffset?: number;
+      chunkUnits?: any[]; outboxEntry?: any;
+    }> = [];
 
     const casUnits = units.filter((u) => isCasUnit(u) &&
       !(u.kind === "update" && Object.keys(u.data ?? {}).length === 0));
@@ -584,8 +653,26 @@ export function createWritePipeline(deps: any) {
       }))));
     }
 
-    for (const unit of units) {
-      if (unit.unchanged) continue;
+    const caps = assumedCapabilities(tx);
+    const eligible = multiRowEligible(tx, caps, "batch");
+    for (let i = 0; i < units.length;) {
+      const unit = units[i];
+      if (unit.unchanged) { i++; continue; }
+      // Safe-subset multi-row insert (see multiRowEligible): one
+      // statement per chunk instead of one per create. Eligible
+      // units have no relations/outbox, so nothing else enlists.
+      const chunks = planMultiRowChunks(units, i, eligible, resolveMaxParams(caps));
+      if (chunks) {
+        for (const chunk of chunks) {
+          const stmtIndex = stmts.length;
+          stmts.push(tx.insertManyStmt(config.table, chunk.map((u: any) => u.data)));
+          chunk.forEach((chunkUnit: any, rowOffset: number) => {
+            slots.push({ unit: chunkUnit, stmtIndex, rowOffset, chunkUnits: chunk });
+          });
+        }
+        i += chunks.reduce((n, chunk) => n + chunk.length, 0);
+        continue;
+      }
       const needsParentId = unit.kind === "create" &&
         (relationNames().some((n) => Array.isArray(unit.relationsData?.[n])) || effects.shouldOutboxUnit(unit));
       const batchParentId = unit.data?.id ?? (needsParentId ? tx.parentIdExpression?.(config.table) : undefined);
@@ -633,6 +720,7 @@ export function createWritePipeline(deps: any) {
         );
       }
       slots.push(slot);
+      i++;
     }
 
     if (guard && guardToken && typeof tx.guardCleanupStatement === "function") {
@@ -665,10 +753,25 @@ export function createWritePipeline(deps: any) {
     }
 
     const written: Array<{ unit: any; record: any }> = [];
+    // Returned-row mapping per multi-row chunk statement, computed
+    // once from the chunk's first slot.
+    const chunkRecords = new Map<number, Map<any, any>>();
     for (const slot of slots) {
       const { unit } = slot;
       let record: any;
-      if (slot.stmtIndex >= 0) {
+      if (slot.chunkUnits) {
+        let mapped = chunkRecords.get(slot.stmtIndex);
+        if (!mapped) {
+          mapped = mapReturnedRows(
+            slot.chunkUnits, extractReturnedRows(results[slot.stmtIndex])
+          );
+          chunkRecords.set(slot.stmtIndex, mapped);
+        }
+        // Non-returning dialect (MySQL client ids): the packet
+        // carries no rows, so the record is the client-id payload,
+        // exactly as the per-row batch path reports it.
+        record = mapped.get(unit) ?? unit.data;
+      } else if (slot.stmtIndex >= 0) {
         const result = normalizeWriteResult(results[slot.stmtIndex]);
         if (unit.kind === "delete") {
           if (result.affectedRows === 0) throw casMissError(unit);

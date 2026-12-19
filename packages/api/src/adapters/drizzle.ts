@@ -95,6 +95,10 @@ export function createDrizzleAdapter(
     batch: typeof db?.batch === "function",
     interactiveTransaction: !BATCH_ONLY_DRIVERS.has(driver),
     returning: dialect !== "mysql",
+    // Bind-parameter budget for multi-row INSERT chunking. D1 caps a
+    // statement at 100 parameters; modern SQLite at 32766;
+    // PostgreSQL/MySQL prepared statements at 65535.
+    maxParams: driver === "d1" ? 100 : dialect === "sqlite" ? 32766 : 65535,
   });
 
   /**
@@ -266,6 +270,32 @@ export function createDrizzleAdapter(
   const insert = async (table: any, data: unknown): Promise<unknown> =>
     (await insertResult(table, data)).record;
 
+  /**
+   * Multi-row INSERT (imperative path): one statement for every row.
+   * Returning dialects yield the written rows directly. MySQL has no
+   * RETURNING, so the kernel only routes client-id rows here and the
+   * written rows are re-read by those ids in one SELECT — generated
+   * ids are never guessed from `insertId` contiguity.
+   */
+  const insertMany = async (table: any, rows: unknown[]): Promise<unknown[]> => {
+    if (rows.length === 0) return [];
+    if (dialect === "mysql") {
+      const clientIds = rows.map((row: any) => row?.id);
+      if (clientIds.some((id: any) => id === undefined || id === null)) {
+        throw new Error(
+          "MySQL multi-row insert requires a client-generated id on every " +
+          "row (no RETURNING to read generated ids back). Supply client " +
+          "ids (e.g. UUIDs) or use the per-row insert path."
+        );
+      }
+      await db.insert(table).values(rows);
+      return findMany(table, {
+        where: (cols: any, { inArray: inArrayOp }: any) => inArrayOp(cols.id, clientIds),
+      });
+    }
+    return db.insert(table).values(rows).returning();
+  };
+
   const updateResult = async (table: any, id: string | number, data: any, where?: unknown): Promise<WriteResult> => {
     const condition = composedWhere(table, id, where);
     if (dialect === "mysql") {
@@ -359,6 +389,14 @@ export function createDrizzleAdapter(
       return db.insert(table).values(data);
     }
     return db.insert(table).values(data).returning();
+  };
+
+  /** Multi-row INSERT statement for driver batches (see insertMany). */
+  const insertManyStmt = (table: any, rows: unknown[]): any => {
+    if (dialect === "mysql") {
+      return db.insert(table).values(rows);
+    }
+    return db.insert(table).values(rows).returning();
   };
 
   const updateStmt = (table: any, id: string | number, data: any, where?: unknown): any => {
@@ -470,6 +508,7 @@ export function createDrizzleAdapter(
     findFirst,
     insert,
     insertResult,
+    insertMany,
     update,
     updateResult,
     delete: deleteFn,
@@ -484,6 +523,7 @@ export function createDrizzleAdapter(
     supportsBatch,
     parentIdExpression,
     insertStmt,
+    insertManyStmt,
     updateStmt,
     deleteStmt,
     getColumnNames,

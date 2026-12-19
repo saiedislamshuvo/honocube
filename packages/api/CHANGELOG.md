@@ -48,6 +48,22 @@ keeps installing as one train.
   the in-memory event bus indexes subscriptions by resource plus a
   wildcard bucket with tenant/type allow-sets precomputed at
   subscribe time. No `EventBus` interface change.
+- **Multi-row insert for safe atomic batch creates:** consecutive
+  prepared creates with identical key sets collapse into chunked
+  `INSERT ... VALUES (...), (...)` statements when there is no
+  relation payload, no outbox enlistment, and the adapter opts in
+  via the new optional `insertManyStmt` (driver batch) /
+  `insertMany` (transaction) methods — custom adapters without
+  them keep per-row inserts. Chunking follows the new
+  `AdapterCapabilities.maxParams` budget (D1 100, SQLite 32766,
+  PostgreSQL/MySQL 65535, unknown 100): `floor(maxParams /
+  columns)` rows per statement, minimum 1. Returned rows map back
+  by client id; position mapping is used only when no after-hook
+  or audit effect needs per-unit identity, otherwise those units
+  fall back per-row. Non-returning dialects (MySQL) collapse only
+  client-id rows, re-read by id in one SELECT on the imperative
+  path. Import (partial), updates, deletes and relation writes
+  are unchanged.
 
 ### Breaking — security (P0.1)
 
