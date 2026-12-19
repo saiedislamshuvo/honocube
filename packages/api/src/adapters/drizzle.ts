@@ -582,7 +582,30 @@ export function createDrizzleAdapter(
 
   const rawStatement = (query: any): any => {
     // A statement object usable inside db.batch() for this driver.
-    if (typeof db.run === "function") return db.run(query);
+    if (typeof db.run === "function") {
+      const raw = db.run(query);
+      if (driver === "d1" && typeof db.$client?.prepare === "function" &&
+          typeof raw?.getQuery === "function") {
+        // Drizzle's D1 batch cannot batch a raw statement with bound
+        // parameters (SQLiteRaw._prepare() returns itself, which has
+        // no .stmt for the session to bind) \u2014 every guarded CAS
+        // write on real D1 crashed. Wrap it as the prepared-query
+        // shape the D1 session expects, with a real D1 prepared
+        // statement for binding.
+        return {
+          _prepare: () => {
+            const built = raw.getQuery();
+            return {
+              getQuery: () => built,
+              stmt: db.$client.prepare(built.sql),
+              mapResult: (result: any) => result,
+              isResponseInArrayMode: () => false,
+            };
+          },
+        };
+      }
+      return raw;
+    }
     if (typeof db.execute === "function") return db.execute(query);
     if (typeof db.all === "function") return db.all(query);
     throw new Error("Underlying database does not support raw statements");

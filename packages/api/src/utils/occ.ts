@@ -110,6 +110,9 @@ export function nextVersionValue(expectedVersion: unknown): any {
  * not be authorized to read it, and hidden/FLAC fields must not leak
  * through an error envelope.
  */
+const jsonVersion = (v: unknown): unknown =>
+  typeof v === "bigint" ? v.toString() : v;
+
 export function preconditionFailedError(
   currentVersion: unknown,
   expectedVersion: unknown
@@ -119,8 +122,8 @@ export function preconditionFailedError(
     "PRECONDITION_FAILED",
     "Record has been modified by another actor.",
     {
-      currentVersion,
-      expectedVersion,
+      currentVersion: jsonVersion(currentVersion),
+      expectedVersion: jsonVersion(expectedVersion),
     }
   );
 }
@@ -139,7 +142,10 @@ export function occFailedError(
   // Versions only, even if a caller passes more: records never ride in
   // error details (C2).
   const safeDetails = details
-    ? { currentVersion: details.currentVersion, expectedVersion: details.expectedVersion }
+    ? {
+        currentVersion: typeof details.currentVersion === "bigint" ? details.currentVersion.toString() : details.currentVersion,
+        expectedVersion: typeof details.expectedVersion === "bigint" ? details.expectedVersion.toString() : details.expectedVersion,
+      }
     : undefined;
   return new ApiError(409, "OCC_FAILED", message, safeDetails);
 }

@@ -183,6 +183,15 @@ export async function listResources(deps: ListDeps, c: any) {
         ? [{ field: sortField, direction: invDirection, nulls: nullsFor(invDirection) }, { field: "id", direction: invDirection }]
         : [{ field: "id", direction: invDirection }];
     }
+  } else if (queryParams.sort && !isRelevanceSort) {
+    // Offset pages honour an explicit sort too \u2014 previously the
+    // first page of a cursor walk in "both" mode silently used the
+    // default order, so page 2 (keyset) skipped/duplicated rows.
+    // Same NULL placement + id tie-break as the cursor order.
+    sqlOrderBy = isComposite
+      ? [{ field: sortField, direction: sortDirection, nulls: sortDirection === "asc" ? "last" : "first" },
+         { field: "id", direction: sortDirection }]
+      : [{ field: "id", direction: sortDirection }];
   } else {
     sqlOrderBy = config.defaultSort ?? { field: "id", direction: "desc" };
   }
@@ -483,7 +492,11 @@ export async function listResources(deps: ListDeps, c: any) {
 
   const nextCursor = (hasNext && resultRows.length > 0) ? encodeCursor(resultRows[resultRows.length - 1]) : null;
   const prevCursor = (hasPrev && resultRows.length > 0) ? encodeCursor(resultRows[0]) : null;
-  const includeCursorMeta = Boolean(rawCursor) || Boolean(queryParams.direction) || paginationType === "cursor";
+  // An explicit sort on an offset first page also emits cursors, so a
+  // client can start a keyset walk from page 1 in "both" mode
+  // instead of the walk silently ending after one page.
+  const includeCursorMeta = Boolean(rawCursor) || Boolean(queryParams.direction) ||
+    paginationType === "cursor" || Boolean(queryParams.sort);
   const includeOffsetMeta = page !== undefined && paginationType !== "cursor" && !rawCursor;
   const meta: Record<string, any> = {
     // total/totalPages only when a count actually ran.

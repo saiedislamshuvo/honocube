@@ -39,7 +39,12 @@ export interface OutboxRecord<TPayload = any> {
 export function toJsonSafe(value: unknown): unknown {
   if (value === undefined || value === null) return value;
   const text = JSON.stringify(value, (_k, v) => {
-    if (typeof v === "function" || typeof v === "symbol" || typeof v === "bigint") {
+    if (typeof v === "bigint") {
+      // Exact string form: dropping it lost bigint columns (e.g. a
+      // bigint version) from payloads; Number() would round them.
+      return v.toString();
+    }
+    if (typeof v === "function" || typeof v === "symbol") {
       return undefined;
     }
     if (typeof v === "object" && v !== null) {

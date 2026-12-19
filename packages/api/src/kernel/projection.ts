@@ -247,7 +247,26 @@ export function createProjector(
       out = await localConfig.transform(out, batch.appContext);
     }
 
-    return out;
+    // 7. JSON safety: bigint columns (pg/mysql mode "bigint") read
+    // back as JS bigint, which JSON.stringify refuses \u2014 every
+    // response carrying one 500'd. Emit the exact string form
+    // (Number() would round beyond 2^53), recursively for relations
+    // and computed/transform output.
+    const jsonSafe = (value: any): any => {
+      if (typeof value === "bigint") return value.toString();
+      if (Array.isArray(value)) return value.map(jsonSafe);
+      if (value && typeof value === "object" && !(value instanceof Date)) {
+        let changed = false;
+        const copy: Record<string, any> = {};
+        for (const [k, v] of Object.entries(value)) {
+          copy[k] = jsonSafe(v);
+          if (copy[k] !== v) changed = true;
+        }
+        return changed ? copy : value;
+      }
+      return value;
+    };
+    return jsonSafe(out);
   };
 
   const finalize = async (

@@ -438,6 +438,16 @@ export function formatMetricValue(fn: string, column: any, val: any): any {
   }
   if (typeof val === "string") {
     const trimmed = val.trim();
+    // Raw min/max bypasses the column mapper: pg returns naive
+    // timestamp text ("2026-12-19 11:06:24.56"). Normalize date
+    // columns to ISO text; a zone-less value is the stored UTC
+    // wall-clock, so parse it as UTC rather than server-local.
+    if ((column?.dataType === "date" || /Timestamp|DateTime/i.test(columnType)) &&
+        /^\d{4}-\d{2}-\d{2}[T ]/.test(trimmed)) {
+      const hasZone = /(Z|[+-]\d{2}:?\d{2})$/.test(trimmed);
+      const parsed = new Date(hasZone ? trimmed : `${trimmed.replace(" ", "T")}Z`);
+      if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+    }
     const isNumericText = /^-?\d+(\.\d+)?$/.test(trimmed);
     if (!isNumericText) return val; // text/date min-max stays as-is
     if (exactColumn) return trimmed;

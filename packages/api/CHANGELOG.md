@@ -60,6 +60,18 @@ keeps installing as one train.
 - **Error cause chains:** seed helpers and guard-table mapping match
   wrapped driver messages. Import unchanged-detection compares
   Date/ISO, decimal and bigint representations type-aware.
+- **Live-conformance fixes (pglite + miniflare D1):** bigint column
+  values serialize as exact strings instead of 500ing every response
+  (outbox payloads keep them too); guarded CAS writes actually batch
+  on real D1 (Drizzle cannot batch raw statements with bound params);
+  an explicit sort on an offset first page is honoured and emits
+  `nextCursor`, so keyset walks start correctly in "both" mode;
+  aggregate min/max of naive pg timestamp text normalizes to ISO.
+- **Conformance suite:** `HONOCUBE_DIALECT=sqlite|postgresql|mysql|d1`
+  runs the same live scenarios per dialect (skipped by default;
+  optional drivers loaded dynamically, never repo dependencies), and
+  always-on SQL-generation tests pin bucket/search/order SQL text
+  for all three dialects.
 
 ### Performance — paved road A
 

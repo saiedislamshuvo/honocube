@@ -289,3 +289,68 @@ describe("dialect correctness", () => {
     expect(valuesEqual("2026-01-02", "2026-01-03")).toBe(false);
   });
 });
+
+describe("live-harness regressions (pglite/D1)", () => {
+  it("bigint values serialize as exact strings, never 500", async () => {
+    const { adapter } = await createTestDb();
+    await adapter.insert(posts, { title: "Big" });
+    const app = createApp({ adapter });
+    const resource = app.defineResource({ public: true, name: "posts",
+      table: posts, validator: z.object({ title: z.string() }),
+      transform: (row: any) => ({ ...row, version: 9007199254740993n }),
+      methods: ["list", "detail"],
+    } as any);
+    const list = await resource.request("/?limit=1");
+    expect(list.status).toBe(200);
+    expect((await list.json()).data[0].version).toBe("9007199254740993");
+  });
+
+  it("offset first page with explicit sort emits nextCursor for keyset walk", async () => {
+    const { adapter, client } = await createTestDb();
+    await client.execute(`CREATE TABLE walk_items (id INTEGER PRIMARY KEY, name TEXT, score INTEGER)`);
+    await client.execute(`INSERT INTO walk_items VALUES (1,'a',10),(2,'b',NULL),(3,'c',20)`);
+    const walkItems = sqliteTable("walk_items", {
+      id: sqInt("id").primaryKey(), name: sqText("name"), score: sqInt("score"),
+    });
+    const app = createApp({ adapter });
+    const resource = app.defineResource({ public: true, name: "walk-items",
+      table: walkItems, validator: z.object({ name: z.string() }),
+      pagination: { type: "both", defaultLimit: 2 }, methods: ["list"],
+    } as any);
+    const p1 = await (await resource.request("/?limit=2&sort=score&order=asc")).json();
+    expect(p1.data.map((r: any) => r.id)).toEqual([1, 3]);
+    expect(typeof p1.meta.nextCursor).toBe("string");
+    const p2 = await (await resource.request(`/?limit=2&sort=score&order=asc&after=${p1.meta.nextCursor}`)).json();
+    expect(p2.data.map((r: any) => r.id)).toEqual([2]);
+  });
+
+  it("aggregate max of naive pg timestamp text normalizes to ISO", () => {
+    const pg = getTableColumns(pgItems) as any;
+    expect(formatMetricValue("max", pg.createdAt, "2026-12-19 11:06:24.56"))
+      .toBe("2026-12-19T11:06:24.560Z");
+  });
+
+  it("D1 guard statement is batchable (prepared wrapper)", () => {
+    const prepared: any[] = [];
+    const mockDb: any = {
+      run: (_query: any) => ({
+        getQuery: () => ({ sql: "insert into honocube_write_guard (id, ok) select ?, 1", params: ["tok"] }),
+      }),
+      $client: {
+        prepare: (text: string) => {
+          const stmt = { text, bind: (...args: any[]) => ({ text, args }) };
+          prepared.push(stmt);
+          return stmt;
+        },
+      },
+    };
+    const adapter: any = createDrizzleAdapter(mockDb, { dialect: "sqlite", driver: "d1" });
+    const stmt = adapter.guardStatement("honocube_write_guard", "tok", []);
+    const preparedQuery = stmt._prepare();
+    expect(preparedQuery.getQuery().params).toEqual(["tok"]);
+    expect(preparedQuery.stmt.bind("tok")).toEqual({
+      text: "insert into honocube_write_guard (id, ok) select ?, 1", args: ["tok"],
+    });
+    expect(prepared).toHaveLength(1);
+  });
+});

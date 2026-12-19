@@ -23,6 +23,17 @@ Send a `q` parameter in the query string:
 
 Honocube will perform an `OR` search across all specified local fields and related table fields.
 
+Search is case-insensitive on every dialect (PostgreSQL uses `ILIKE`).
+Strategies are dialect-bound and validated: `fts5` is SQLite/D1 only,
+`tsvector` PostgreSQL only, and `fulltext` MySQL only
+(`MATCH ... AGAINST ... IN BOOLEAN MODE` over a `FULLTEXT` index whose
+columns match `search.fields` exactly). An explicit strategy on the
+wrong dialect refuses loudly at startup/first use — it never silently
+degrades to LIKE. With `strategy: "auto"` (the default), the dialect's
+full-text engine is used only when its backing structure is declared
+(`search.virtualTable`, `search.tsvector`, or `search.fulltext: true`
+for MySQL); otherwise search falls back to LIKE.
+
 ## Filtering
 
 You can enable strict filtering on specific fields.
