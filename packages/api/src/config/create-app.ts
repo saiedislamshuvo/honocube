@@ -102,7 +102,8 @@ export function createApp<Env extends Record<string, unknown> = Record<string, u
         source: "implicit",
         guidance:
           "Pass idempotency.storage implementing claim/complete/release over a " +
-          "shared store (reference SQL in the README); no D1/shared store ships yet.",
+          "shared store — e.g. createSqliteIdempotencyStorage(adapter) over the " +
+          "honocube_idempotency table (README \"Idempotency storage\").",
         ...runtimeState,
       });
     }

@@ -233,8 +233,11 @@ await seedSqliteNamingCounter(adapter, { tenantId: "", series: "INV-", value: 10
 
 Idempotency keys use an atomic claim (`claim`/`complete`/`release` on
 the storage port), re-authorize before replay, and cache 2xx responses
-only. A legacy get/set-only storage throws at startup unless
-`idempotency.allowLegacyStorage: true` is set explicitly.
+only. A shared SQLite/D1 store ships
+(`createSqliteIdempotencyStorage` + `declareSqliteIdempotencyTable`,
+see "Idempotency storage" below). A legacy get/set-only storage throws
+at startup unless `idempotency.allowLegacyStorage: true` is set
+explicitly.
 
 ## Fail-fast defaults (runtime / memory stores)
 
@@ -292,14 +295,50 @@ client-generated UUID as `id` (parent and children then run as one D1
 batch), split the create into separate calls, or use a driver with
 interactive transactions such as libSQL.
 
-### Idempotency storage is port-only (reference SQL)
+### Idempotency storage (shipped SQLite/D1 store + reference SQL)
 
-No shared/D1 idempotency store ships yet; the implicit default is
-in-memory and therefore fails fast under `workers`/`node-multi` when
-idempotency is enabled. Implement the `IdempotencyStorage` port
-(`claim`/`complete`/`release` must be atomic compare-and-swap) over
-your database. Reference shape for SQLite/D1 (PostgreSQL: same, with
-`ON CONFLICT (key) DO UPDATE ... WHERE honocube_idempotency.expires_at <= $now`):
+The implicit default is in-memory and therefore fails fast under
+`workers`/`node-multi` when idempotency is enabled. For shared
+deployments a SQLite/D1 store ships in the box:
+`createSqliteIdempotencyStorage` implements the atomic
+`claim`/`complete`/`release` port over one table, so two instances (or
+Workers isolates) sharing a database cannot both execute the same key.
+Create the table with the exported schema factory in your migrations
+(`declareSqliteIdempotencyTable`, optionally with a custom name) or the
+DDL below, then pass the store explicitly:
+
+```ts
+import { createApp, createSqliteIdempotencyStorage } from "@honocube/api";
+
+const app = createApp({
+  adapter,
+  runtime: "workers", // or "node-multi"
+  idempotency: {
+    enabled: true,
+    storage: createSqliteIdempotencyStorage(adapter),
+  },
+});
+```
+
+The executor may be a Honocube adapter, a Drizzle SQLite db, a
+D1-shaped binding (`prepare(sql).bind(...params).all()` — e.g. a
+Cloudflare D1 handle), or a getter returning one of those. A custom
+table name is `createSqliteIdempotencyStorage(adapter, { table: "…" })`
+(plain SQL identifier; declare the same name in your migrations). The
+store never creates the table itself and has no in-memory fallback: a
+missing table fails loudly on first use. Run
+`storage.cleanupExpired()` periodically to bound table growth.
+
+Semantics: `claim` is one atomic upsert that inserts fresh or reclaims
+only an expired row (`expires_at <= now` — an expired in-flight lease
+or an expired completed record); otherwise the live record is returned
+as `existing`. `complete` is owner-only (key + claim token + still
+in-flight and unexpired) and caches 2xx only — a non-2xx response
+releases the claim so the key can retry. `release` is owner-only and
+in-flight-only, so a stale owner whose lease was reclaimed can neither
+complete over nor delete the new owner's record. `get` hides expired
+rows. Response headers/body are stored as JSON text; a string body
+round-trips as a string, an object body as an object.
 
 ```sql
 CREATE TABLE honocube_idempotency (
@@ -308,12 +347,22 @@ CREATE TABLE honocube_idempotency (
   status TEXT NOT NULL,              -- 'in_flight' | 'completed'
   claim_token TEXT,
   response_status INTEGER,
-  response_headers TEXT,             -- JSON
-  response_body TEXT,                -- JSON
+  response_headers TEXT,             -- JSON text
+  response_body TEXT,                -- JSON text (string bodies stay strings)
   created_at INTEGER NOT NULL,       -- epoch ms
   expires_at INTEGER NOT NULL        -- epoch ms; lease while in_flight, TTL once completed
 );
+CREATE INDEX honocube_idempotency_expires_at_idx
+  ON honocube_idempotency (expires_at);
+```
 
+Implementing the `IdempotencyStorage` port yourself (another database,
+Redis, …) remains supported — `claim`/`complete`/`release` must be
+atomic compare-and-swap. Reference shape for SQLite/D1 (PostgreSQL:
+same, with
+`ON CONFLICT (key) DO UPDATE ... WHERE honocube_idempotency.expires_at <= $now`):
+
+```sql
 -- claim(key, record): one atomic statement. A returned row means the
 -- claim was acquired (fresh insert, or reclaim of an expired row);
 -- no row means another live claim/completed record exists — SELECT it
@@ -336,18 +385,21 @@ RETURNING key;
 UPDATE honocube_idempotency
 SET status = 'completed', response_status = ?, response_headers = ?,
     response_body = ?, expires_at = ?
-WHERE key = ? AND claim_token = ? AND status = 'in_flight';
+WHERE key = ? AND claim_token = ? AND status = 'in_flight'
+  AND expires_at > ?;  -- :now; an expired lease no longer owns the key
 
--- release(key, claimToken):
-DELETE FROM honocube_idempotency WHERE key = ? AND claim_token = ?;
+-- release(key, claimToken): owner-only, in-flight only.
+DELETE FROM honocube_idempotency
+WHERE key = ? AND claim_token = ? AND status = 'in_flight';
 
 -- get(key): treat expired rows as absent.
 SELECT * FROM honocube_idempotency WHERE key = ? AND expires_at > ?; -- :now
 ```
 
 Run a periodic `DELETE FROM honocube_idempotency WHERE expires_at <= ?`
-to bound table growth. On D1, `meta.changes` / the `RETURNING` row
-tells you whether the claim/complete landed.
+(or the shipped store's `cleanupExpired()`) to bound table growth. On
+D1, `meta.changes` / the `RETURNING` row tells you whether the
+claim/complete landed.
 
 ## License
 

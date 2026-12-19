@@ -484,12 +484,13 @@ export interface IdempotencyConfig {
   enabled?: boolean;
   ttlMs?: number; // default 24h (86400000ms)
   /**
-   * Storage port. No shared/D1 implementation ships in P0.6 (port-only
-   * decision): the implicit default is the in-memory storage, which
+   * Storage port. The implicit default is the in-memory storage, which
    * fails fast under a declared workers/node-multi runtime. For a
-   * shared deployment implement `claim/complete/release` over your
-   * database — reference SQL is in the README "Fail-fast defaults"
-   * section.
+   * shared deployment pass the shipped SQLite/D1 store —
+   * `createSqliteIdempotencyStorage(adapter)` over the
+   * `honocube_idempotency` table (`declareSqliteIdempotencyTable`) —
+   * or implement `claim/complete/release` over your own database;
+   * reference SQL is in the README "Idempotency storage" section.
    */
   storage?: IdempotencyStorage;
   /**

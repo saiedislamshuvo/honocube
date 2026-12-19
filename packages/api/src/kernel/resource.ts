@@ -260,7 +260,8 @@ export function defineResourceRouter<
       warn: (message: string) => { if (globalConfig?.logger?.warn) globalConfig.logger.warn(message); else console.warn(message); },
       guidance:
         "Pass idempotency.storage implementing claim/complete/release over a " +
-        "shared store (reference SQL in the README); no D1/shared store ships yet.",
+        "shared store — e.g. createSqliteIdempotencyStorage(adapter) over the " +
+        "honocube_idempotency table (README \"Idempotency storage\").",
     });
     if (hasAtomicClaim(configured)) return configured;
     const allowLegacy =

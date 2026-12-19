@@ -96,8 +96,19 @@ keeps installing as one train.
   (`claim`/`complete`/`release`): legacy get/set-only storages throw
   at startup unless `idempotency.allowLegacyStorage: true`; replay
   re-authorizes first; only 2xx responses are cached (4xx re-execute);
-  fingerprints include `If-Match`. No shared/D1 store ships yet —
-  reference SQL is in the `@honocube/api` README.
+  fingerprints include `If-Match`. A shared SQLite/D1 store ships:
+  `createSqliteIdempotencyStorage(executor, { table?, now? })` over
+  `declareSqliteIdempotencyTable(name?)` (expiry index included),
+  accepting a Honocube adapter, a Drizzle SQLite db, or a D1-shaped
+  `prepare/bind` binding — atomic upsert claim reclaiming only expired
+  rows, owner-only complete/release, 2xx-only caching, JSON-text
+  headers/body preserving string-vs-object bodies, and
+  `cleanupExpired()`. It is not memory-tagged, so it satisfies the
+  workers/node-multi fail-fast policy; the table is deployment-created
+  (factory or README DDL) and a missing table fails loudly. Reference
+  SQL for hand-rolled stores remains in the `@honocube/api` README.
+  (The D1-shaped executor is verified against a fake over libSQL, not
+  a live D1 database.)
 - Custom adapters compile-break: `WriteResult` +
   `capabilities()` are part of the adapter contract, and
   update/delete statements compose predicates inside the adapter.
@@ -187,8 +198,10 @@ keeps installing as one train.
    explicitly; rename Feature → Plugin.
 4. Declare `runtime`; pass shared stores on workers/node-multi or opt
    out explicitly. Give D1 nested creates client-generated ids.
-5. Plugins: resolve a tenant per request or opt into
-   `tenancy: { mode: "single" }`; currency needs `scope: "global"` +
+5. If idempotency runs on the shipped SQLite/D1 store, create
+   `honocube_idempotency` (schema factory or README DDL, expiry index
+   included) before enabling it. Plugins: resolve a tenant per
+   request or opt into `tenancy: { mode: "single" }`; currency needs `scope: "global"` +
    platform-admin writes. Replace legacy idempotency storages with
    the claim port.
 6. Clients: SSE consumers refetch by id; OCC error handlers stop
