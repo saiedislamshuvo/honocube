@@ -23,7 +23,7 @@ Honocube operates on three main levels:
 
 1.  **App Config (`createApp`):** Define global behaviors like database adapters, storage providers, authentication logic, and global middleware.
 2.  **Resources (`defineResource`):** Define a single entity (e.g., "Users", "Posts") with its schema, validators, hooks, and relationships.
-3.  **API Gateway (`defineApi`):** Group multiple resources into a versioned API.
+3.  **API Gateway (`app.defineApi`):** Group multiple resources into a versioned API.
 
 ## Development
 

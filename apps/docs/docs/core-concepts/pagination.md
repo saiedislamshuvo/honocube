@@ -52,8 +52,7 @@ Response:
   "success": true,
   "data": [
     { "id": 105, "total": 120 },
-    { "id": 104, "total": 45 },
-    ...
+    { "id": 104, "total": 45 }
   ],
   "meta": {
     "total": 5420,
@@ -118,7 +117,7 @@ never fabricated — and `hasNext` is proved by fetching one extra row
 ```json
 {
   "success": true,
-  "data": [ "..." ],
+  "data": [{ "id": 105, "total": 120 }],
   "meta": { "page": 1, "limit": 25, "hasNext": true, "hasPrev": false }
 }
 ```

@@ -8,13 +8,13 @@ It generates standard OpenAPI metadata by introspecting your Drizzle tables and 
 
 ## Quick Setup
 
-Enable documentation in `defineApi` with a single configuration option:
+Enable documentation in `app.defineApi` with a single configuration option:
 
 ```typescript
-import { createApp, createDrizzleAdapter, defineApi } from "@honocube/api";
-import { postsResource, usersResource } from "./resources";
+import { app } from "./app"; // createApp({ adapter, runtime, ... })
+import { postsResource, usersResource } from "./resources"; // app.defineResource(...)
 
-export const api = defineApi(
+export const api = app.defineApi(
   {
     posts: postsResource,
     users: usersResource,
@@ -26,7 +26,7 @@ export const api = defineApi(
       path: "/docs",            // Interactive Scalar UI endpoint
       specPath: "/openapi.json", // Raw OpenAPI 3.1 JSON endpoint
       title: "My Application API",
-      version: "2.0.2",
+      version: "1.0.0",
       description: "Production API services built with HonoCube",
     },
   }
@@ -41,7 +41,7 @@ When you start your server:
 
 ## Configuration Options
 
-Pass an object to `docs` in `defineApi`:
+Pass an object to `docs` in `app.defineApi`:
 
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -49,7 +49,7 @@ Pass an object to `docs` in `defineApi`:
 | `path` | `string` | `"/docs"` | The path where the interactive Scalar UI is served. |
 | `specPath` | `string` | `"/openapi.json"` | The path where the OpenAPI JSON schema is served. |
 | `title` | `string` | `"HonoCube API"` | The title displayed in the API documentation. |
-| `version` | `string` | `"2.0.2"` | The semantic API version in the OpenAPI metadata. |
+| `version` | `string` | `"2.0.2"` | The semantic API version in the OpenAPI metadata. Set it to your API's version. |
 | `description`| `string` | `undefined` | High-level summary of the API. |
 | `specUrl` | `string` | `undefined` | External URL (e.g., CDN or S3) to load the spec from instead of generating locally. |
 | `include` | `string[]` | `undefined` | Whitelist specific resource keys to document, omitting internal tables. |
@@ -79,7 +79,7 @@ HonoCube inspects your resource configuration and generates:
    - **Envelopes**: Standard success envelopes and `{ success: false, error: { code, message, details } }`.
    - **Pagination**: `PaginationMeta` (`total`, `limit`, `nextCursor`, `hasNext`, etc.).
 
-3. **Enterprise Headers**:
+3. **Operational headers**:
    - `Idempotency-Key` (in request) and `Idempotent-Replayed` (in response) when idempotency is enabled.
    - `RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset` when rate limiting is enabled.
 
@@ -100,9 +100,12 @@ To prevent boot latency or memory spikes in serverless environments (Cloudflare 
 In ultra-constrained environments, you can host your `openapi.json` statically on a CDN and instruct the Scalar UI to point directly to it:
 
 ```typescript
-export const api = defineApi(resources, {
+export const api = app.defineApi(resources, {
   docs: {
-    specUrl: "https://cdn.example.com/specs/v2.0.2/openapi.json",
+    // Still fail-closed: specUrl changes where the spec is loaded
+    // from, not who may open the docs UI.
+    authorize: (_c, ctx) => ctx?.role === "admin",
+    specUrl: "https://cdn.example.com/specs/v1/openapi.json",
   },
 });
 ```
@@ -124,7 +127,7 @@ const spec = generateOpenApiSpec({
   users: usersResource,
 }, {
   title: "My Application API",
-  version: "2.0.2",
+  version: "1.0.0",
 });
 
 fs.writeFileSync("openapi.json", JSON.stringify(spec, null, 2));

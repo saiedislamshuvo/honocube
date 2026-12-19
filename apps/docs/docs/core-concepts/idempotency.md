@@ -1,29 +1,34 @@
-# Mutation Idempotency Engine
+# Mutation Idempotency
 
-Network requests can fail unexpectedly—a client may send a payment or order request, the server executes the mutation, but a network disconnect prevents the response from reaching the client. When the client retries, without idempotency controls, the user might be billed twice or create duplicate records.
+Network requests can fail unexpectedly — a client may send a payment or order request, the server executes the mutation, but a network disconnect prevents the response from reaching the client. When the client retries, without idempotency controls, the user might be billed twice or create duplicate records.
 
-HonoCube provides an enterprise **Mutation Idempotency Engine** that guarantees mutations (`POST`, `PATCH`, `DELETE`) with an `Idempotency-Key` header are executed **exactly once**.
+Honocube's idempotency engine makes mutations (`POST`, `PUT`, `PATCH`, `DELETE`) carrying an `Idempotency-Key` header safe to retry: the key is claimed atomically before execution, only 2xx responses are cached for replay, and replay re-authorizes the caller before revealing anything about the prior request.
 
 ---
 
 ## Configuration
 
-Enable idempotency in your resource:
+Enable it at app level (all resources) or per resource. The storage port is the decision that matters: the implicit default is in-memory, which is correct on one long-lived process (`runtime: "node-single"`) and throws at startup under `runtime: "workers"` / `"node-multi"`, where per-isolate/per-instance maps would split the key space. For shared deployments a SQLite/D1 store ships in the box:
 
 ```typescript
-import { createMemoryIdempotencyStorage } from "@honocube/api";
+import { createApp, createSqliteIdempotencyStorage } from "@honocube/api";
 
-export const paymentsResource = defineResource({
-  name: "payments",
-  table: paymentsTable,
+const app = createApp({
+  adapter,
+  runtime: "workers", // or "node-multi"
   idempotency: {
     enabled: true,
-    header: "Idempotency-Key", // Header name (default: "Idempotency-Key")
-    ttl: "24h",                 // Cache retention duration (default: "24h")
-    storage: createMemoryIdempotencyStorage(), // Default: createMemoryIdempotencyStorage()
+    ttlMs: 24 * 60 * 60 * 1000, // replay window (default 24h)
+    // leaseMs: in-flight claim lease (default min(ttlMs, 60s));
+    // a crashed request's claim can be reclaimed after it.
+    storage: createSqliteIdempotencyStorage(adapter),
   },
 });
 ```
+
+`createSqliteIdempotencyStorage` needs the `honocube_idempotency` table — create it in your migrations with the exported `declareSqliteIdempotencyTable()` schema factory or the DDL in the `@honocube/api` README ("Idempotency storage"). The executor may be a Honocube adapter, a Drizzle SQLite db, a D1-shaped binding, or a getter returning one. The store never creates the table and has no in-memory fallback; run its `cleanupExpired()` periodically to bound growth. The [Workers/D1](../guides/deploy-cloudflare-workers-d1.md) and [VPS/Node](../guides/deploy-vps-node.md) examples wire it end to end.
+
+Per-resource override uses the same shape (`idempotency: { enabled, ttlMs, leaseMs, storage }` in the resource config); resources without their own storage share the app-level key space — there is no per-resource memory fallback. The header name is fixed: `Idempotency-Key` (or `x-idempotency-key`).
 
 ---
 
@@ -42,45 +47,27 @@ Content-Type: application/json
 }
 ```
 
-1. **Atomic Lock Resolution**:
-   - The engine attempts to claim the key in the storage backend.
-   - If another request with the same key is currently running, HonoCube immediately responds with `409 IDEMPOTENCY_KEY_LOCKED`.
+Keys are scoped to the caller (actor/tenant), so two callers may reuse the same key value independently.
 
-2. **Payload Fingerprinting**:
-   - Computes a SHA-256 hash of the request body and HTTP method.
-   - If a subsequent request arrives with the same `Idempotency-Key` but different payload, HonoCube rejects it with `422 IDEMPOTENCY_KEY_MISMATCH` to prevent malicious tampering or accidental key reuse.
-
-3. **Cached Response Replay**:
-   - Once the original request succeeds, the response body and status code are persisted for the duration of the configured `ttl`.
-   - Any duplicate request during the TTL window receives the identical cached response with the `Idempotent-Replayed: true` header attached.
-
-4. **Error Recovery**:
-   - If the request fails with an unhandled `500 Internal Server Error`, the in-flight lock is cleanly released so the client can safely retry.
+1. **Atomic claim.** The engine claims the key with one atomic compare-and-swap (`claim` on the storage port) before executing. Two concurrent requests with the same key cannot both execute: the loser gets `409 IDEMPOTENCY_KEY_LOCKED` with `Retry-After` while the first is in flight.
+2. **Payload fingerprinting.** A SHA-256 fingerprint covers method, path (with query), body, and precondition headers (`If-Match` / `If-None-Match`). Reusing the key with a different request answers `422 IDEMPOTENCY_KEY_MISMATCH`.
+3. **Cached response replay.** On a 2xx response the status, headers (minus `Set-Cookie` and friends) and body are stored; a retry within `ttlMs` replays them with `Idempotent-Replayed: true`. Replay re-authorizes first — a revoked caller learns nothing about the prior request.
+4. **Error recovery.** A non-2xx response or a thrown handler releases the claim (owner-only), so the client can safely retry; errors are never cached and replayed.
 
 ---
 
-## Distributed Storage (Redis / KV)
+## Implementing the storage port yourself
 
-For multi-instance deployments (such as Kubernetes or Cloudflare Workers), implement the `IdempotencyStorage` interface:
+For another database or Redis, implement `claim` / `complete` / `release` as atomic compare-and-swap operations — a get/set-only store cannot claim atomically, so a legacy get/set-only storage throws at startup unless you explicitly accept the race with `idempotency: { allowLegacyStorage: true }`. Reference SQL for SQLite/D1 (and the PostgreSQL shape) is in the `@honocube/api` README, "Idempotency storage" section.
 
 ```typescript
-import type { IdempotencyStorage, IdempotencyRecord } from "@honocube/api";
-import { Redis } from "ioredis";
+import type { IdempotencyStorage } from "@honocube/api";
 
-export class RedisIdempotencyStorage implements IdempotencyStorage {
-  constructor(private redis: Redis) {}
-
-  async get(key: string): Promise<IdempotencyRecord | null> {
-    const data = await this.redis.get(`idemp:${key}`);
-    return data ? JSON.parse(data) : null;
-  }
-
-  async set(key: string, record: IdempotencyRecord, ttlSeconds: number): Promise<void> {
-    await this.redis.set(`idemp:${key}`, JSON.stringify(record), "EX", ttlSeconds);
-  }
-
-  async delete(key: string): Promise<void> {
-    await this.redis.del(`idemp:${key}`);
-  }
-}
+// claim(key, record): insert fresh, or reclaim only an expired row,
+// in ONE atomic statement; return { acquired: true } or
+// { acquired: false, existing } with the live record.
+// complete(key, claimToken, record): owner-only, 2xx only.
+// release(key, claimToken): owner-only, in-flight only.
+// get/delete/clear: legacy port surface (get hides expired rows).
+export declare const myStorage: IdempotencyStorage;
 ```

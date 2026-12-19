@@ -11,17 +11,27 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 import styles from './index.module.css';
 
 const codeExample = `import { createApp, createDrizzleAdapter } from "@honocube/api";
+import { z } from "zod";
 import { db } from "./db";
+import { posts as postsTable } from "./schema";
 
-export const { defineResource, defineApi } = createApp({
+const app = createApp({
   adapter: createDrizzleAdapter(db, { dialect: "sqlite" }),
+  runtime: "node-single",
 });
 
-export const posts = defineResource({
+const posts = app.defineResource({
   name: "posts",
   table: postsTable,
+  // Fail-closed: no policy, no access. Wire your auth here.
+  authorize: (ctx) => ctx?.role === "admin",
   validator: z.object({ title: z.string() }),
-});`;
+});
+
+export const api = app.defineApi(
+  { posts },
+  { docs: { authorize: (_c, ctx) => ctx?.role === "admin" } }
+);`;
 
 function HomepageHeader() {
   const {siteConfig} = useDocusaurusContext();
@@ -31,7 +41,7 @@ function HomepageHeader() {
         <div className="hero-text">
           <div className={styles.announcement}>
             <span className={styles.announcementTag}>New</span>
-            <span>@honocube/admin is coming soon!</span>
+            <span>@honocube/app — turnkey admin on @honocube/core</span>
           </div>
           <Heading as="h1" className="hero__title">
             <img 

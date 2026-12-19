@@ -33,10 +33,18 @@ const db = drizzle(client, { schema });
 
 const adapter = createDrizzleAdapter(db, { dialect: 'sqlite' });
 
-const { defineResource, defineApi } = createApp({
+const app = createApp({
   adapter,
-  strategy: 'batch', // "batch" (Cloudflare D1 optimized), "transaction", or "none"
+  runtime: 'node-single', // "node-single" | "node-multi" | "workers" — declare it:
+                          // implicit in-memory stores (rate limit, idempotency,
+                          // event bus, plugin stores) throw at startup under
+                          // workers/node-multi unless shared stores are passed.
+  strategy: 'batch', // default; "batch" | "transaction" | "none".
+                     // CAS/transition writes route to a real transaction or
+                     // the write guard regardless (see Atomicity below).
+  // trustProxy: true, // ONLY behind a proxy overwriting x-forwarded-*
 });
+const { defineResource, defineApi } = app;
 ```
 
 ## 2. Defining Resources
@@ -53,7 +61,13 @@ import { z } from 'zod';
 const usersResource = defineResource({
   name: 'users',
   table: schema.users,
-  methods: ['list', 'detail', 'create', 'update', 'delete'], // Defaults to all 5
+  // Access is FAIL-CLOSED: no roles/permissions/authorize = every
+  // operation denied. public: true is the explicit demo-only opt-out.
+  authorize: (ctx) => ctx?.role === 'admin',
+  methods: ['list', 'detail', 'create', 'update', 'delete'], // these 5 mount by default;
+  // opt-in only when named: 'transition', 'batch-create', 'batch-update',
+  // 'batch-delete', 'batch-transition', 'aggregate', 'import', 'restore',
+  // 'sync-downstream'. Config presence alone mounts nothing.
   timestamps: true, // Auto-manages createdAt and updatedAt
   softDelete: 'deletedAt', // Automatically ignores rows where deletedAt is not null
   pagination: {
@@ -82,6 +96,7 @@ HonoCube handles nested writes, relationship queries, and syncing pivot tables a
 const postsResource = defineResource({
   name: 'posts',
   table: schema.posts,
+  authorize: (ctx) => ctx?.role === 'admin',
   validator: z.object({ title: z.string(), userId: z.number() }),
   relations: {
     one: [
@@ -127,8 +142,8 @@ When building frontends, understand these URL parameters:
 ```json
 {
   "success": true,
-  "data": { "id": 1, "name": "Item" }, // Object for detail/create/update, Array for list
-  "meta": { "total": 100, "page": 1, "limit": 20, "totalPages": 5 } // Only on list
+  "data": { "id": 1, "name": "Item" },
+  "meta": { "total": 100, "page": 1, "limit": 20, "totalPages": 5 }
 }
 ```
 
@@ -137,25 +152,30 @@ When building frontends, understand these URL parameters:
 {
   "success": false,
   "error": {
-    "code": "VALIDATION_ERROR", // e.g. VALIDATION_ERROR, NOT_FOUND, INTERNAL_ERROR
+    "code": "VALIDATION_ERROR",
     "message": "Validation failed",
-    "details": [...] // The issues of the schema if validation fails
+    "details": [{ "path": ["title"], "message": "Required" }]
   }
 }
 ```
 
-## 6. Batch Operations
+## 6. Batch Operations (opt-in)
 
-HonoCube supports batch updates and deletes.
-*   **Batch Update**: `PATCH /batch-update` - Body: `{ "ids": [1,2], "data": { "status": "active" } }`
+Batch routes do NOT mount by default. Name them in `methods`
+(e.g. `methods: ['list', 'detail', 'create', 'update', 'delete', 'batch-create', 'batch-update', 'batch-delete']`):
+*   **Batch Create**: `POST /batch-create` - Body: `{ "items": [{...}, {...}] }`
+*   **Batch Update**: `PATCH /batch-update` - Body: `{ "ids": [1,2], "data": { "status": "active" } }` (or per-row items)
 *   **Batch Delete**: `POST /batch-delete` - Body: `{ "ids": [1,2] }`
+Batch requests are capped by `maxBatchSize` (default 100).
 
 ## 7. Database Strategy
 
 The `createApp` takes a `strategy` config:
 *   `batch` (Default): Compiles multi-statement operations (e.g. parent insert + relational inserts) into Drizzle `db.batch()`. Highly optimized for Cloudflare D1. The foreign key of a nested child is resolved with a dialect-appropriate SQL expression, because the parent's id is not known until the parent statement has run.
 *   `transaction`: Uses traditional `db.transaction()` wrapper.
-*   `none`: Executes sequentially without wrapping logic.
+*   `none`: Executes sequentially without wrapping logic. Warns on every runtime; throws under workers/node-multi unless `state: { memoryStores: 'allow' }` accepts the risk.
+Strategy is a preference, not a promise: compare-and-swap writes and workflow transitions route to a real interactive transaction (or the D1 write guard, below) whatever the configured strategy, and are refused loudly where neither exists. On D1, a nested create without a client-generated `id` is refused (`D1_NESTED_TRANSACTION_UNSUPPORTED`); supply a UUID `id` or split the calls. Transactional posting (`workflow.hooks.transactionalAfterTransition`) requires an interactive transaction and is refused on batch-only drivers (`TRANSACTIONAL_TRANSITION_UNSUPPORTED`).
+Deployable starters: examples/api-workers (Workers+D1) and examples/api-node (Node/VPS) in the repo; guides: deploy-cloudflare-workers-d1, deploy-vps-node.
 
 ---
 
@@ -186,21 +206,41 @@ Clients use `?page=X&limit=Y`. However, the API enforces a `maxLimit` (defaults 
 
 ## 9. Core Configuration Types (TypeScript)
 
-For an exact understanding of the configuration surface, refer to these core TypeScript interfaces.
+Abbreviated from the real types — `packages/api/src/types.ts` is
+the source of truth; import the types from "@honocube/api" rather
+than copying these.
 
 ```typescript
+export type RuntimeKind = "node-single" | "node-multi" | "workers";
+
+// Names a developer may list in `methods` (default + opt-in).
+// Default-mounted: list/detail/create/update/delete (+ PUT alias
+// of update). Everything else mounts only when named.
+export type ResourceMethodName =
+  | "list" | "detail" | "create" | "update" | "delete"
+  | "transition" | "batch-create" | "batch-update" | "batch-delete"
+  | "batch-transition" | "aggregate" | "import" | "restore"
+  | "sync-downstream";
+
 export interface AppConfig<Env extends Record<string, unknown> = Record<string, unknown>, AppContext = any> {
   adapter: DatabaseAdapter<any, any, any> | ((c: Context<{ Bindings: Env }>) => DatabaseAdapter<any, any, any>);
-  strategy?: "batch" | "transaction" | "none"; 
+  strategy?: "batch" | "transaction" | "none"; // default "batch"
+  runtime?: RuntimeKind; // declare it: implicit in-memory stores
+                         // throw under workers/node-multi
+  state?: { memoryStores?: "allow" | "warn" | "throw" };
+  trustProxy?: boolean; // default false; true only behind a proxy
+                        // that overwrites x-forwarded-*
   middleware?: MiddlewareHandler<{ Bindings: Env }>[];
   schema?: Record<string, any>;
   logger?: AppLogger;
   cache?: AppCache;
-  rateLimiter?: RateLimiter;
+  rateLimiter?: RateLimiter | RateLimitStore;
+  rateLimit?: RateLimitConfig<Env, AppContext>;
   storage?: AppStorage;
   mediaBaseUrl?: string;
   onEvent?: (event: ResourceEvent<AppContext>) => Promise<void> | void;
   getContext?: (c: Context<{ Bindings: Env }>) => Promise<AppContext> | AppContext;
+  tenancy?: TenancyConfig<Env, AppContext>;
   // Auth port — honocube ships no auth. All three hooks are optional and
   // structural: any session mechanism fills them.
   auth?: {
@@ -208,6 +248,25 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
     can?: (appContext: AppContext, permission: string, record?: any) => boolean | Promise<boolean>;
     getRole?: (appContext: AppContext) => string | string[] | null | undefined | Promise<string | string[] | null | undefined>;
   };
+  namingSeries?: { counter?: NamingSeriesCounter; counterTable?: string; legacyScan?: boolean; timezone?: string };
+  atomicity?: {
+    writeGuard?: boolean | { table?: string }; // CAS on batch drivers (D1)
+    strictOutboxEnlistment?: boolean;
+    namingCounterTable?: string;
+  };
+  idempotency?: {
+    enabled?: boolean;
+    ttlMs?: number;   // default 24h
+    leaseMs?: number; // in-flight claim lease, default min(ttlMs, 60s)
+    storage?: IdempotencyStorage; // claim/complete/release port;
+                                  // shipped: createSqliteIdempotencyStorage
+    allowLegacyStorage?: boolean; // accept non-atomic get/set storage
+  };
+  audit?: AppAuditConfig<Env, AppContext>;
+  outbox?: AppOutboxConfig<Env, AppContext>;
+  realtime?: boolean | { enabled?: boolean; maxSubscribers?: number; maxBufferedEvents?: number; reauthIntervalMs?: number };
+  eventBus?: EventBus;
+  plugins?: Plugin[]; // opt-in plugin packages; nothing mounted by default
 }
 
 export interface ResourceConfig<TTable = unknown, TSelect = unknown, TInsert = unknown, Env extends Record<string, unknown> = Record<string, unknown>, AppContext = any> {
@@ -216,94 +275,110 @@ export interface ResourceConfig<TTable = unknown, TSelect = unknown, TInsert = u
   table: TTable;
   schema?: Record<string, any>;
   adapter?: DatabaseAdapter<TTable, TSelect, TInsert> | ((c: Context<{ Bindings: Env }>) => DatabaseAdapter<TTable, TSelect, TInsert>);
-  
   validator:
     | StandardSchemaV1<unknown, TInsert>
     | [StandardSchemaV1<unknown, TInsert>, StandardSchemaV1<unknown, any>]
     | { create: StandardSchemaV1<unknown, TInsert>; update: StandardSchemaV1<unknown, any> };
-
   middleware?: MiddlewareHandler<{ Bindings: Env }>[];
-  methods?: ("list" | "detail" | "create" | "update" | "delete" | "batch-update" | "batch-delete")[];
-  softDelete?: string; 
-  
-  permissions?: {
-    list?: string; detail?: string; create?: string; update?: string; delete?: string;
-    "batch-update"?: string; "batch-delete"?: string;
-  };
-  authorize?: (appContext: AppContext, action: "list" | "detail" | "create" | "update" | "delete" | "batch-update" | "batch-delete", record?: TSelect) => boolean | Promise<boolean>;
-
+  methods?: ResourceMethodName[]; // default list/detail/create/update/delete
+  maxBatchSize?: number; // default 100
+  softDelete?: string;
+  uniqueFields?: string[];
+  slugs?: string[];
+  tenancy?: boolean | ResourceTenancyConfig;
+  // Access is fail-closed: no roles/permissions/authorize denies
+  // every operation unless public: true (demo only).
+  public?: boolean;
+  roles?: string[] | Partial<Record<ResourceMethodName, string[]>>;
+  permissions?: Partial<Record<ResourceMethodName, string>>;
+  authorize?: (appContext: AppContext, action: ResourceMethodName, record?: TSelect) => boolean | Promise<boolean>;
+  fields?: Record<string, FieldRule<AppContext, TSelect>>; // FLAC read/write rules
+  namingSeries?: NamingSeriesConfig<AppContext, TSelect>;
+  workflow?: WorkflowConfig<AppContext, TSelect>;
+  audit?: boolean | AuditConfig<AppContext, TSelect>;
+  outbox?: boolean | ResourceOutboxConfig;
+  computed?: Record<string, ComputedFieldDefinition<TSelect, AppContext>>;
+  aggregate?: boolean | ResourceAggregateConfig; // mounts only with "aggregate" in methods
+  import?: ResourceImportConfig<TTable>; // mounts only with "import" in methods + import plugin
+  realtime?: boolean | { enabled?: boolean; channel?: string; maxSubscribers?: number; maxBufferedEvents?: number; reauthIntervalMs?: number };
   hidden?: (keyof TSelect)[];
   transform?: (record: TSelect, appContext: AppContext) => any | Promise<any>;
-  
-  // The cache key has to identify the caller: scope and transform both depend on the
-  // app context, so one key shared by all callers would serve one caller's rows to
-  // another. keyBy returns the caller dimension of the key; without it (or when it
-  // returns nothing for this caller) the response is served from the database and
-  // nothing is read from or written to the cache.
-  cache?: { enabled: boolean; ttl?: number; keyBy?: (appContext: AppContext, query: Record<string, string>) => string | undefined; };
-  rateLimit?: { limit: number; window: string; key?: (c: Context<{ Bindings: Env }>, appContext: AppContext) => string; };
+  cache?: { enabled: boolean; ttl?: number; keyBy?: (appContext: AppContext, query: Record<string, string>) => string | undefined };
+  rateLimit?: RateLimitConfig<Env, AppContext>;
   uploads?: Record<string, { folder?: string }>;
-  timestamps?: boolean | { createdAt?: string; updatedAt?: string; };
+  timestamps?: boolean | { createdAt?: string; updatedAt?: string };
+  versionControl?: boolean | { field?: string; strategy?: "optimistic" };
   scope?: (cols: any, ops: any, appContext: AppContext) => any;
-
-  search?: { fields?: (keyof TSelect | string)[]; relations?: string[]; };
-  filter?: { allow?: (keyof TSelect | string)[]; };
-  defaultSort?: { field: string; direction: "asc" | "desc" };
-  pagination?: { defaultLimit?: number; maxLimit?: number };
-  
+  search?: ResourceSearchConfig<TSelect>;
+  filter?: { allow?: (keyof TSelect | string)[] };
+  defaultSort?: { field: string; direction: "asc" | "desc" } | { field: string; direction: "asc" | "desc" }[];
+  pagination?: ResourcePaginationConfig; // incl. total: "always" | "never"
+  idempotency?: AppConfig["idempotency"];
+  atomicity?: AppConfig["atomicity"];
   relations?: {
     one?: OneConfig<any>[];
     pivots?: PivotConfig<any>[];
     many?: ManyConfig<any>[];
   };
-
-  with?: Record<string, any>;
-  hooks?: ResourceHooks<TSelect, TInsert, Env>;
+  with?: ResourceWithConfig;
+  hooks?: ResourceHooks<TSelect, TInsert, Env, AppContext>;
   actions?: ActionConfig<Env, AppContext>[];
 }
 
 export interface OneConfig<TTable = any> {
-  name: string; 
+  name: string;
   table: TTable;
-  foreignKey: string; 
-  referenceKey: string; 
-  search?: string[]; 
-  hidden?: string[]; 
+  foreignKey: string;
+  referenceKey: string;
+  search?: string[];
+  hidden?: string[];
+  tenancy?: false; // declare a global (tenant-less) relation
 }
 
 export interface PivotConfig<TTable = any> {
   name: string;
   table: TTable;
-  targetTable?: any; 
-  foreignKey: string; 
-  referenceKey: string; 
-  targetReferenceKey: string; 
+  targetTable?: any;
+  foreignKey: string;
+  referenceKey: string;
+  targetReferenceKey: string;
   relationName: string;
   strategy?: "upsert" | "replace" | "append";
-  search?: string[]; 
-  hidden?: string[]; 
+  lookupBy?: string | string[] | string[][];
+  search?: string[];
+  hidden?: string[];
+  tenancy?: false;
 }
 
 export interface ManyConfig<TTable = any> {
   name: string;
   table: TTable;
-  foreignKey: string; 
-  referenceKey: string; 
-  schema: z.ZodSchema;
+  foreignKey: string;
+  referenceKey: string;
+  schema: StandardSchemaV1<unknown, any>; // Standard Schema, not Zod-only
   strategy?: "upsert" | "replace" | "append";
-  search?: string[]; 
-  hidden?: string[]; 
+  lookupBy?: string | string[] | string[][];
+  search?: string[];
+  hidden?: string[];
+  tenancy?: false;
 }
 
 export interface ResourceHooks<TSelect = unknown, TInsert = unknown, Env = any, AppContext = any> {
-  beforeFetch?: (c: Context, params: { list?: boolean; detailId?: string | number }, appContext: AppContext) => Promise<void> | void;
+  beforeFetch?: (c: Context, params: { list?: boolean; detailId?: string | number; slug?: string }, appContext: AppContext) => Promise<void> | void;
   afterFetch?: (rows: TSelect[], c: Context, appContext: AppContext) => Promise<TSelect[]> | TSelect[];
-  beforeCreate?: (data: TInsert, c: Context, tx: any, appContext: AppContext) => Promise<TInsert | void> | TInsert | void;
-  afterCreate?: (record: TSelect, c: Context, tx: any, appContext: AppContext) => Promise<void> | void;
-  beforeUpdate?: (id: string | number, data: Partial<TInsert>, c: Context, tx: any, appContext: AppContext) => Promise<Partial<TInsert> | void> | Partial<TInsert> | void;
-  afterUpdate?: (record: TSelect, c: Context, tx: any, appContext: AppContext) => Promise<void> | void;
-  beforeDelete?: (id: string | number, c: Context, tx: any, appContext: AppContext) => Promise<void> | void;
-  afterDelete?: (id: string | number, c: Context, tx: any, appContext: AppContext) => Promise<void> | void;
-  // Batch Hooks also available...
+  beforeCreate?: (data: TInsert, c: Context, tx: DatabaseAdapter<any, any, any>, appContext: AppContext, batchStmts?: any[]) => Promise<TInsert | void> | TInsert | void;
+  afterCreate?: (record: TSelect, c: Context, tx: DatabaseAdapter<any, any, any>, appContext: AppContext) => Promise<void> | void;
+  beforeUpdate?: (id: string | number, data: Partial<TInsert>, c: Context, tx: DatabaseAdapter<any, any, any>, appContext: AppContext, batchStmts?: any[]) => Promise<Partial<TInsert> | void> | Partial<TInsert> | void;
+  afterUpdate?: (record: TSelect, c: Context, tx: DatabaseAdapter<any, any, any>, appContext: AppContext) => Promise<void> | void;
+  beforeDelete?: (id: string | number, c: Context, tx: DatabaseAdapter<any, any, any>, appContext: AppContext, batchStmts?: any[]) => Promise<void> | void;
+  afterDelete?: (record: TSelect, c: Context, tx: DatabaseAdapter<any, any, any>, appContext: AppContext) => Promise<void> | void;
+  beforeBatchCreate?: (records: TInsert[], c: Context, tx: DatabaseAdapter<any, any, any>, appContext: AppContext, batchStmts?: any[]) => Promise<TInsert[] | void> | TInsert[] | void;
+  afterBatchCreate?: (records: TSelect[], c: Context, tx: DatabaseAdapter<any, any, any>, appContext: AppContext) => Promise<void> | void;
+  beforeBatchUpdate?: (ids: (string | number)[], data: Partial<TInsert>, c: Context, tx: DatabaseAdapter<any, any, any>, appContext: AppContext, batchStmts?: any[]) => Promise<{ ids: (string | number)[]; data: Partial<TInsert> } | void> | { ids: (string | number)[]; data: Partial<TInsert> } | void;
+  afterBatchUpdate?: (ids: (string | number)[], c: Context, tx: DatabaseAdapter<any, any, any>, appContext: AppContext) => Promise<void> | void;
+  beforeBatchDelete?: (ids: (string | number)[], c: Context, tx: DatabaseAdapter<any, any, any>, appContext: AppContext, batchStmts?: any[]) => Promise<(string | number)[] | void> | (string | number)[] | void;
+  afterBatchDelete?: (ids: (string | number)[], c: Context, tx: DatabaseAdapter<any, any, any>, appContext: AppContext) => Promise<void> | void;
+  beforeImport?: (rows: any[], c: Context, tx: DatabaseAdapter<any, any, any>, appContext: AppContext, params: { dryRun: boolean; mode: ImportMode }) => Promise<any[]> | any[];
+  afterImport?: (results: { creates: any[]; updates: any[]; unchanged: any[]; errors: any[] }, c: Context, tx: DatabaseAdapter<any, any, any>, appContext: AppContext, params: { dryRun: boolean; mode: ImportMode }) => Promise<void> | void;
 }
 ```

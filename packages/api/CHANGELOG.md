@@ -16,6 +16,31 @@ Nothing here is published. Internal dependency ranges and package
 versions are intentionally untouched until that gate, so the workspace
 keeps installing as one train.
 
+### Examples and deploy guides
+
+- **Deployable API starters** in `examples/`: `api-workers`
+  (Cloudflare Workers + D1 — adapter factory, `runtime: "workers"`,
+  write-guard atomicity, shipped idempotency store) and `api-node`
+  (Node/VPS — systemd + Caddy, migrate script, `trustProxy`/runtime
+  env). Both gate resources and docs behind an API key (no
+  `public: true`), ship migrations and tests, and join the
+  workspaces (`dev:workers` / `dev:node`). `wrangler` and
+  `@hono/node-server` stay out of the monorepo lockfile; each
+  README names the install for your own project.
+- **Deploy guides** for Workers/D1 and VPS/Node (migrations,
+  secrets, fail-fast stores, nested-create/write-guard caveats,
+  backup; systemd/Caddy, `node-single` vs `node-multi`,
+  SQLite vs PostgreSQL/MySQL, logs).
+- **Docs snippet harness** (`packages/api/tests/docs/`): every
+  `@honocube/*` import in docs/llm.txt/homepage/READMEs/examples
+  must exist in package source, bare package mentions must be real
+  packages, JSON fences parse, bash fences pass `bash -n`, and the
+  api README SQL fences execute against libSQL. Rot fixed:
+  api-gateway/openapi-docs `app.defineApi` pattern with docs
+  `authorize`, idempotency guide (shipped store, `ttlMs`, claim
+  port), llm.txt interfaces/opt-in batch, homepage snippet and
+  `@honocube/admin` → `@honocube/app`.
+
 ### Coverage floor and risk-target tests
 
 - **FTS5 sanitize:** hyphenated search terms (`well-known`, `-x`) no

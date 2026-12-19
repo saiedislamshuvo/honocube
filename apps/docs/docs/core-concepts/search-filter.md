@@ -100,7 +100,7 @@ The response will include a `meta` object with total counts and page information
 ```json
 {
   "success": true,
-  "data": [...],
+  "data": [{ "id": 1, "name": "Keyboard" }],
   "meta": {
     "total": 150,
     "page": 2,

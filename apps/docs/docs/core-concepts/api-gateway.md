@@ -1,20 +1,33 @@
 # API Gateway
 
-Once you have defined your resources, you can group them into a single Hono application using `defineApi`.
+Once you have defined your resources, you can group them into a single Hono application using `app.defineApi` — the composer returned by `createApp`, so the API inherits your adapter, runtime, middleware and context resolution.
 
 ## Registering Resources
 
-`defineApi` takes an object where the keys are the base paths for each resource.
+`app.defineApi` takes an object where the keys are the base paths for each resource. Resources come from the same app (`app.defineResource`), so they share its configuration:
 
 ```typescript
-import { defineApi } from "../honocube";
-import { usersResource } from "./users";
+import { app } from "./app"; // createApp({ adapter, runtime, ... })
+import { usersResource } from "./users"; // app.defineResource(...)
 import { postsResource } from "./posts";
 
-export const api = defineApi({
-  users: usersResource,
-  posts: postsResource,
-});
+export const api = app.defineApi(
+  {
+    users: usersResource,
+    posts: postsResource,
+  },
+  {
+    docs: {
+      // Docs are fail-closed: guard them, or explicitly opt out
+      // with public: true (demo only).
+      authorize: (_c, ctx) => ctx?.role === "admin",
+      path: "/docs",
+      specPath: "/openapi.json",
+      title: "My Application API",
+      version: "1.0.0",
+    },
+  }
+);
 ```
 
 This will create a Hono instance with the following routing structure:
@@ -26,7 +39,7 @@ This will create a Hono instance with the following routing structure:
 You can provide either a version string or an options object to configure route prefixing and automated API documentation:
 
 ```typescript
-export const v1Api = defineApi({
+export const v1Api = app.defineApi({
   users: usersResource,
 }, "v1");
 ```
@@ -37,7 +50,7 @@ Resulting path: `/v1/users`
 You can also pass an options object with `docs`:
 
 ```typescript
-export const api = defineApi(
+export const api = app.defineApi(
   {
     users: usersResource,
     posts: postsResource,
@@ -45,10 +58,11 @@ export const api = defineApi(
   {
     version: "v1", // Optional prefix
     docs: {
+      authorize: (_c, ctx) => ctx?.role === "admin",
       path: "/docs",            // Interactive Scalar UI
       specPath: "/openapi.json", // Raw OpenAPI 3.1 JSON
       title: "My Application API",
-      version: "2.0.2",
+      version: "1.0.0",
     },
   }
 );
@@ -58,7 +72,7 @@ For more details, see the [OpenAPI & Scalar Documentation](./openapi-docs.md) gu
 
 ## End-to-End Type Safety with Hono Client (`hc`)
 
-HonoCube's `defineApi` automatically maps and merges standard Hono schema types across all mounted resources, enabling 100% compile-time type-safe RPC using Hono's official client (`hc`):
+HonoCube's `app.defineApi` automatically maps and merges standard Hono schema types across all mounted resources, enabling 100% compile-time type-safe RPC using Hono's official client (`hc`):
 
 ```typescript
 import { hc } from "hono/client";
@@ -76,13 +90,13 @@ await client.posts.$post({
   json: { title: "New Blog Post" },
 });
 
-// Versioned APIs (e.g. defineApi(resources, "v1")):
+// Versioned APIs (e.g. app.defineApi(resources, "v1")):
 const v1Res = await client.v1.posts.$get();
 ```
 
 ## Mounting to a Main App
 
-The result of `defineApi` is a standard Hono instance, so you can mount it to your main server application easily.
+The result of `app.defineApi` is a standard Hono instance, so you can mount it to your main server application easily.
 
 ```typescript
 import { Hono } from "hono";
@@ -98,13 +112,18 @@ export default app;
 
 ## Custom Global Middleware
 
-Since the gateway is just a Hono app, you can apply global middleware (like CORS or Auth) before mounting the resources.
+Global middleware belongs in `createApp({ middleware: [...] })` — it then covers resource routes and the docs/spec routes alike. Middleware added to the composed API afterwards does not wrap routes that are already mounted. For app-wide concerns outside Honocube (CORS, request ids), wrap the API in your own Hono app and register middleware before mounting:
 
 ```typescript
+import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { api } from "./resources";
 
-const api = defineApi({ ... });
-api.use("*", cors());
+const app = new Hono();
+app.use("*", cors());
+app.route("/api", api);
+
+export default app;
 ```
 
 ---
