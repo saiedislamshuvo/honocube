@@ -39,6 +39,10 @@ export interface DrizzleAdapterOptions {
 }
 
 const BATCH_ONLY_DRIVERS = new Set(["d1", "neon-http", "sqlite-proxy"]);
+// Synchronous drivers: their transaction callback must not await —
+// the driver commits when the callback returns, so async imperative
+// logic (the transactional posting hook) cannot run inside it.
+const SYNC_DRIVERS = new Set(["better-sqlite3", "bun-sqlite", "sql-js"]);
 
 export function createDrizzleAdapter(
   db: any,
@@ -81,6 +85,8 @@ export function createDrizzleAdapter(
       if (/D1/.test(names)) return "d1";
       if (/LibSQL/.test(names)) return "libsql";
       if (/BetterSQLite/.test(names)) return "better-sqlite3";
+      if (/BunSQLite/.test(names)) return "bun-sqlite";
+      if (/SqlJs|SQLJS/.test(names)) return "sql-js";
       if (/NeonHttp/.test(names)) return "neon-http";
       if (/PostgresJs/.test(names)) return "postgres-js";
       if (/NodePg/.test(names)) return "node-postgres";
@@ -94,6 +100,8 @@ export function createDrizzleAdapter(
     driver,
     batch: typeof db?.batch === "function",
     interactiveTransaction: !BATCH_ONLY_DRIVERS.has(driver),
+    asyncInteractiveTransaction:
+      !BATCH_ONLY_DRIVERS.has(driver) && !SYNC_DRIVERS.has(driver),
     returning: dialect !== "mysql",
     // Bind-parameter budget for multi-row INSERT chunking. D1 caps a
     // statement at 100 parameters; modern SQLite at 32766;

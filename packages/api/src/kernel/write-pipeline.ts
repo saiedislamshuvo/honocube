@@ -62,6 +62,21 @@ import { isRecordIndependentFieldRule } from "../policy/access/field.js";
  * or naming numbers are consumed. Write outcomes are consumed only as
  * normalized WriteResults — affectedRows === 0 is a CAS miss, never a
  * false success with phantom outbox/audit effects.
+ *
+ * Transactional posting seam: when the workflow configures
+ * `transactionalAfterTransition`, transition units always execute
+ * imperatively inside a real interactive transaction (route
+ * selection forces one whatever the configured strategy — batch,
+ * none or transaction — and whatever the write-guard config), and
+ * the hook runs per unit after the update, relation sync, cascade
+ * and outbox persistence, before commit. A throw rolls back the
+ * whole call (batch-transition included). Drivers without an
+ * interactive async transaction (D1/neon-http/sqlite-proxy batch,
+ * synchronous better-sqlite3/bun-sqlite/sql-js) refuse transition
+ * units BEFORE prepare with TRANSACTIONAL_TRANSITION_UNSUPPORTED:
+ * no pretend transactional posting on batch drivers, and no
+ * statement-enlistment variant is built (design discussion).
+ * `afterTransition` is unchanged: post-commit, non-transactional.
  */
 export function createWritePipeline(deps: any) {
   const {
@@ -280,6 +295,9 @@ export function createWritePipeline(deps: any) {
           if (!beforeKeys.has(key)) unit.trustedFields[key] = data[key];
         }
         if (evaluation.afterTransition) unit.afterTransition = evaluation.afterTransition;
+        if (evaluation.transactionalAfterTransition) {
+          unit.transactionalAfterTransition = evaluation.transactionalAfterTransition;
+        }
       } else {
         // No direct status changes outside the transition surfaces
         // (PATCH/batch/import included) — checked first so the error is
@@ -491,6 +509,41 @@ export function createWritePipeline(deps: any) {
       "or use a driver with interactive transactions. Nothing was written.");
   };
 
+  /**
+   * Transactional posting routing. A unit is transactional when the
+   * workflow configures `transactionalAfterTransition` and the unit
+   * drives a transition (the transition surfaces only — creates,
+   * PATCH, import etc. never fire the hook and keep normal routing,
+   * including on D1). Such units require a real interactive async
+   * transaction; batch-only and synchronous drivers refuse BEFORE
+   * prepare, so no hook runs and no naming number is consumed. The
+   * write-guard table does not satisfy this: it makes the CAS
+   * atomic in a driver batch but cannot run imperative posting
+   * logic between statements.
+   */
+  const isTransactionalUnit = (unit: any) =>
+    unit.allowWorkflowTransition === true &&
+    typeof config.workflow?.hooks?.transactionalAfterTransition === "function";
+
+  const assertTransactionalSupported = (ctx: any, units: any[]) => {
+    if (!units.some(isTransactionalUnit)) return;
+    const caps = assumedCapabilities(ctx.adapter);
+    if (caps.interactiveTransaction && caps.asyncInteractiveTransaction !== false) return;
+    throw new ApiError(500, "TRANSACTIONAL_TRANSITION_UNSUPPORTED",
+      `workflow.hooks.transactionalAfterTransition requires a real interactive ` +
+      `transaction, but driver "${caps.driver}" has none (batch-only drivers ` +
+      `such as D1/neon-http/sqlite-proxy execute statement lists atomically ` +
+      `without reading between statements, and synchronous drivers such as ` +
+      `better-sqlite3 cannot host async logic inside a transaction). ` +
+      `Honocube does not pretend transactional posting works there — the ` +
+      `write-guard table cannot run posting logic, and a ` +
+      `statement-enlistment variant is a design discussion, not built. ` +
+      `Use a driver with interactive transactions (libSQL, PostgreSQL, ` +
+      `MySQL) for this resource, or remove the hook and post from ` +
+      `afterTransition/outbox consumers instead. Nothing was written, ` +
+      `no hook ran and no naming-series number was consumed.`);
+  };
+
   /** WriteResult helpers with a legacy-adapter fallback. */
   const insertResult = async (tx: any, data: any) =>
     typeof tx.insertResult === "function"
@@ -608,6 +661,13 @@ export function createWritePipeline(deps: any) {
       if (!unit.noop) {
         unit.outboxEntry = await effects.persistUnitOutbox(ctx, unit, record, tx);
       }
+      // Transactional posting: after update + relations + cascade +
+      // outbox persistence, inside this transaction, before commit.
+      // A throw rolls back all of it (and every other unit in the
+      // call); post-commit effects never fire for a rolled-back call.
+      if (!unit.noop && unit.transactionalAfterTransition) {
+        await unit.transactionalAfterTransition(record, tx);
+      }
       if (unit.afterHook) await unit.afterHook(tx, record);
       written.push({ unit, record });
       i++;
@@ -630,6 +690,14 @@ export function createWritePipeline(deps: any) {
    * batch and calls it atomic.
    */
   const executeBatch = async (ctx: any, units: any[], tx: any, hookStmts: any[]) => {
+    // Unreachable by routing (transactional units force a real
+    // transaction or refuse before prepare); loud, never a silent
+    // skip of the posting hook inside a driver batch.
+    if (units.some((u) => u.transactionalAfterTransition)) {
+      throw new ApiError(500, "TRANSACTIONAL_TRANSITION_UNSUPPORTED",
+        "transactionalAfterTransition cannot run inside a driver batch; " +
+        "it requires a real interactive transaction. Nothing was written.");
+    }
     const stmts: any[] = [...hookStmts];
     // Slot mapping: a per-row unit owns its statement; a multi-row
     // chunk's units share one stmtIndex and are told apart by
@@ -868,6 +936,9 @@ export function createWritePipeline(deps: any) {
     const dryRun = options.dryRun === true;
 
     if (dryRun) {
+      // Prepare only: no writes, no effects, and the transactional
+      // posting hook is never called (nor refused on batch drivers —
+      // a preview posts nothing).
       const outcomes: any[] = [];
       for (const unit of units) {
         try {
@@ -882,15 +953,22 @@ export function createWritePipeline(deps: any) {
     }
 
     if (atomicity === "partial") {
+      // Refuse unsupported transactional posting for the whole call
+      // before any unit prepares, not after earlier units committed.
+      assertTransactionalSupported(ctx, units);
       const written: Array<{ unit: any; record: any }> = [];
       const outcomes: any[] = [];
       for (const unit of units) {
         try {
           assertD1NestedSupported(ctx, [unit]);
           const casForceTx = casRoute(ctx, [unit]);
+          // Transactional posting forces a real transaction whatever
+          // the strategy/guard routing said.
+          const forceTxUnit = casForceTx || isTransactionalUnit(unit);
           let unitWritten: Array<{ unit: any; record: any }>;
-          if (casForceTx) {
-            // Batch-strategy CAS routed to a real transaction: prepare
+          if (forceTxUnit) {
+            // Batch-strategy CAS / transactional posting routed to a
+            // real transaction: prepare
             // OUTSIDE the transaction (prepare reads through the adapter;
             // single-connection drivers cannot serve those reads while a
             // transaction is open), execute imperatively inside it. The
@@ -937,14 +1015,22 @@ export function createWritePipeline(deps: any) {
     }
 
     // Atomic: one transaction / one driver batch for the whole call.
-    // Routing is decided (and refused) BEFORE runTransaction/prepare.
+    // Routing is decided (and refused) BEFORE runTransaction/prepare:
+    // transactional posting first (its refusal must precede every
+    // hook, naming consumption and the guard route), then D1/CAS.
     // With a beforeAll hook the D1 check is deferred until after it
-    // runs (the hook may supply client ids), still before prepare.
+    // runs (the hook may supply client ids), still before prepare;
+    // substituted units are re-checked in both branches below.
+    assertTransactionalSupported(ctx, units);
     if (!options.beforeAll) assertD1NestedSupported(ctx, units);
     const casForceTx = casRoute(ctx, units);
     const forceTx = casForceTx || needsForcedTransaction(ctx, units);
+    // Transactional units prepare outside and execute imperatively
+    // inside one forced real transaction — all units and hooks
+    // together — whatever the configured strategy or write-guard.
+    const prepareOutsideTx = casForceTx || units.some(isTransactionalUnit);
     let written: Array<{ unit: any; record: any }>;
-    if (casForceTx) {
+    if (prepareOutsideTx) {
       // Prepare outside the transaction, execute inside it (see partial
       // path). Hook statements collected during prepare run inside the
       // transaction, before the unit writes.
@@ -956,6 +1042,7 @@ export function createWritePipeline(deps: any) {
           const substituted = await options.beforeAll(prepContext, stmts, units);
           if (substituted) effectiveUnits = substituted;
         }
+        assertTransactionalSupported(ctx, effectiveUnits);
         casRoute(ctx, effectiveUnits);
         assertD1NestedSupported(ctx, effectiveUnits);
         for (const unit of effectiveUnits) {
@@ -981,6 +1068,17 @@ export function createWritePipeline(deps: any) {
           if (substituted) effectiveUnits = substituted;
         }
         // Hook-substituted units re-check atomicity routing before prepare.
+        assertTransactionalSupported(ctx, effectiveUnits);
+        if (effectiveUnits.some(isTransactionalUnit) &&
+            !forceTx && resolveStrategy(tx) !== "transaction") {
+          // Only reachable when a beforeAll hook substituted
+          // transition units into a call that was not routed to a
+          // real transaction: refuse before prepare rather than run
+          // posting logic in a batch / non-transactional sequence.
+          throw new ApiError(500, "TRANSACTIONAL_TRANSITION_UNSUPPORTED",
+            "transactionalAfterTransition requires a real interactive " +
+            "transaction; this call was not routed to one. Nothing was written.");
+        }
         casRoute(ctx, effectiveUnits);
         assertD1NestedSupported(ctx, effectiveUnits);
         // Prepare every unit before writing any: a policy failure on unit N
@@ -991,7 +1089,8 @@ export function createWritePipeline(deps: any) {
         }
         const strategy = resolveStrategy(tx);
         let result: Array<{ unit: any; record: any }> | null = null;
-        if (strategy === "batch" && !forceTx) {
+        if (strategy === "batch" && !forceTx &&
+            !effectiveUnits.some(isTransactionalUnit)) {
           result = await executeBatch(ctx, effectiveUnits, tx, stmts);
           if (!result && effectiveUnits.some(isCasUnit) && guardTable()) {
             throw new ApiError(500, "ATOMIC_BATCH_UNSUPPORTED",

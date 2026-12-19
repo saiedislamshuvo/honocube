@@ -12,6 +12,8 @@ export interface WorkflowEvaluation {
   action?: string;
   reason?: string;
   afterTransition?: (record?: any) => Promise<void>;
+  /** Posting hook bound to the execution transaction: (writtenRecord, tx). */
+  transactionalAfterTransition?: (record: any, tx: any) => Promise<void>;
 }
 
 /** Workflow hooks and transition requirements for a single update. */
@@ -133,6 +135,20 @@ export async function evaluateWorkflowUpdate(
     );
     if (hookRes && typeof hookRes === "object") Object.assign(body, hookRes);
   }
+  let transactionalAfterTransition: WorkflowEvaluation["transactionalAfterTransition"];
+  if (config.workflow.hooks?.transactionalAfterTransition) {
+    // Bound here, invoked by the pipeline inside the write
+    // transaction after update/relations/cascade/outbox persistence.
+    // The tx adapter only exists at execution time, so it is passed
+    // in by the caller; everything else matches afterTransition's
+    // argument shape.
+    transactionalAfterTransition = async (writtenRecord: any, tx: any) => {
+      await config.workflow.hooks.transactionalAfterTransition!(
+        { from: currentState, to: targetState, action: matchingTransition.action, reason: options?.reason },
+        writtenRecord ?? record, c, tx, appContext
+      );
+    };
+  }
   if (config.workflow.hooks?.afterTransition) {
     afterTransition = async (writtenRecord?: any) => {
       await config.workflow.hooks.afterTransition!(
@@ -142,6 +158,6 @@ export async function evaluateWorkflowUpdate(
     };
   }
 
-  return { currentState, targetState, isTransitionAttempted, matchingTransition, action: matchingTransition?.action, reason: options?.reason, afterTransition };
+  return { currentState, targetState, isTransitionAttempted, matchingTransition, action: matchingTransition?.action, reason: options?.reason, afterTransition, transactionalAfterTransition };
 }
 

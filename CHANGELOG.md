@@ -239,6 +239,29 @@ keeps installing as one train.
   `indexGuidance()` generation API is deferred pending a design
   decision on its shape/enforcement.
 
+### Transactional posting seam
+
+- **`workflow.hooks.transactionalAfterTransition`** — new explicit
+  hook running inside the real interactive transaction, after the
+  transition update + relation sync + cascade + outbox persistence,
+  before commit, with `(transition {from,to,action,reason}, written
+  record, c, tx, appContext)`. Throwing rolls back status/version,
+  relations/cascade, posting rows written via `tx` and the outbox
+  entry in the same transaction; no audit/event/`afterTransition`
+  post-commit effect fires. Batch-transition shares one transaction
+  across all units and hooks. Never called for a dry run; route
+  selection forces a real transaction whatever the strategy or
+  write-guard config. `afterTransition` semantics unchanged
+  (post-commit). **Interactive-only:** batch-only drivers
+  (D1/neon-http/sqlite-proxy) and synchronous drivers
+  (better-sqlite3/bun-sqlite/sql-js, new
+  `capabilities().asyncInteractiveTransaction: false`) refuse
+  transition units before prepare with
+  `500 TRANSACTIONAL_TRANSITION_UNSUPPORTED` — no pretend
+  transactional posting on D1, the write-guard cannot run posting
+  logic, and a statement-enlistment variant is a design discussion,
+  not built. Non-transition writes keep normal routing.
+
 ### Migration notes (brief)
 
 1. Create `honocube_write_guard` (batch drivers) and

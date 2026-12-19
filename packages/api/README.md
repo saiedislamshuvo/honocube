@@ -189,6 +189,36 @@ they need the write-guard table, declared with
 writes are refused with `ATOMIC_BATCH_GUARD_REQUIRED` before anything
 is prepared.
 
+### Transactional posting (`transactionalAfterTransition`)
+
+`workflow.hooks.transactionalAfterTransition(transition, record, c, tx, appContext)`
+is the atomic posting seam: it runs **inside the real interactive
+transaction**, after the transition update, relation sync, cascade
+and outbox persistence, before commit. Read children and write
+posting rows through `tx`; throwing rolls back status/version,
+relations/cascade, posting rows and the outbox entry, and no
+audit/event/`afterTransition` post-commit effect fires.
+Batch-transition runs every unit and hook in one transaction.
+`afterTransition` is unchanged — post-commit, non-transactional.
+The hook is never called for a dry run, and route selection forces
+a real transaction for transition units whatever the configured
+strategy (`batch`/`none`/`transaction`) or write-guard setting.
+
+**D1 stance, loudly:** batch-only drivers (Cloudflare D1,
+neon-http, sqlite-proxy) and synchronous drivers (better-sqlite3,
+bun-sqlite, sql-js) have no interactive async transaction to post
+inside. A transition on a resource with this hook configured is
+refused **before prepare** — before any hook runs or naming number
+is consumed — with `500 TRANSACTIONAL_TRANSITION_UNSUPPORTED`.
+Honocube does not pretend transactional posting works on D1: the
+write-guard table makes the compare-and-swap atomic there but
+cannot run imperative posting logic between statements. A
+statement-enlistment variant (the hook returns statements for the
+driver batch) is a design discussion, not built. Use libSQL,
+PostgreSQL or MySQL for posting resources, or post from
+`afterTransition`/outbox consumers and accept non-atomicity.
+Non-transition writes on the same resource keep normal routing.
+
 Naming series allocate from an atomic counter table keyed by
 (tenant, series) — concurrent creates never duplicate a number (gaps
 after a failed write are possible; reuse is not). A missing table

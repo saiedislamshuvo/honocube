@@ -70,6 +70,26 @@ POST /invoices/42/transition
 applies one action atomically to many records: every record is evaluated
 before any write, so one ineligible record fails the whole batch.
 
+## Transactional posting
+
+`workflow.hooks.transactionalAfterTransition(transition, record, c, tx, appContext)`
+runs inside the real interactive transaction — after the transition
+update, relation sync, cascade and outbox persistence, before
+commit. Write posting rows through `tx` and throw to roll back
+everything (status/version, cascade, posting rows, outbox); no
+audit/event/`afterTransition` effect fires for a rolled-back call.
+Batch-transition shares one transaction across all units and hooks.
+`afterTransition` remains the post-commit, non-transactional hook.
+
+Batch-only drivers (Cloudflare D1, neon-http, sqlite-proxy) and
+synchronous drivers (better-sqlite3, bun-sqlite, sql-js) cannot host
+this hook: transitions on a resource configuring it are refused
+before prepare with `500 TRANSACTIONAL_TRANSITION_UNSUPPORTED`.
+Honocube does not pretend transactional posting works on D1 — the
+write-guard table cannot run imperative posting logic, and a
+statement-enlistment variant is a design discussion, not built. Use
+libSQL, PostgreSQL or MySQL for posting resources.
+
 ## Discovering allowed actions
 
 When `"transition"` is opted in, the detail response carries

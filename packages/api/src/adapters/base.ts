@@ -37,6 +37,20 @@ export interface AdapterCapabilities {
   driver: string;
   batch: boolean;
   interactiveTransaction: boolean;
+  /**
+   * Whether the interactive transaction can host ASYNC imperative
+   * logic (await between statements). Synchronous drivers
+   * (better-sqlite3, bun-sqlite, sql-js) commit when the transaction
+   * callback returns, so an async callback escapes the transaction:
+   * they declare `false` here even though `interactiveTransaction`
+   * is true. The transactional workflow posting hook
+   * (`transactionalAfterTransition`) requires this and refuses
+   * before prepare when it is `false`. Optional for custom
+   * adapters; when absent it is assumed to match
+   * `interactiveTransaction` — sync/batch-only custom adapters MUST
+   * declare it (and `interactiveTransaction`) honestly.
+   */
+  asyncInteractiveTransaction?: boolean;
   /** Whether INSERT/UPDATE ... RETURNING yields the written row. */
   returning: boolean;
   /**

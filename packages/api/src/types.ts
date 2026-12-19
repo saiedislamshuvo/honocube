@@ -1251,7 +1251,54 @@ export interface WorkflowConfig<AppContext = any, TRecord = any> {
       appContext: AppContext
     ) => Promise<boolean | void | Record<string, any>>;
 
+    /**
+     * Post-commit notification hook: runs AFTER the transition write
+     * has committed (before audit/event post-commit effects). It is
+     * NOT transactional — rows written here do not roll back with the
+     * transition, and a throw here cannot undo it. For atomic posting
+     * use `transactionalAfterTransition`.
+     */
     afterTransition?: (
+      transition: { from: string; to: string; action?: string; reason?: string },
+      record: TRecord,
+      c: Context,
+      tx: any,
+      appContext: AppContext
+    ) => Promise<void>;
+
+    /**
+     * Transactional posting seam: runs INSIDE the real interactive
+     * transaction that writes the transition, after the status/version
+     * update, relation sync, cascade and outbox persistence, and
+     * before commit. `record` is the written record; `tx` is the
+     * transaction adapter — read current children and write posting
+     * rows through it, never through the outer adapter. Throwing
+     * rolls back everything: status/version, relations/cascade,
+     * posting rows written via `tx`, and the outbox entry persisted
+     * in the same transaction (a sink writing outside `tx` is outside
+     * rollback, as with any external side effect); no
+     * audit/event/`afterTransition`
+     * post-commit effect fires. In batch-transition every unit and
+     * its hook share one transaction — one hook failure rolls back
+     * the whole batch. Never called for a dry run.
+     *
+     * Interactive-transaction drivers ONLY. On batch-only drivers
+     * (Cloudflare D1, neon-http, sqlite-proxy) and synchronous
+     * drivers (better-sqlite3, bun-sqlite, sql-js) there is no
+     * interactive async transaction to post inside, so a transition
+     * on a resource with this hook configured is refused BEFORE
+     * prepare — before any hook runs or naming number is consumed —
+     * with `500 TRANSACTIONAL_TRANSITION_UNSUPPORTED`. Honocube does
+     * not pretend transactional posting works on D1: the write-guard
+     * table makes the CAS atomic there but cannot run imperative
+     * posting logic between statements. A statement-enlistment
+     * variant (hook returns statements for the driver batch) is a
+     * design discussion, not built. Use a driver with interactive
+     * transactions (libSQL, PostgreSQL, MySQL) for posting resources.
+     * Non-transition writes (create/update/delete/import) on the
+     * same resource are unaffected and keep their normal routing.
+     */
+    transactionalAfterTransition?: (
       transition: { from: string; to: string; action?: string; reason?: string },
       record: TRecord,
       c: Context,
