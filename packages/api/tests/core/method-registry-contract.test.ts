@@ -16,8 +16,8 @@ import { createImportPlugin } from "../../../import/src/index.js";
 /**
  * Contract test (issue #382): mounted routes == OpenAPI paths == typed
  * ResourceSchema operations, all derived from the method registry.
- * Conditional routes (events/sync-downstream/slug) are excluded here by
- * configuring no eventBus, no tenancy hierarchy, and no slugs.
+ * Conditional routes (events/slug) are excluded here by configuring no
+ * eventBus and no slugs. sync-downstream is a plain opt-in method.
  */
 
 const validator = z.object({ title: z.string(), price: z.number().optional() });
@@ -65,11 +65,14 @@ describe("method registry contract (issue #382)", () => {
 
   it("fully-loaded resource: mounted == OpenAPI == registry", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter, plugins: [createImportPlugin()] });
+    const app = createApp({ adapter, plugins: [createImportPlugin()],
+      tenancy: { field: "tenantId", resolve: () => "parent",
+        hierarchy: { getSubsidiaryIds: () => ["sub-1"] } },
+    } as any);
     const methods: ResourceMethodName[] = [
       "list", "detail", "create", "update", "delete",
       "transition", "batch-create", "batch-update", "batch-delete", "batch-transition",
-      "aggregate", "import", "restore",
+      "aggregate", "import", "restore", "sync-downstream",
     ];
     const config = {
       import: { lookupBy: "title" },
@@ -102,6 +105,7 @@ describe("method registry contract (issue #382)", () => {
     expect(ops).not.toContain("POST /:id/transition");
     expect(ops).not.toContain("POST /batch-create");
     expect(ops).not.toContain("POST /batch-transition");
+    expect(ops).not.toContain("POST /sync-downstream");
   });
 
   it("transition methods without workflow mount nothing", async () => {
@@ -134,6 +138,8 @@ describe("method registry contract (issue #382)", () => {
     }
     // Conditional routes are not selectable via methods.
     expect(() => resolveResourceMethods(["events"])).toThrow(/Unknown resource method/);
+    // sync-downstream is selectable (opt-in), events/slug are not.
+    expect(resolveResourceMethods(["sync-downstream"]).has("sync-downstream")).toBe(true);
   });
 
   it("typed ResourceSchema operations match the registry (non-conditional)", () => {

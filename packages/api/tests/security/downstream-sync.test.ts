@@ -10,7 +10,7 @@ const schema = z.object({
 });
 
 describe("Downstream synchronization safety (issue #330)", () => {
-  it("refuses to sync to arbitrary targets without an authoritative subsidiary resolver", async () => {
+  it("fails startup when sync-downstream is selected without an authoritative subsidiary resolver", async () => {
     const { adapter } = await createTestDb();
     let tenant = "parent";
     const app = createApp({
@@ -23,17 +23,11 @@ describe("Downstream synchronization safety (issue #330)", () => {
         },
       },
     });
-    const resource = app.defineResource({ public: true, name: "categories",
+    expect(() => app.defineResource({ public: true, name: "categories",
       table: posts,
       validator: schema,
-    });
-    const res = await resource.request("/sync-downstream", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ targetTenantIds: ["victim-tenant"] }),
-    });
-    expect(res.status).toBe(403);
-    expect((await res.json()).error.code).toBe("DOWNSTREAM_SYNC_UNAUTHORIZED");
+      methods: ["sync-downstream"],
+    })).toThrow(/sync-downstream.*subsidiary resolver/s);
     const rows = await adapter.findMany(posts, { where: () => undefined });
     expect(rows.filter((r: any) => r.tenantId === "victim-tenant")).toHaveLength(0);
   });
@@ -55,6 +49,7 @@ describe("Downstream synchronization safety (issue #330)", () => {
     const resource = app.defineResource({ public: true, name: "categories",
       table: posts,
       validator: schema,
+      methods: ["list", "create", "update", "sync-downstream"],
     });
 
     const seedParent = await resource.request("/", {
@@ -125,6 +120,7 @@ describe("Downstream synchronization safety (issue #330)", () => {
     const resource = app.defineResource({ public: true, name: "categories",
       table: posts,
       validator: schema,
+      methods: ["create", "sync-downstream"],
       fields: {
         content: { read: false },
       },
@@ -165,6 +161,7 @@ describe("Downstream synchronization safety (issue #330)", () => {
     const resource = app.defineResource({ public: true, name: "categories",
       table: posts,
       validator: schema,
+      methods: ["list", "create", "update", "sync-downstream"],
     });
 
     const res = await resource.request("/sync-downstream", {

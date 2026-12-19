@@ -375,7 +375,11 @@ export interface ResourceTenancyConfig {
    */
   masterData?: boolean;
   /**
-   * Whether to allow parent tenants to push/sync records downstream to child subsidiaries.
+   * Veto for downstream sync. The route mounts only when
+   * `"sync-downstream"` is named in `methods` (hierarchy /
+   * inheritFromParent / masterData / `allowDownstreamSync: true` alone
+   * mount nothing); `false` additionally refuses startup when the
+   * method is selected.
    */
   allowDownstreamSync?: boolean;
 }
@@ -804,6 +808,32 @@ export type ResourceSchema<TSelect = any, TInsert = any> = {
       status: 200;
     };
   };
+  "/sync-downstream": {
+    $post: {
+      input: {
+        json: {
+          targetTenantIds: Array<string | number>;
+          recordIds?: Array<string | number>;
+          strategy?: "overwrite" | "skip" | "clone";
+          matchField?: string;
+        };
+        header?: {
+          "Idempotency-Key"?: string;
+          [key: string]: string | undefined;
+        };
+      };
+      output: {
+        success: true;
+        total: number;
+        created: number;
+        updated: number;
+        skipped: number;
+        targetTenantIds: Array<string | number>;
+      };
+      outputFormat: "json";
+      status: 200;
+    };
+  };
 };
 
 export type ResourceApp<
@@ -893,6 +923,15 @@ export interface ResourceImportForeignKeyConfig<TTable = any> {
   lookupField?: string;
   referenceKey?: string;
   targetField?: string;
+  /**
+   * Declare the FK target global (no tenant column), mirroring
+   * `OneConfig.tenancy`. Without it, under active tenancy the target
+   * must carry the tenant column and resolution is scoped to the
+   * caller's strict write tenant — another tenant's row never
+   * resolves, by name or by id. A matching `relations.one` entry with
+   * `tenancy: false` also declares the target global.
+   */
+  tenancy?: false;
 }
 
 export interface ResourceImportConfig<TTable = any> {

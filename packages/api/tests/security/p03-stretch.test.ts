@@ -45,6 +45,7 @@ describe("P0.3 stretch H9: sync-downstream projection/tenant", () => {
         content: z.string().optional(),
         price: z.number().optional(),
       }),
+      methods: ["sync-downstream"],
       ...extra,
     } as any);
     return { adapter, resource };

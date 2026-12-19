@@ -329,6 +329,7 @@ export function defineResourceRouter<
       if (path.endsWith("/transition")) return "transition";
       if (path.endsWith("/restore")) return "restore";
       if (path.endsWith("/import")) return "import";
+      if (path.endsWith("/sync-downstream")) return "sync-downstream";
       if (method === "DELETE") return "delete";
       if (method === "PATCH" || method === "PUT") return "update";
       return "create";
@@ -489,15 +490,33 @@ export function defineResourceRouter<
   // Realtime Resource Event Stream (SSE)
   mountRealtimeEvents(app, globalConfig, config, realtimeSubscription, methods);
 
-  // Hierarchical Multi-Company Master Data Synchronization (Issue #137)
-  const isSyncDownstreamEnabled =
-    Boolean(globalConfig?.tenancy?.hierarchy) ||
-    Boolean(
-      typeof config.tenancy === "object" &&
-      (config.tenancy.allowDownstreamSync !== false || config.tenancy.inheritFromParent || config.tenancy.masterData)
-    );
-
-  if (isSyncDownstreamEnabled) {
+  // Hierarchical Multi-Company Master Data Synchronization (Issue #137).
+  // Opt-in only: hierarchy / inheritFromParent / masterData /
+  // allowDownstreamSync: true alone mount nothing — this cross-tenant
+  // write surface exists only when "sync-downstream" is named in
+  // `methods`. allowDownstreamSync: false is a veto. Selecting the
+  // method without the prerequisites fails startup instead of mounting
+  // a route that can only refuse (or, worse, guess) at request time.
+  if (methods.has("sync-downstream")) {
+    const resourceTenancy = typeof config.tenancy === "object" ? config.tenancy : undefined;
+    if (resourceTenancy?.allowDownstreamSync === false) {
+      throw new Error(
+        `Resource '${config.name}' selects method 'sync-downstream' but sets tenancy.allowDownstreamSync: false. ` +
+        `Remove the method or the veto.`
+      );
+    }
+    if (!globalConfig?.tenancy || config.tenancy === false || resourceTenancy?.skip === true) {
+      throw new Error(
+        `Resource '${config.name}' selects method 'sync-downstream' but tenancy is disabled for it. ` +
+        `Downstream sync requires global tenancy and a tenanted resource.`
+      );
+    }
+    if (!globalConfig.tenancy.hierarchy?.getSubsidiaryIds) {
+      throw new Error(
+        `Resource '${config.name}' selects method 'sync-downstream' but no subsidiary resolver is configured. ` +
+        `Set tenancy.hierarchy.getSubsidiaryIds in createApp so sync targets are authoritative.`
+      );
+    }
     app.post("/sync-downstream", async (c) => syncDownstreamResource({
       config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess,
       resolveTenancyContext, writePipeline, versionControl,

@@ -77,7 +77,7 @@ When you define a resource, Honocube automatically generates the following Hono 
 - `DELETE /:id` - Delete a record (or soft-delete if configured).
 - `PUT /:id` - Documented alias of `PATCH /:id` (partial update), registered in the method registry until its removal.
 
-All other operations are explicit opt-ins via `methods` — batch, aggregate, and import routes never mount by default or from config presence alone.
+All other operations are explicit opt-ins via `methods` — batch, aggregate, import, and sync-downstream routes never mount by default or from config presence alone (a tenancy hierarchy, `masterData`/`inheritFromParent`, or `allowDownstreamSync: true` does not mount `POST /sync-downstream`; name `"sync-downstream"` in `methods`, with `allowDownstreamSync: false` as a veto).
 
 ## One write pipeline for every mutation
 

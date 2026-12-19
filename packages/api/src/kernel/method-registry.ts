@@ -18,7 +18,7 @@
  *                   later PR; until then it is registered here so the
  *                   surface stays honest.
  * - `conditional` — mounted by config/global state, not by `methods`
- *                   (realtime events, sync-downstream, slug routes). Their
+ *                   (realtime events, slug routes). Their
  *                   gating design is a pending decision; they are registered
  *                   as conditional/internal so the contract test can account
  *                   for them instead of pretending they do not exist.
@@ -59,11 +59,15 @@ export const RESOURCE_METHOD_REGISTRY = [
   { name: "aggregate", httpMethod: "GET", path: "/aggregate", gating: "opt-in", summary: "Query aggregations" },
   { name: "import", httpMethod: "POST", path: "/import", gating: "opt-in", requiresConfig: "import", summary: "Import rows (dryRun for preview)" },
   { name: "restore", httpMethod: "POST", path: "/:id/restore", gating: "opt-in", requiresConfig: "softDelete", summary: "Restore soft-deleted record" },
+  // Opt-in only: hierarchy/master-data config alone never mounts this
+  // cross-tenant write surface; selecting it without a subsidiary
+  // resolver (or with tenancy disabled / allowDownstreamSync: false)
+  // fails startup in kernel/resource.ts.
+  { name: "sync-downstream", httpMethod: "POST", path: "/sync-downstream", gating: "opt-in", summary: "Sync master data downstream" },
   // Conditional/internal: gating design pending (SSE consolidation, slug
-  // redesign, sync-downstream opt-in). Registered for contract honesty;
-  // these names are NOT accepted in `methods`.
+  // redesign). Registered for contract honesty; these names are NOT
+  // accepted in `methods`.
   { name: "events", httpMethod: "GET", path: "/events", gating: "conditional", summary: "Realtime event stream (SSE)" },
-  { name: "sync-downstream", httpMethod: "POST", path: "/sync-downstream", gating: "conditional", summary: "Sync master data downstream" },
   { name: "slug", httpMethod: "GET", path: "/:slugField/:value", gating: "conditional", summary: "Get record by slug field" },
 ] as const satisfies readonly ResourceMethodDefinition[];
 

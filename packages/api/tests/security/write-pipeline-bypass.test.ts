@@ -384,6 +384,7 @@ describe("shared write pipeline bypasses", () => {
     const resource = app.defineResource({
       public: true, name: "categories", table: posts,
       validator: z.object({ title: z.string(), slug: z.string().optional(), status: z.string().optional() }),
+      methods: ["sync-downstream"],
       softDelete: "deletedAt",
       versionControl: true,
       workflow,

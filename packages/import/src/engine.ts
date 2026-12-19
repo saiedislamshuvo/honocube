@@ -132,6 +132,14 @@ export interface ImportRequest {
           table: any;
           lookupField: string;
           referenceKey: string;
+          /**
+           * Declared global (`tenancy: false` on the explicit FK config
+           * or on the matching relations.one entry): the target has no
+           * tenant column and resolution is unscoped. Otherwise, under
+           * active tenancy, resolution is scoped to the strict write
+           * tenant.
+           */
+          global: boolean;
         }
         const fkRules: FKRule[] = [];
         if (config.import?.foreignKeys) {
@@ -139,12 +147,17 @@ export interface ImportRequest {
             if (def.table) {
               const targetCols = adapter.getColumns(def.table as any) as Record<string, any>;
               const lookupField = def.lookupField || (targetCols.name ? "name" : (targetCols.title ? "title" : (targetCols.slug ? "slug" : "id")));
+              const targetField = def.targetField || srcKey;
+              const matchingRelation = (config.relations?.one ?? []).find(
+                (rel: any) => rel.name === srcKey || rel.foreignKey === targetField
+              );
               fkRules.push({
                 sourceField: srcKey,
-                targetField: def.targetField || srcKey,
+                targetField,
                 table: def.table,
                 lookupField,
                 referenceKey: def.referenceKey || "id",
+                global: def.tenancy === false || matchingRelation?.tenancy === false,
               });
             }
           }
@@ -174,6 +187,7 @@ export interface ImportRequest {
                 table: rel.table,
                 lookupField,
                 referenceKey: rel.referenceKey || "id",
+                global: rel.tenancy === false,
               });
             }
           }
@@ -199,20 +213,77 @@ export interface ImportRequest {
             const valArray = Array.from(valuesToResolve);
             const targetCols = adapter.getColumns(rule.table as any) as any;
             const lCol = targetCols[rule.lookupField];
-            if (lCol) {
+            const valueForRow = (row: any) => {
+              const srcVal = row[rule.sourceField];
+              const tgtVal = row[rule.targetField];
+              return (srcVal !== undefined && srcVal !== null && srcVal !== "")
+                ? srcVal
+                : (rule.sourceField !== rule.targetField && tgtVal !== undefined && tgtVal !== null && (typeof tgtVal === "number" || (typeof tgtVal === "string" && tgtVal.trim() !== "")))
+                  ? tgtVal
+                  : undefined;
+            };
+            // Collapsed error (H10): never echo the probed value — the
+            // lookup may be probing another tenant's emails/names.
+            const failRow = (i: number) =>
+              rowFkErrors.set(i, `Foreign key resolution failed for '${rule.sourceField}'.`);
+
+            // Tenant scoping: a non-global target under active,
+            // non-bypassed tenancy resolves only inside the caller's
+            // strict write tenant(s) — never the hierarchy-expanded
+            // readable set, so a parent tenant's row cannot be linked
+            // from a subsidiary import. Bypass, no tenancy, and
+            // declared-global targets resolve exactly as before.
+            const scoped = !rule.global && tenancy?.isTenancyActive && !tenancy.isBypassed;
+            const writeTenants: any[] = scoped
+              ? (Array.isArray(tenancy.tenantVal) ? tenancy.tenantVal : [tenancy.tenantVal])
+                  .filter((v: any) => v !== undefined && v !== null && v !== "")
+              : [];
+            const tenantField = tenancy?.tenantField || "tenantId";
+
+            if (scoped && (!targetCols[tenantField] || writeTenants.length === 0)) {
+              // Fail closed: a tenanted target without the tenant
+              // column (or no resolvable write tenant) must not fall
+              // back to an unscoped lookup. Declare `tenancy: false`
+              // on the FK config / relation if the target is global.
+              for (let i = 0; i < body.length; i++) {
+                if (valueForRow(body[i]) !== undefined) failRow(i);
+              }
+            } else if (lCol) {
               const targetRecords = await adapter.findMany(rule.table, {
                 where: (tCols: any, ops: any) => {
                   const terms = valArray.flatMap((v) => [
                     ops.eq(tCols[rule.lookupField], v),
                     ops.eq(tCols[rule.referenceKey], v),
                   ]);
-                  return terms.length === 1 ? terms[0] : ops.or(...terms);
+                  const lookup = terms.length === 1 ? terms[0] : ops.or(...terms);
+                  if (!scoped) return lookup;
+                  const tenantPredicate = writeTenants.length === 1
+                    ? ops.eq(tCols[tenantField], writeTenants[0])
+                    : ops.inArray(tCols[tenantField], writeTenants);
+                  return ops.and(tenantPredicate, lookup);
                 },
               });
 
               const lookupMap = new Map<any, any>();
+              // Within scope, a key matching several distinct targets
+              // (duplicate names, or a name colliding with another
+              // row's reference) is ambiguous: it must fail collapsed
+              // instead of silently resolving to whichever row the map
+              // overwrote last. Unscoped resolution is unchanged.
+              const ambiguousKeys = new Set<string>();
+              const referenceByKey = new Map<string, string>();
               for (const tr of targetRecords) {
                 for (const key of [tr[rule.lookupField], tr[rule.referenceKey]]) {
+                  if (scoped && key !== undefined && key !== null) {
+                    const normalized = String(key);
+                    const reference = String(tr[rule.referenceKey]);
+                    const seen = referenceByKey.get(normalized);
+                    if (seen !== undefined && seen !== reference) {
+                      ambiguousKeys.add(normalized);
+                    } else {
+                      referenceByKey.set(normalized, reference);
+                    }
+                  }
                   lookupMap.set(key, tr[rule.referenceKey]);
                   lookupMap.set(String(key), tr[rule.referenceKey]);
                 }
@@ -220,26 +291,19 @@ export interface ImportRequest {
 
               for (let i = 0; i < body.length; i++) {
                 const row = body[i];
-                const srcVal = row[rule.sourceField];
-                const tgtVal = row[rule.targetField];
-
-                const valToLookup = (srcVal !== undefined && srcVal !== null && srcVal !== "")
-                  ? srcVal
-                  : (rule.sourceField !== rule.targetField && tgtVal !== undefined && tgtVal !== null && (typeof tgtVal === "number" || (typeof tgtVal === "string" && tgtVal.trim() !== "")))
-                    ? tgtVal
-                    : undefined;
+                const valToLookup = valueForRow(row);
 
                 if (valToLookup !== undefined) {
-                  const resolved = lookupMap.get(valToLookup) ?? lookupMap.get(String(valToLookup));
+                  const resolved = ambiguousKeys.has(String(valToLookup))
+                    ? undefined
+                    : lookupMap.get(valToLookup) ?? lookupMap.get(String(valToLookup));
                   if (resolved !== undefined) {
                     row[rule.targetField] = resolved;
                     if (rule.sourceField !== rule.targetField) {
                       delete row[rule.sourceField];
                     }
                   } else {
-                    // Collapsed error (H10): never echo the probed value — the
-                    // lookup may be probing another tenant's emails/names.
-                    rowFkErrors.set(i, `Foreign key resolution failed for '${rule.sourceField}'.`);
+                    failRow(i);
                   }
                 }
               }

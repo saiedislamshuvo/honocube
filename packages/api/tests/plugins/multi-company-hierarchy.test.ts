@@ -122,6 +122,7 @@ describe("Multi-Company Holding Hierarchy & Master Data Synchronization (Issue #
         title: z.string(),
         slug: z.string().optional(),
       }),
+      methods: ["list", "create", "sync-downstream"],
       tenancy: {
         allowDownstreamSync: true,
       },

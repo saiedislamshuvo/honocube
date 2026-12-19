@@ -128,6 +128,15 @@ keeps installing as one train.
 - Relevance-ranked search combined with cursor pagination is refused
   (`INVALID_SEARCH_CONFIG`) instead of silently paging wrong; use
   page/limit or a field sort for cursor pages.
+- **Rebuild full-text indexes on upgrade/config change:** existing
+  FTS5/tsvector/full-text indexes may still contain values from
+  fields that are now hidden or FLAC-denied — query-time filtering
+  does not purge them. Drop/recreate (or recompute + reindex) after
+  upgrading and after changing `search.fields`, `hidden`, or field
+  read rules, and audit external-content tables and sync triggers,
+  which keep copying whatever columns they declare. No automatic
+  rebuild helper ships; index DDL stays deployment-owned (see the
+  search docs).
 
 ### Breaking — API surface since 2.0.2
 
@@ -135,9 +144,10 @@ keeps installing as one train.
   `authorize` policy denies every operation unless `public: true`;
   docs answer 403 without `docs.authorize` or `docs.public: true`.
 - **Explicit methods:** `list/detail/create/update/delete` mount by
-  default; `aggregate`, batch family, `transition`, `import`, and
-  `restore` mount only when named in `methods` — config presence
-  alone mounts nothing, and unknown method names throw.
+  default; `aggregate`, batch family, `transition`, `import`,
+  `restore`, and `sync-downstream` mount only when named in
+  `methods` — config presence alone mounts nothing, and unknown
+  method names throw.
 - Removed: `toggle`, the `/stats` alias (use `/aggregate`), the import
   template route and import jobs. Added: workflow
   `POST /:id/transition`, batch-create/update/delete/transition,
@@ -184,6 +194,10 @@ keeps installing as one train.
 6. Clients: SSE consumers refetch by id; OCC error handlers stop
    reading `currentRecord`; webhook receivers on http/private hosts
    need the operator opt-ins.
+7. Name `"sync-downstream"` in `methods` where downstream sync is
+   wanted (and grant the `sync-downstream` action alongside
+   `create`/`update`); declare global import FK targets with
+   `tenancy: false`; rebuild full-text indexes (see search above).
 
 Honest limits: live MySQL/PostgreSQL/D1 conformance is not claimed by
 this section — verification is SQLite/libSQL plus mocked driver

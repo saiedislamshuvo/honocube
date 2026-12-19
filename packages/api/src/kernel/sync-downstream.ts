@@ -19,6 +19,16 @@ const MAX_SYNC_UNITS = 1000;
  * their mask value), and workflow status, version and soft-delete
  * state are never copied. The payload tenant is always the validated
  * subsidiary target, never the source tenant.
+ *
+ * Authorization is three-layered: the dedicated `sync-downstream`
+ * action (roles/permissions/authorize), `create` + `update` access up
+ * front (units may do either), and — before any write — every target
+ * individually through the same checkAccess/authorize path: a create
+ * candidate stamped with the target tenant, the merged candidate for
+ * an overwrite, and the existing row for a skip. Any denial fails the
+ * whole request with nothing written, so a policy that only allows
+ * writing some subsidiaries (or some rows) cannot be bypassed by
+ * syncing from a tenant the caller does control.
  */
 export async function syncDownstreamResource(deps: any, c: any) {
   const { config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess,
@@ -27,9 +37,10 @@ export async function syncDownstreamResource(deps: any, c: any) {
   const adapter = getAdapter(c);
   const appContext = await getContext(c);
   await checkRateLimit(c, appContext);
-  // Units may create in the subsidiary as well as update existing rows,
-  // so both operations are authorized up front (H9) — previously only
-  // "update" was checked even when every unit created.
+  // Dedicated action first, then both write operations: units may
+  // create in the subsidiary as well as update existing rows (H9).
+  // Per-target candidates are authorized again below, before writes.
+  await checkAccess(appContext, "sync-downstream");
   await checkAccess(appContext, "update");
   await checkAccess(appContext, "create");
 
@@ -156,6 +167,10 @@ export async function syncDownstreamResource(deps: any, c: any) {
     ) ?? "id";
   }
   const units: any[] = [];
+  // Every target's authorization, collected while planning and run in
+  // full before the write pipeline: a denial anywhere fails the whole
+  // request with nothing written.
+  const targetAuthorizations: Array<{ action: string; record: any }> = [];
   let skippedCount = 0;
 
   for (const targetId of targetTenantIds) {
@@ -180,6 +195,11 @@ export async function syncDownstreamResource(deps: any, c: any) {
         });
       }
       if (existing && strategy === "skip") {
+        // The existing subsidiary row is authorized as a sync target
+        // even though nothing is written: a caller with no rights over
+        // that row gets the same generic denial as any other target,
+        // and the row itself never appears in the response.
+        targetAuthorizations.push({ action: "sync-downstream", record: existing });
         skippedCount++;
         continue;
       }
@@ -198,28 +218,47 @@ export async function syncDownstreamResource(deps: any, c: any) {
       payload[tenancy.tenantField] = targetId;
 
       if (existing && strategy === "overwrite") {
+        // Authorize the merged candidate (existing row as the sync
+        // would leave it), not just the source row.
+        targetAuthorizations.push({
+          action: "update",
+          record: { ...existing, ...payload },
+        });
         units.push({
           kind: "update",
           source: "sync",
-          authorize: false, // source row authorized above
+          authorize: false, // per-target candidate authorized below
           skipValidator: true, // already-validated master data
           tenantOverride: targetId,
           id: existing.id,
           existing,
           data: payload,
           predicate: ops.and(ops.eq(cols.id, existing.id), ops.eq(tenantCol, targetId)),
+          // Bind the version the candidate was authorized against, so
+          // a concurrent subsidiary edit conflicts instead of being
+          // silently overwritten.
+          ...(versionControl
+            ? { expectedVersion: existing[versionControl.field] }
+            : {}),
         });
       } else {
+        // Authorize the create candidate stamped with the target
+        // tenant — the row as it would exist in the subsidiary.
+        targetAuthorizations.push({ action: "create", record: { ...payload } });
         units.push({
           kind: "create",
           source: "sync",
-          authorize: false,
+          authorize: false, // per-target candidate authorized below
           skipValidator: true,
           tenantOverride: targetId,
           data: payload,
         });
       }
     }
+  }
+
+  for (const { action, record } of targetAuthorizations) {
+    await checkAccess(appContext, action, record);
   }
 
   const { written } = await writePipeline.executeWrites(

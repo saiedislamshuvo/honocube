@@ -765,10 +765,73 @@ export function generateOpenApiSpec(
       };
     }
 
+    // 14. POST /resource/sync-downstream (opt-in cross-tenant sync)
+    if (enabledOperations(allowedMethods, config).some((op) => op.name === "sync-downstream")) {
+      const sPath = `${basePath}/sync-downstream`;
+      paths[sPath] = paths[sPath] || {};
+      paths[sPath].post = {
+        summary: `Sync ${resourceName} master data to subsidiary tenants`,
+        tags: [tag],
+        parameters: idempotencyHeaderParam,
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: {
+                  targetTenantIds: {
+                    type: "array",
+                    items: { type: ["string", "integer"] },
+                    description: "Subsidiary tenants to sync to (validated against the hierarchy resolver)",
+                  },
+                  recordIds: {
+                    type: "array",
+                    items: { type: ["string", "integer"] },
+                    description: "Source records to sync; omitted syncs every source-tenant record",
+                  },
+                  strategy: { type: "string", enum: ["overwrite", "skip", "clone"], default: "overwrite" },
+                  matchField: {
+                    type: "string",
+                    description: "Visible business column matching source to subsidiary rows",
+                  },
+                },
+                required: ["targetTenantIds"],
+                additionalProperties: false,
+              },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: "Sync counts per strategy outcome",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    success: { type: "boolean", example: true },
+                    total: { type: "integer" },
+                    created: { type: "integer" },
+                    updated: { type: "integer" },
+                    skipped: { type: "integer" },
+                    targetTenantIds: { type: "array", items: { type: ["string", "integer"] } },
+                  },
+                  required: ["success", "total", "created", "updated", "skipped", "targetTenantIds"],
+                },
+              },
+            },
+          },
+          400: { description: "Invalid target list, strategy, or matchField" },
+          403: { description: "Sync, create, or update access denied, or a target is not a subsidiary" },
+        },
+      };
+    }
+
     // Remaining registry operations (aliases + opt-ins without a detailed
     // builder above) are generated from the registry so the spec can never
     // omit a mounted route or advertise an unmounted one (issue #382).
-    const detailed = new Set(["list", "create", "detail", "update", "delete", "aggregate", "batch-update", "batch-delete", "transition", "batch-create", "batch-transition", "import", "restore"]);
+    const detailed = new Set(["list", "create", "detail", "update", "delete", "aggregate", "batch-update", "batch-delete", "transition", "batch-create", "batch-transition", "import", "restore", "sync-downstream"]);
     for (const op of enabledOperations(allowedMethods, config)) {
       if (detailed.has(op.name)) continue;
       const opPath = op.path === "/" ? basePath : `${basePath}${openApiPathFor(op)}`;

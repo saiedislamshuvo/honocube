@@ -75,10 +75,19 @@ keeps installing as one train.
 - **Sync-downstream** copies through the system projector: hidden
   fields never cross tenants and FLAC-restricted fields are dropped
   (never copied as their mask). `matchField` must name a visible
-  business column (hidden/FLAC/tenant/system fields → 400), sync
-  requires both `create` and `update` access, and one request is
-  bounded (≤100 target tenants, ≤1000 records, ≤1000 record×tenant
-  units).
+  business column (hidden/FLAC/tenant/system fields → 400), and one
+  request is bounded (≤100 target tenants, ≤1000 records, ≤1000
+  record×tenant units). The route is **opt-in only**: it mounts only
+  when `"sync-downstream"` is named in `methods` — hierarchy,
+  `masterData`/`inheritFromParent`, or `allowDownstreamSync: true`
+  alone mount nothing, `allowDownstreamSync: false` vetoes it, and
+  selecting it without a subsidiary resolver or with tenancy disabled
+  fails startup. Authorization is the dedicated `sync-downstream`
+  action plus `create`/`update`, and every target is authorized
+  before any write (create candidate stamped with the target tenant,
+  merged overwrite candidate, existing row on skip; overwrite binds
+  `expectedVersion` under version control) — any denial fails the
+  whole request with nothing written.
 - **Response cache:** list/aggregate keys include a caller policy
   fingerprint (roles, FLAC denials, permission outcomes), so a role
   change misses entries cached under the old policy; caching is
@@ -89,7 +98,14 @@ keeps installing as one train.
   projected for the caller and the import event payload for the
   system audience. Matched-but-not-writable rows (other tenant, out
   of scope, trashed) collapse into the mode's ordinary match error;
-  FK errors no longer echo the probed value.
+  FK errors no longer echo the probed value. **FK resolution is
+  tenant-scoped:** under active tenancy a non-global target resolves
+  only inside the caller's strict write tenant (by name or id;
+  duplicates within scope are ambiguous and fail collapsed, and a
+  target without the tenant column fails closed). Declare
+  `tenancy: false` on `import.foreignKeys` (new) or the matching
+  `relations.one` entry for genuinely global targets; bypassed or
+  absent tenancy is unchanged.
 - Batch-delete/batch-transition row-authorize failures answer 404
   like missing ids (no 403 existence oracle), matching batch-update.
 - `@honocube/core` conflict extraction is versions-only: a legacy
@@ -150,6 +166,15 @@ keeps installing as one train.
 - Relevance-ranked search combined with cursor pagination is refused
   (`INVALID_SEARCH_CONFIG`) instead of silently paging wrong; use
   page/limit or a field sort for cursor pages.
+- **Rebuild full-text indexes on upgrade/config change:** existing
+  FTS5/tsvector/full-text indexes may still contain values from
+  fields that are now hidden or FLAC-denied — query-time filtering
+  does not purge them. Drop/recreate (or recompute + reindex) after
+  upgrading and after changing `search.fields`, `hidden`, or field
+  read rules, and audit external-content tables and sync triggers,
+  which keep copying whatever columns they declare. No automatic
+  rebuild helper ships; index DDL stays deployment-owned (see the
+  search docs).
 
 ### Breaking — API surface since 2.0.2
 
@@ -157,9 +182,10 @@ keeps installing as one train.
   `authorize` policy denies every operation unless `public: true`;
   docs answer 403 without `docs.authorize` or `docs.public: true`.
 - **Explicit methods:** `list/detail/create/update/delete` mount by
-  default; `aggregate`, batch family, `transition`, `import`, and
-  `restore` mount only when named in `methods` — config presence
-  alone mounts nothing, and unknown method names throw.
+  default; `aggregate`, batch family, `transition`, `import`,
+  `restore`, and `sync-downstream` mount only when named in
+  `methods` — config presence alone mounts nothing, and unknown
+  method names throw.
 - Removed: `toggle`, the `/stats` alias (use `/aggregate`), the import
   template route and import jobs. Added: workflow
   `POST /:id/transition`, batch-create/update/delete/transition,
@@ -206,6 +232,10 @@ keeps installing as one train.
 6. Clients: SSE consumers refetch by id; OCC error handlers stop
    reading `currentRecord`; webhook receivers on http/private hosts
    need the operator opt-ins.
+7. Name `"sync-downstream"` in `methods` where downstream sync is
+   wanted (and grant the `sync-downstream` action alongside
+   `create`/`update`); declare global import FK targets with
+   `tenancy: false`; rebuild full-text indexes (see search above).
 
 Honest limits: live MySQL/PostgreSQL/D1 conformance is not claimed by
 this section — verification is SQLite/libSQL plus mocked driver

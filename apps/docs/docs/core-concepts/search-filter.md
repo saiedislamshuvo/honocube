@@ -120,4 +120,48 @@ the endpoint would answer with every row.
 A `limit` **above** the maximum is not an error — it is capped at `maxLimit` (100 by default),
 which is what protects the database from oversized queries.
 
+## Rebuilding full-text indexes after upgrades or config changes
+
+:::warning
+Query-time filtering does not purge an existing index. If an FTS5
+virtual table, a precomputed PostgreSQL `tsvector` column, or a MySQL
+full-text index was built while a field was searchable — or before an
+upgrade that tightened which fields a caller may search — the index
+can still contain values from fields that are now hidden or
+FLAC-denied for some callers. Honocube restricts matching to the
+columns the caller may search, but the denied terms remain in the
+index itself (visible to anyone with database access, and a leak risk
+if the index is ever queried without that restriction).
+:::
+
+**Rebuild the index** after upgrading Honocube and after any change to
+`search.fields`, `hidden`, or field read rules:
+
+- **SQLite/D1 FTS5:** drop and recreate the virtual table with only the
+  currently searchable columns, then repopulate it from the source
+  table (for an external-content table, `INSERT INTO <fts>(<fts>)
+  VALUES('rebuild')` re-reads the content table — but only after the
+  virtual table definition itself no longer declares the denied
+  columns).
+- **PostgreSQL tsvector:** recompute the stored `search_vector` for
+  every row from the currently searchable fields and `REINDEX` the GIN
+  index.
+- **MySQL full-text:** drop and recreate the `FULLTEXT` index over the
+  currently searchable columns.
+
+Caveats for externally managed sync:
+
+- With `virtualTable.sync: "triggers"` (or your own triggers/jobs
+  maintaining a tsvector column), Honocube cannot see or fix what the
+  triggers write. Audit the trigger definitions whenever searchable
+  fields or field permissions change — a trigger that still copies a
+  denied column re-populates the index on the next write, undoing a
+  rebuild.
+- External-content FTS5 tables store no copy of the text but index
+  whatever columns they declare; removing a column from
+  `search.fields` does not remove it from the virtual table.
+- There is deliberately no automatic rebuild helper: index DDL is
+  deployment-owned schema, so the rebuild belongs in your migration,
+  next to the config change that requires it.
+
 Next, learn how to [Assemble your API](./api-gateway.md).
