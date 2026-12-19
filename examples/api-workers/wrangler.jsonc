@@ -1,0 +1,19 @@
+{
+  // Cloudflare Workers + D1 starter. Replace database_id after
+  // `wrangler d1 create honocube-example`, and set the API key with
+  // `wrangler secret put API_KEY` (never commit it here).
+  // wrangler is NOT a dependency of this monorepo example — install
+  // it in your own project: npm install -D wrangler
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "honocube-api-workers",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-19",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "honocube-example",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

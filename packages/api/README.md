@@ -175,6 +175,9 @@ As of v2.0.0, `@honocube/api` declares Hono, Zod, and Drizzle ORM as **peer depe
 ## Documentation
 
 For guides, concepts, and recipes, visit [honocube.com](https://honocube.com) or explore [`apps/docs`](https://github.com/saiedislamshuvo/honocube/tree/main/apps/docs).
+Deployable starters: [`examples/api-workers`](https://github.com/saiedislamshuvo/honocube/tree/main/examples/api-workers)
+(Cloudflare Workers + D1) and [`examples/api-node`](https://github.com/saiedislamshuvo/honocube/tree/main/examples/api-node)
+(Node/VPS) — API-key auth, guarded docs, migrations, tests.
 
 ---
 

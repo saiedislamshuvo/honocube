@@ -1,0 +1,13 @@
+# Caddy reverse proxy for the Honocube Node API example.
+# Caddy terminates TLS (automatic HTTPS) and overwrites
+# x-forwarded-* headers, which is what makes TRUST_PROXY=true
+# safe in the app's environment. Replace the domain.
+api.example.com {
+	reverse_proxy 127.0.0.1:3000
+
+	# Request logs to stdout/journal; rotate via your log pipeline.
+	log {
+		output stdout
+		format json
+	}
+}

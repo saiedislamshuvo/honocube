@@ -36,3 +36,11 @@ yarn-error.log*
 # Misc
 .DS_Store
 *.pem
+
+# Examples / local deployment state
+.wrangler/
+.dev.vars
+*.db
+*.db-journal
+*.db-wal
+*.db-shm

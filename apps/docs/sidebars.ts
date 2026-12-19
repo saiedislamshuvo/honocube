@@ -57,6 +57,8 @@ const sidebars: SidebarsConfig = {
         'guides/packages',
         'guides/writing-plugins',
         'guides/backup-ops',
+        'guides/deploy-cloudflare-workers-d1',
+        'guides/deploy-vps-node',
         'guides/validation-errors',
         'guides/llm-integration',
       ],

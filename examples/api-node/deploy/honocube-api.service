@@ -1,0 +1,28 @@
+# systemd unit for the Honocube Node API example.
+# Install:
+#   sudo cp deploy/honocube-api.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now honocube-api
+# Adjust User/WorkingDirectory/paths to your deployment.
+[Unit]
+Description=Honocube API (Node example)
+After=network.target
+
+[Service]
+Type=simple
+User=honocube
+WorkingDirectory=/opt/honocube-api
+# API_KEY, DATABASE_URL, PORT, HONOCUBE_RUNTIME, TRUST_PROXY
+# (see .env.example). Keep this file root-owned, mode 600.
+EnvironmentFile=/etc/honocube-api.env
+ExecStart=/usr/bin/node dist/index.js
+Restart=on-failure
+RestartSec=5
+# Hardening basics; widen only if your deployment needs it.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/honocube-api/data
+
+[Install]
+WantedBy=multi-user.target

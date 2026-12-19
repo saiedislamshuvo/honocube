@@ -1,0 +1,26 @@
+{
+  "dependencies": {
+    "@honocube/api": "*",
+    "drizzle-orm": "^0.45.2",
+    "hono": "^4.0.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@libsql/client": "^0.18.0",
+    "typescript": "6.0.3",
+    "vitest": "^5.0.5",
+    "@types/node": "^22.13.9"
+  },
+  "name": "@honocube/example-api-workers",
+  "private": true,
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "db:migrate:local": "wrangler d1 migrations apply honocube-example --local",
+    "db:migrate:remote": "wrangler d1 migrations apply honocube-example --remote",
+    "deploy:workers": "wrangler deploy",
+    "dev:workers": "wrangler dev",
+    "test": "vitest run"
+  },
+  "type": "module",
+  "version": "0.0.0"
+}

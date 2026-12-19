@@ -172,3 +172,8 @@ src/
 ```
 
 Next, [define your first resource](../core-concepts/resources.md).
+Deploying for real? Start from the runnable examples —
+[Cloudflare Workers + D1](../guides/deploy-cloudflare-workers-d1.md)
+or [VPS with Node](../guides/deploy-vps-node.md) — which wire
+API-key auth, guarded docs, migrations and idempotency the
+deployable way (no `public: true`).

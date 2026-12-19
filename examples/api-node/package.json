@@ -1,0 +1,26 @@
+{
+  "dependencies": {
+    "@honocube/api": "*",
+    "@libsql/client": "^0.18.0",
+    "drizzle-orm": "^0.45.2",
+    "hono": "^4.0.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.9",
+    "typescript": "6.0.3",
+    "vitest": "^5.0.5"
+  },
+  "name": "@honocube/example-api-node",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check-types": "tsc --noEmit",
+    "dev:node": "yarn build && node dist/index.js",
+    "migrate": "yarn build && node dist/migrate.js",
+    "start": "node dist/index.js",
+    "test": "vitest run"
+  },
+  "type": "module",
+  "version": "0.0.0"
+}
