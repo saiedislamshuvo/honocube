@@ -89,6 +89,20 @@ Docs snippets for the quickstart, installation, and multi-tenancy guide
 are extracted and executed by `packages/api/tests/docs/quickstart.test.ts`;
 if you edit those snippets, that suite is the contract.
 
+`@honocube/api` carries a coverage floor over all of `packages/api/src`
+(vitest v8; thresholds in `packages/api/vitest.config.ts`, set just
+below the measured level — raise them as coverage rises, never lower
+them to make a change pass):
+
+```bash
+yarn workspace @honocube/api test:coverage
+```
+
+The report lands in `packages/api/coverage/` (gitignored). New code in
+risk areas — auth, tenancy, CAS/atomicity, search, schema factories,
+adapters — needs behaviour tests (assert outcomes and error codes,
+not snapshots); `packages/api/tests/risk-targets/` is the pattern.
+
 ### 5. Commit
 
 Use `type(scope): summary`, matching the existing history:

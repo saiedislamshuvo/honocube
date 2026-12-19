@@ -40,15 +40,20 @@ export function sanitizeFts5Query(query: string): string {
     } else if (match[2] !== undefined) {
       // Unquoted term: clean up punctuation and handle operators / prefixes
       let term = match[2];
-      const hasTrailingAsterisk = term.endsWith("*");
       term = term.replace(/[^\p{L}\p{N}_-]/gu, "");
       if (!term) continue;
 
-      const upper = term.toUpperCase();
-      if (upper === "AND" || upper === "OR" || upper === "NOT" || upper === "NEAR") {
-        tokens.push(`"${term}"`);
-      } else {
-        tokens.push(hasTrailingAsterisk ? `${term}*` : `${term}*`);
+      // A hyphen inside a bareword is FTS5 column-filter syntax
+      // (`well-known*` parses as column `well`, `-x*` is a syntax
+      // error), so hyphenated terms split into their parts.
+      for (const part of term.split("-")) {
+        if (!part) continue;
+        const upper = part.toUpperCase();
+        if (upper === "AND" || upper === "OR" || upper === "NOT" || upper === "NEAR") {
+          tokens.push(`"${part}"`);
+        } else {
+          tokens.push(`${part}*`);
+        }
       }
     }
   }

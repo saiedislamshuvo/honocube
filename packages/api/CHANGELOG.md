@@ -16,6 +16,19 @@ Nothing here is published. Internal dependency ranges and package
 versions are intentionally untouched until that gate, so the workspace
 keeps installing as one train.
 
+### Coverage floor and risk-target tests
+
+- **FTS5 sanitize:** hyphenated search terms (`well-known`, `-x`) no
+  longer produce invalid FTS5 syntax (a hyphen in a bareword is
+  column-filter syntax); terms split into their parts.
+- Removed dead `events/visibility` duplicates
+  (`matchesTenantFilter`/`matchesRealtimeFilter`/`toIdsOnlyEvent`,
+  unexported and uncalled); tenant/type visibility lives only in the
+  event bus, ids-only construction only in the publisher.
+- `@honocube/api` now carries a vitest v8 coverage floor (all of
+  `src/**`, thresholds in `packages/api/vitest.config.ts`); run it
+  with `yarn workspace @honocube/api test:coverage`.
+
 ### Dialect correctness (PostgreSQL / MySQL / SQLite conformance)
 
 - **Column-aware timestamp stamping:** create/update/soft-delete/
