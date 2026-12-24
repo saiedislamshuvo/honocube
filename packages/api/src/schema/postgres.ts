@@ -44,7 +44,6 @@ import {
   type NamingCounterOptions,
 } from "./naming-counter.js";
 import { assertSqlIdentifier } from "@honocube/contracts";
-import { errorChainMatches } from "../utils/errors.js";
 import { sql } from "drizzle-orm";
 
 export function declarePostgresWriteGuardTable(name = "honocube_write_guard") {

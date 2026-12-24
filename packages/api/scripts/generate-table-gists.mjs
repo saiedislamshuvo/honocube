@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* global process, console */
 /**
  * Regenerates the docs kernel-table gists partial from the schema
  * factories (table-ports Phase 0). Gists are derived in

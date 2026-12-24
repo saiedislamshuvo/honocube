@@ -32,7 +32,6 @@
  * then call the seed helper below (or run the equivalent upsert).
  */
 import { sqliteTable, text, integer, primaryKey, check, index } from "drizzle-orm/sqlite-core";
-import { errorChainMatches } from "../utils/errors.js";
 import { sql } from "drizzle-orm";
 import {
   createSqlIdempotencyStorage,
