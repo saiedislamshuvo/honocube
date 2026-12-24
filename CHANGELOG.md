@@ -16,6 +16,25 @@ Nothing here is published. Internal dependency ranges and package
 versions are intentionally untouched until that gate, so the workspace
 keeps installing as one train.
 
+### Background jobs (`@honocube/jobs`)
+
+- **New package `@honocube/jobs`** plus job contracts in
+  `@honocube/contracts` (`defineJob`, `enqueue` options, versioned
+  envelope, handler registry, pluggable `QueueAdapter`). Jobs are
+  registered in code, once, the same for all tenants; no admin UI, no
+  kernel-owned tables, no vendor SDK in the kernel.
+- **Reference adapters**: Cloudflare Queues (producer adapter +
+  `queue` consumer handler, structural typing, `send`/`sendBatch`,
+  `delaySeconds`) and an in-memory adapter for dev/tests (injectable
+  clock/scheduler, delay + retry, enqueue idempotency dedupe,
+  dead-letter capture). Redis/Kafka/etc. are a developer-implemented
+  `QueueAdapter` — see the background-jobs guide.
+- **Tenant context propagates in the envelope and fails closed**
+  (required by default; explicit `tenant: "none"` system jobs and
+  single-tenant opt-in). Delivery is at-least-once on every transport;
+  retry/backoff, non-retryable errors, dead-letter reasons and
+  idempotency-key dedupe semantics are documented in the guide.
+
 ### Examples and deploy guides
 
 - **Deployable API starters** in `examples/`: `api-workers`

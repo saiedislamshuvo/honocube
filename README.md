@@ -25,7 +25,7 @@ This monorepo is managed by [Turborepo](https://turbo.build/) and [Yarn Workspac
 - **`packages/app`**: `@honocube/app` — turnkey admin/workspace UI built on core + ui.
 - **`packages/ui`**: `@honocube/ui` — shadcn/ui presentation primitives; `packages/ui-extras` adds charts/barcode/QR, `packages/pack-erp` is an ERP domain pack built on core + ui.
 - **`packages/cli`**: `@honocube/cli` — `honocube generate <plugin>` emits a plugin package's checked-in schema DDL into your migrations.
-- **Plugin packages**: `audit`, `webhooks`, `automation`, `notifications`, `email`, `media`, `custom-fields`, `currency`, `domains`, `import` — opt-in, port-first; each has its own README. Access is fail-closed and tenant-scoped by default (currency is explicitly platform-global).
+- **Plugin packages**: `audit`, `webhooks`, `automation`, `notifications`, `email`, `media`, `custom-fields`, `currency`, `domains`, `import`, `jobs` — opt-in, port-first; each has its own README. Access is fail-closed and tenant-scoped by default (currency is explicitly platform-global; `jobs` mounts no routes/UI and owns no tables — jobs are registered in code, the same for all tenants, over a pluggable `QueueAdapter`).
 - **`packages/eslint-config`**: Shared ESLint configurations.
 - **`packages/typescript-config`**: Shared TypeScript configurations.
 
