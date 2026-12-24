@@ -1,4 +1,4 @@
-{/* Generated from the schema factories by packages/api/scripts/generate-table-gists.mjs — do not edit by hand. */}
+{/* Generated from the schema factories — do not edit by hand. Regenerate with the owning package's scripts/generate-table-gists.mjs. */}
 
 ### honocube_idempotency
 

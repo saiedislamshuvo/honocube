@@ -57,6 +57,7 @@ interface ColumnInfo {
   columnType: string;
   textType?: string;
   length?: number;
+  withTimezone?: boolean;
   notNull: boolean;
   primary: boolean;
   default: unknown;
@@ -92,9 +93,11 @@ function sqlType(dialect: TableDialect, column: ColumnInfo): string {
         case "PgBigInt53":
         case "PgBigInt64": return "bigint";
         case "PgBoolean": return "boolean";
-        case "PgTimestamp": return "timestamp";
-        case "PgJSONB": return "jsonb";
-        case "PgJSON": return "json";
+        case "PgTimestamp":
+        case "PgTimestampString":
+          return column.withTimezone ? "timestamptz" : "timestamp";
+        case "PgJsonb": return "jsonb";
+        case "PgJson": return "json";
         default: return fail();
       }
     case "mysql":
@@ -105,15 +108,20 @@ function sqlType(dialect: TableDialect, column: ColumnInfo): string {
         case "MySqlBigInt53":
         case "MySqlBigInt64": return "bigint";
         case "MySqlBoolean": return "boolean";
-        case "MySqlTimestamp": return "timestamp";
-        case "MySqlDateTime": return "datetime";
+        case "MySqlTimestamp":
+        case "MySqlTimestampString": return "timestamp";
+        case "MySqlDateTime":
+        case "MySqlDateTimeString": return "datetime";
         case "MySqlJson": return "json";
         default: return fail();
       }
     case "sqlite":
       switch (column.columnType) {
         case "SQLiteText": return "text";
+        case "SQLiteTextJson": return "text";
         case "SQLiteInteger": return "integer";
+        case "SQLiteBoolean": return "integer";
+        case "SQLiteTimestamp": return "integer";
         case "SQLiteReal": return "real";
         case "SQLiteBlob": return "blob";
         default: return fail();
@@ -138,9 +146,16 @@ function tsBuilder(dialect: TableDialect, column: ColumnInfo): string {
         case "PgBigInt53": return `bigint(${name}, { mode: "number" })`;
         case "PgBigInt64": return `bigint(${name}, { mode: "bigint" })`;
         case "PgBoolean": return `boolean(${name})`;
-        case "PgTimestamp": return `timestamp(${name})`;
-        case "PgJSONB": return `jsonb(${name})`;
-        case "PgJSON": return `json(${name})`;
+        case "PgTimestamp":
+          return column.withTimezone
+            ? `timestamp(${name}, { withTimezone: true })`
+            : `timestamp(${name})`;
+        case "PgTimestampString":
+          return column.withTimezone
+            ? `timestamp(${name}, { withTimezone: true, mode: "string" })`
+            : `timestamp(${name}, { mode: "string" })`;
+        case "PgJsonb": return `jsonb(${name})`;
+        case "PgJson": return `json(${name})`;
         default: return fail();
       }
     case "mysql":
@@ -152,14 +167,19 @@ function tsBuilder(dialect: TableDialect, column: ColumnInfo): string {
         case "MySqlBigInt64": return `bigint(${name}, { mode: "bigint" })`;
         case "MySqlBoolean": return `boolean(${name})`;
         case "MySqlTimestamp": return `timestamp(${name})`;
+        case "MySqlTimestampString": return `timestamp(${name}, { mode: "string" })`;
         case "MySqlDateTime": return `datetime(${name})`;
+        case "MySqlDateTimeString": return `datetime(${name}, { mode: "string" })`;
         case "MySqlJson": return `json(${name})`;
         default: return fail();
       }
     case "sqlite":
       switch (column.columnType) {
         case "SQLiteText": return `text(${name})`;
+        case "SQLiteTextJson": return `text(${name}, { mode: "json" })`;
         case "SQLiteInteger": return `integer(${name})`;
+        case "SQLiteBoolean": return `integer(${name}, { mode: "boolean" })`;
+        case "SQLiteTimestamp": return `integer(${name}, { mode: "timestamp" })`;
         case "SQLiteReal": return `real(${name})`;
         case "SQLiteBlob": return `blob(${name})`;
         default: return fail();
@@ -258,6 +278,7 @@ export function deriveTableGist(
     columnType: column.columnType,
     textType: column.textType,
     length: column.length,
+    withTimezone: column.withTimezone,
     notNull: Boolean(column.notNull),
     primary: Boolean(column.primary),
     default: column.default,
@@ -272,11 +293,26 @@ export function deriveTableGist(
       ? columns.filter((c) => c.primary).map((c) => c.name)
       : [];
   const checks: Array<{ name: string; value: any }> = config.checks ?? [];
-  const indexes: Array<{ name: string; columns: string[] }> = (
+  const indexes: Array<{ name: string; columns: string[]; unique: boolean }> = (
     config.indexes ?? []
-  ).map((index: any) => ({
-    name: index.config.name,
-    columns: index.config.columns.map((c: any) => c.name),
+  ).map((index: any) => {
+    const columns = index.config.columns.map((c: any) => {
+      if (typeof c?.name !== "string") {
+        throw new Error(
+          `Cannot derive a gist for index "${index.config.name}": ` +
+            `expression indexes are not supported. Keep factory indexes ` +
+            `to plain columns so the gist stays faithful.`
+        );
+      }
+      return c.name;
+    });
+    return { name: index.config.name, columns, unique: Boolean(index.config.unique) };
+  });
+  const uniqueConstraints: Array<{ name: string; columns: string[] }> = (
+    config.uniqueConstraints ?? []
+  ).map((constraint: any) => ({
+    name: constraint.name,
+    columns: constraint.columns.map((c: any) => c.name),
   }));
 
   // --- SQL ---
@@ -300,11 +336,16 @@ export function deriveTableGist(
       `  CONSTRAINT ${quote(dialect, check.name)} CHECK (${renderCheckSql(dialect, check.value, "sql", propertyByName)})`
     );
   }
+  for (const constraint of uniqueConstraints) {
+    lines.push(
+      `  CONSTRAINT ${quote(dialect, constraint.name)} UNIQUE (${constraint.columns.map((name) => quote(dialect, name)).join(", ")})`
+    );
+  }
   let sqlText =
     `CREATE TABLE ${quote(dialect, tableName)} (\n${lines.join(",\n")}\n);`;
   for (const index of indexes) {
     sqlText +=
-      `\nCREATE INDEX ${quote(dialect, index.name)} ON ${quote(dialect, tableName)} ` +
+      `\nCREATE ${index.unique ? "UNIQUE " : ""}INDEX ${quote(dialect, index.name)} ON ${quote(dialect, tableName)} ` +
       `(${index.columns.map((name) => quote(dialect, name)).join(", ")});`;
   }
 
@@ -336,10 +377,17 @@ export function deriveTableGist(
       `check(${JSON.stringify(check.name)}, sql\`${renderCheckSql(dialect, check.value, "ts", propertyByName)}\`)`
     );
   }
-  for (const index of indexes) {
-    builderNames.add("index");
+  for (const constraint of uniqueConstraints) {
+    builderNames.add("unique");
     extras.push(
-      `index(${JSON.stringify(index.name)}).on(${index.columns.map((name) => `t.${propertyByName.get(name)}`).join(", ")})`
+      `unique(${JSON.stringify(constraint.name)}).on(${constraint.columns.map((name) => `t.${propertyByName.get(name)}`).join(", ")})`
+    );
+  }
+  for (const index of indexes) {
+    const builder = index.unique ? "uniqueIndex" : "index";
+    builderNames.add(builder);
+    extras.push(
+      `${builder}(${JSON.stringify(index.name)}).on(${index.columns.map((name) => `t.${propertyByName.get(name)}`).join(", ")})`
     );
   }
   const imports = [
@@ -387,13 +435,13 @@ const DIALECT_LABEL: Record<TableDialect, string> = {
  */
 export function renderTableGistsMarkdown(gists: TableGist[]): string {
   const parts: string[] = [
-    "{/* Generated from the schema factories by packages/api/scripts/generate-table-gists.mjs — do not edit by hand. */}",
+    "{/* Generated from the schema factories — do not edit by hand. Regenerate with the owning package's scripts/generate-table-gists.mjs. */}",
     "",
   ];
-  let currentFeature = "";
+  let currentTable = "";
   for (const gist of gists) {
-    if (gist.feature !== currentFeature) {
-      currentFeature = gist.feature;
+    if (gist.tableName !== currentTable) {
+      currentTable = gist.tableName;
       parts.push(`### ${gist.tableName}`, "");
     }
     parts.push(

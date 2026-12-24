@@ -48,6 +48,73 @@ describe("kernel table gists", () => {
     expect(partial).toBe(renderTableGistsMarkdown(gists));
   });
 
+  it("derives jsonb/timestamptz/boolean/unique shapes faithfully (Phase 2 plugins)", async () => {
+    const { pgTable, text, jsonb, timestamp, boolean, uniqueIndex } =
+      await import("drizzle-orm/pg-core");
+    const pg = deriveTableGist(
+      "probe",
+      "postgresql",
+      "declareProbeTable",
+      pgTable(
+        "probe",
+        {
+          id: text("id").primaryKey(),
+          payload: jsonb("payload"),
+          enabled: boolean("enabled").notNull().default(true),
+          createdAt: timestamp("created_at", {
+            withTimezone: true,
+            mode: "string",
+          }).notNull(),
+          tenantId: text("tenant_id").notNull().default(""),
+        },
+        (t) => [uniqueIndex("probe_tenant_idx").on(t.tenantId, t.id)]
+      )
+    );
+    expect(pg.sql).toContain('"payload" jsonb');
+    expect(pg.sql).toContain('"created_at" timestamptz NOT NULL');
+    expect(pg.sql).toContain(
+      'CREATE UNIQUE INDEX "probe_tenant_idx" ON "probe" ("tenant_id", "id");'
+    );
+    expect(pg.typescript).toContain(
+      'timestamp("created_at", { withTimezone: true, mode: "string" })'
+    );
+    expect(pg.typescript).toContain("uniqueIndex(");
+
+    const { sqliteTable, text: liteText, integer } = await import(
+      "drizzle-orm/sqlite-core"
+    );
+    const lite = deriveTableGist(
+      "probe",
+      "sqlite",
+      "declareProbeTable",
+      sqliteTable("probe", {
+        id: liteText("id").primaryKey(),
+        enabled: integer("enabled", { mode: "boolean" })
+          .notNull()
+          .default(true),
+      })
+    );
+    expect(lite.sql).toContain('"enabled" integer NOT NULL DEFAULT true');
+    expect(lite.typescript).toContain('integer("enabled", { mode: "boolean" })');
+
+    const { mysqlTable, varchar, boolean: myBoolean, timestamp: myTs } =
+      await import("drizzle-orm/mysql-core");
+    const my = deriveTableGist(
+      "probe",
+      "mysql",
+      "declareProbeTable",
+      mysqlTable("probe", {
+        id: varchar("id", { length: 64 }).primaryKey(),
+        enabled: myBoolean("enabled").notNull().default(true),
+        createdAt: myTs("created_at").notNull(),
+      })
+    );
+    // MySQL simulated/SQL-generation tier: shape assertions only.
+    expect(my.sql).toContain("`id` varchar(64) PRIMARY KEY");
+    expect(my.sql).not.toMatch(/text\s+PRIMARY KEY/i);
+    expect(my.sql).toContain("`created_at` timestamp NOT NULL");
+  });
+
   it("fails loudly on a column type it cannot render faithfully", async () => {
     const { pgTable, serial } = await import("drizzle-orm/pg-core");
     const table = pgTable("probe", { id: serial("id").primaryKey() });
