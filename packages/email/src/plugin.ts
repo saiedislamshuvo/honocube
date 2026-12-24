@@ -6,7 +6,7 @@
  * adapters — honocube ships no SMTP/API client.
  */
 
-import type { Plugin, PluginContext, EmailTemplate, EmailLayout, EmailPort, PluginAuthorizeContext, PluginTenancyOptions, RuntimeKind, RuntimeStateConfig } from "@honocube/contracts";
+import type { Plugin, PluginContext, EmailTemplate, EmailLayout, EmailPort, Jobs, PluginAuthorizeContext, PluginTenancyOptions, RuntimeKind, RuntimeStateConfig } from "@honocube/contracts";
 import {
   guardPluginApp,
   requireTenant,
@@ -15,6 +15,7 @@ import {
   assertStoreChoice,
 } from "@honocube/contracts";
 import { renderEmailTemplate } from "./templates.js";
+import { enqueueEmailSend } from "./jobs.js";
 import type { EmailTemplateStore } from "./store.js";
 
 export interface EmailPluginOptions {
@@ -28,6 +29,21 @@ export interface EmailPluginOptions {
   store: EmailTemplateStore;
   /** Sending adapter (Resend/SES/…) — used by the optional /email-templates/:id/send route. */
   sender?: EmailPort;
+  /**
+   * Opt-in background sending: when a jobs client is configured, the
+   * send route renders and enqueues one `email.send` job (answering
+   * `{ success, queued, jobId }`) instead of sending inline, and the
+   * queue owns retry/backoff/dead-lettering. Register
+   * `createEmailSendJob({ sender })` in the jobs registry/runner —
+   * the producer plugin then needs no `sender` of its own. Match
+   * tenancy on both sides. When absent, behaviour is unchanged:
+   * inline send, or 501 without a `sender`. See `./jobs.js`.
+   */
+  jobs?: Jobs;
+  /** Total send attempts in jobs mode. Default 3. No effect inline. */
+  maxAttempts?: number;
+  /** Base backoff (ms) in jobs mode. Default 1000. No effect inline. */
+  retryBackoffMs?: number;
   /**
    * Default layout used when a template has none. A template's
    * `layoutId` is an external reference to an operator-owned layout
@@ -51,6 +67,13 @@ export function createEmailPlugin(options: EmailPluginOptions): Plugin {
         `in-memory default. Pass the Drizzle store from ` +
         `"@honocube/email/drizzle", your own port implementation, ` +
         `or createMemoryEmailTemplateStore() as an explicit dev/test choice.`
+    );
+  }
+  if (options.jobs !== undefined && typeof options.jobs?.enqueue !== "function") {
+    throw new Error(
+      `createEmailPlugin: jobs must be a jobs client with enqueue() ` +
+        `(the contracts Jobs interface, e.g. createJobs from "@honocube/jobs"). ` +
+        `Omit it for inline sending.`
     );
   }
   const store = options.store;
@@ -139,9 +162,9 @@ export function createEmailPlugin(options: EmailPluginOptions): Plugin {
       api.post("/email-templates/:id/send", async (c: any) => {
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
-        if (!options.sender) {
+        if (!options.sender && !options.jobs) {
           return c.json({
-            error: "No email sender configured. Pass createEmailPlugin({ sender }) — an EmailPort adapter (Resend/SES/…).",
+            error: "No email sender configured. Pass createEmailPlugin({ sender }) — an EmailPort adapter (Resend/SES/…) — or { jobs } with createEmailSendJob({ sender }) registered in your runner.",
           }, 501);
         }
         const item = await store.get(c.req.param("id"), tenant.scope);
@@ -150,7 +173,46 @@ export function createEmailPlugin(options: EmailPluginOptions): Plugin {
         }
         const body = await c.req.json().catch(() => ({}));
         const rendered = renderEmailTemplate(item, body.data || {}, { layout: body.layout || options.defaultLayout } as any);
-        await options.sender.send({
+        if (options.jobs) {
+          // Jobs mode: enqueue the rendered snapshot; the handler
+          // sends in the consumer process. Enqueue failure = nothing
+          // queued, so answer 502 and let the caller retry — never
+          // silently fall back to an inline send the operator opted
+          // out of.
+          try {
+            const result = await enqueueEmailSend(
+              options.jobs,
+              {
+                to: body.to,
+                subject: rendered.subject,
+                html: rendered.html,
+                text: rendered.text,
+                templateId: item.id,
+              },
+              {
+                tenantId: tenant.tenantId,
+                idempotencyKey:
+                  typeof body.idempotencyKey === "string" && body.idempotencyKey.trim() !== ""
+                    ? body.idempotencyKey
+                    : undefined,
+                maxAttempts: options.maxAttempts,
+                retryBackoffMs: options.retryBackoffMs,
+              }
+            );
+            return c.json({
+              success: true,
+              queued: true,
+              jobId: result.id,
+              ...(result.deduplicated ? { deduplicated: true } : {}),
+            });
+          } catch (error: any) {
+            return c.json(
+              { error: `Failed to enqueue email send: ${error?.message ?? String(error)}` },
+              502
+            );
+          }
+        }
+        await options.sender!.send({
           to: body.to,
           subject: rendered.subject,
           html: rendered.html,
