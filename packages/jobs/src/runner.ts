@@ -64,6 +64,73 @@ export interface JobRunnerOptions {
   random?: () => number;
 }
 
+/**
+ * The runner options that tune dispatch behaviour (everything except
+ * the registry/jobs themselves). `createJobs` accepts these and wires
+ * them into the consumer it can reach — the in-memory adapter's
+ * in-process dispatch, and the client's own `runner`/`dispatch`
+ * (which `createCloudflareQueueHandler(jobs)` consumes). They are
+ * never silently dropped: an adapter that cannot receive them makes
+ * `createJobs` throw instead.
+ */
+export type JobRunnerTuningOptions = Pick<
+  JobRunnerOptions,
+  "onDeadLetter" | "onResult" | "idempotencyStore" | "unknownJob" | "random"
+>;
+
+export const JOB_RUNNER_TUNING_KEYS = [
+  "onDeadLetter",
+  "onResult",
+  "idempotencyStore",
+  "unknownJob",
+  "random",
+] as const;
+
+/** Fail loud on unknown option keys — a typo must not silently no-op. */
+export function assertKnownOptions(
+  owner: string,
+  options: object | undefined,
+  known: readonly string[]
+): void {
+  if (!options) return;
+  const unknown = Object.keys(options).filter((key) => !known.includes(key));
+  if (unknown.length > 0) {
+    throw new Error(
+      `${owner}: unknown option${unknown.length > 1 ? "s" : ""} ${unknown
+        .map((key) => `"${key}"`)
+        .join(", ")}. Valid options: ${known.join(", ")}.`
+    );
+  }
+}
+
+/**
+ * Validates tuning option shapes/values. Unknown-key checking is the
+ * caller's job (it knows its full option list); this only checks the
+ * tuning values themselves.
+ */
+export function assertRunnerTuning(owner: string, tuning: JobRunnerTuningOptions): void {
+  if (
+    tuning.unknownJob !== undefined &&
+    tuning.unknownJob !== "dead-letter" &&
+    tuning.unknownJob !== "retry"
+  ) {
+    throw new Error(
+      `${owner}: unknownJob must be "dead-letter" or "retry", got ${JSON.stringify(tuning.unknownJob)}.`
+    );
+  }
+  for (const key of ["onDeadLetter", "onResult", "random"] as const) {
+    if (tuning[key] !== undefined && typeof tuning[key] !== "function") {
+      throw new Error(`${owner}: ${key} must be a function.`);
+    }
+  }
+  if (
+    tuning.idempotencyStore !== undefined &&
+    typeof tuning.idempotencyStore?.claim !== "function"
+  ) {
+    throw new Error(`${owner}: idempotencyStore must implement claim(key).`);
+  }
+}
+
 export interface JobRunner {
   readonly registry: JobRegistry;
   dispatch(delivery: JobDelivery): Promise<JobDispatchResult>;
@@ -78,6 +145,17 @@ function errorMessage(error: unknown): string {
 }
 
 export function createJobRunner(options: JobRunnerOptions = {}): JobRunner {
+  assertKnownOptions("createJobRunner", options, [
+    "registry",
+    "jobs",
+    ...JOB_RUNNER_TUNING_KEYS,
+  ]);
+  assertRunnerTuning("createJobRunner", options);
+  if (options.registry && options.jobs) {
+    throw new Error(
+      "createJobRunner: pass either registry or jobs, not both — one of them would be silently ignored."
+    );
+  }
   const registry = options.registry ?? createJobRegistry(options.jobs ?? []);
   const random = options.random ?? Math.random;
 

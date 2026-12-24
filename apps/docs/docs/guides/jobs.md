@@ -111,16 +111,16 @@ import {
 const jobs = createJobs({
   adapter: createCloudflareQueueAdapter(env.JOBS),
   jobs: [sendWelcome],
+  // Runner options live here, once — the consumer below runs with them.
+  onDeadLetter: async (result) => {
+    await env.JOBS_DLQ.send(result.envelope);
+  },
 });
 
 export default {
   fetch: app.fetch,
-  queue: createCloudflareQueueHandler({
-    jobs: [sendWelcome],
-    onDeadLetter: async (result) => {
-      await env.JOBS_DLQ.send(result.envelope);
-    },
-  }),
+  // Pass the client, not a second options object to drift.
+  queue: createCloudflareQueueHandler(jobs),
 };
 ```
 

@@ -200,3 +200,50 @@ describe("createCloudflareQueueHandler", () => {
     expect(unstamped.calls.ack).toBe(1);
   });
 });
+
+describe("createCloudflareQueueHandler(jobs) wiring (P1)", () => {
+  it("runner options from createJobs reach the Cloudflare consumer", async () => {
+    const { binding, sent } = fakeBinding();
+    const handlerFn = vi.fn();
+    const job = defineJob("send-welcome", handlerFn, {
+      retry: { maxAttempts: 3, jitter: "none" },
+    });
+    const dead: any[] = [];
+    const { createMemoryJobIdempotencyStore } = await import("../src/index.js");
+    const jobs = createJobs({
+      adapter: createCloudflareQueueAdapter(binding),
+      jobs: [job],
+      onDeadLetter: (result) => { dead.push(result); },
+      idempotencyStore: createMemoryJobIdempotencyStore(),
+    });
+    await jobs.enqueue(job, null, { tenantId: "acme", idempotencyKey: "w:u1" });
+    const body = sent[0]!.body;
+
+    const handler = createCloudflareQueueHandler(jobs);
+    const first = fakeMessage(body);
+    const dupe = fakeMessage(body);
+    const ghost = fakeMessage({
+      v: 1, id: "x", name: "ghost", payload: null, attempt: 1,
+      maxAttempts: 3, context: {}, enqueuedAt: "2026-12-24T12:00:00.000Z",
+    });
+    const results = await handler({
+      queue: "jobs",
+      messages: [first.message, dupe.message, ghost.message],
+    });
+    // Dedupe store from createJobs acked the duplicate; handler ran once.
+    expect(results.map((r) => r.status)).toEqual(["completed", "duplicate", "dead-letter"]);
+    expect(handlerFn).toHaveBeenCalledTimes(1);
+    expect(dupe.calls.ack).toBe(1);
+    // onDeadLetter from createJobs fired for the unknown job.
+    expect(dead).toHaveLength(1);
+    expect(dead[0]).toMatchObject({ reason: "unknown-job", name: "ghost" });
+  });
+
+  it("unknown handler/adapter options fail loud", () => {
+    const { binding } = fakeBinding();
+    expect(() => createCloudflareQueueAdapter(binding, { contenttype: "json" } as any))
+      .toThrow(/unknown option "contenttype"/);
+    expect(() => createCloudflareQueueHandler({ jobs: [], onDeadletter: () => {} } as any))
+      .toThrow(/unknown option "onDeadletter"/);
+  });
+});

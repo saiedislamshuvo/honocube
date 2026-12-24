@@ -67,17 +67,16 @@ import {
 const jobs = createJobs({
   adapter: createCloudflareQueueAdapter(env.JOBS),
   jobs: [sendWelcome],
+  // Runner options live here, once — the consumer below runs with them.
+  onDeadLetter: async (result) => {
+    await env.JOBS_DLQ.send(result.envelope);
+  },
 });
 
-// Consumer (same Worker):
+// Consumer (same Worker): pass the client, not a second options object.
 export default {
   fetch: app.fetch,
-  queue: createCloudflareQueueHandler({
-    jobs: [sendWelcome],
-    onDeadLetter: async (result) => {
-      await env.JOBS_DLQ.send(result.envelope);
-    },
-  }),
+  queue: createCloudflareQueueHandler(jobs),
 };
 ```
 
@@ -91,6 +90,15 @@ dead-lettered jobs, so forward them from `onDeadLetter` if you want a
 DLQ — Cloudflare's own DLQ will not see acked messages. Align the
 queue's `max_retries` so it does not cut in before a job's
 `maxAttempts`.
+
+Runner options (`onDeadLetter`, `onResult`, `idempotencyStore`,
+`unknownJob`, `random`) given to `createJobs` reach the consumer:
+the in-memory adapter's in-process dispatch is bound automatically,
+and `createCloudflareQueueHandler(jobs)` (or dispatching a custom
+transport through `jobs.dispatch`/`jobs.runner`) runs with the same
+options. Unknown option keys throw instead of silently no-oping,
+and tuning set in two places with different values throws rather
+than one silently winning (dead-letter/result callbacks compose).
 
 ## Retry and dead-letter semantics
 

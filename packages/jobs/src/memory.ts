@@ -23,7 +23,14 @@ import {
   type QueueSendOptions,
   type QueueSendResult,
 } from "@honocube/contracts";
-import { createJobRunner, type JobRunner, type JobRunnerOptions } from "./runner.js";
+import {
+  assertKnownOptions,
+  assertRunnerTuning,
+  createJobRunner,
+  type JobRunner,
+  type JobRunnerOptions,
+  type JobRunnerTuningOptions,
+} from "./runner.js";
 
 /** Timer surface the memory adapter needs; inject a fake in tests. */
 export interface MemoryQueueScheduler {
@@ -73,6 +80,15 @@ export interface MemoryQueueAdapter extends QueueAdapter {
    * standalone. Jobs enqueued before binding are held, not dropped.
    */
   bindRegistry(registry: JobRegistry): void;
+  /**
+   * Binds the registry plus runner tuning (`onDeadLetter`,
+   * `idempotencyStore`, `unknownJob`, …). `createJobs` calls this
+   * with its own runner options so they reach the in-process
+   * consumer instead of silently applying only to `jobs.runner`.
+   * Tuning also set on the adapter itself must agree: callbacks
+   * compose, conflicting store/unknownJob/random values throw.
+   */
+  bindRunner(registry: JobRegistry, tuning?: JobRunnerTuningOptions): void;
   /** Jobs scheduled + ready + in flight. */
   pending(): number;
   /** Dead-lettered outcomes, in order (also sent to `onDeadLetter`). */
@@ -92,6 +108,25 @@ interface Entry {
 export function createMemoryQueueAdapter(
   options: MemoryQueueAdapterOptions = {}
 ): MemoryQueueAdapter {
+  assertKnownOptions("createMemoryQueueAdapter", options, [
+    "jobs",
+    "registry",
+    "now",
+    "scheduler",
+    "concurrency",
+    "idempotencyTtlMs",
+    "onDeadLetter",
+    "onResult",
+    "idempotencyStore",
+    "unknownJob",
+    "random",
+  ]);
+  assertRunnerTuning("createMemoryQueueAdapter", options);
+  if (options.registry && options.jobs) {
+    throw new Error(
+      "createMemoryQueueAdapter: pass either registry or jobs, not both — one of them would be silently ignored."
+    );
+  }
   const now = options.now ?? Date.now;
   const scheduler = options.scheduler ?? defaultScheduler;
   const concurrency = Math.max(1, Math.floor(options.concurrency ?? 1));
@@ -101,6 +136,7 @@ export function createMemoryQueueAdapter(
     options.registry ??
     (options.jobs ? createJobRegistry(options.jobs) : undefined);
   let runner: JobRunner | undefined;
+  let boundTuning: JobRunnerTuningOptions = {};
   const scheduled = new Set<Entry>();
   const ready: Entry[] = [];
   const deadLetters: JobDispatchResult[] = [];
@@ -109,21 +145,61 @@ export function createMemoryQueueAdapter(
   let inFlight = 0;
   let stopped = false;
 
+  // Adapter-level tuning and createJobs-bound tuning compose:
+  // callbacks both run (same reference once), single-value options
+  // must agree or bindRunner already threw.
+  const composeCallback = (
+    a?: (result: JobDispatchResult) => void | Promise<void>,
+    b?: (result: JobDispatchResult) => void | Promise<void>
+  ) => {
+    if (!a) return b;
+    if (!b || a === b) return a;
+    return async (result: JobDispatchResult) => {
+      await a(result);
+      await b(result);
+    };
+  };
+
   const runnerFor = (): JobRunner => {
     if (!runner) {
+      const onDeadLetter = composeCallback(options.onDeadLetter, boundTuning.onDeadLetter);
       runner = createJobRunner({
         registry: registry!,
         onDeadLetter: async (result) => {
           deadLetters.push(result);
-          await options.onDeadLetter?.(result);
+          await onDeadLetter?.(result);
         },
-        onResult: options.onResult,
-        idempotencyStore: options.idempotencyStore,
-        unknownJob: options.unknownJob,
-        random: options.random,
+        onResult: composeCallback(options.onResult, boundTuning.onResult),
+        idempotencyStore: boundTuning.idempotencyStore ?? options.idempotencyStore,
+        unknownJob: boundTuning.unknownJob ?? options.unknownJob,
+        random: boundTuning.random ?? options.random,
       });
     }
     return runner;
+  };
+
+  const bindRunner = (bound: JobRegistry, tuning: JobRunnerTuningOptions = {}) => {
+    assertKnownOptions("memory adapter bindRunner", tuning, [
+      "onDeadLetter", "onResult", "idempotencyStore", "unknownJob", "random",
+    ]);
+    assertRunnerTuning("memory adapter bindRunner", tuning);
+    for (const key of ["idempotencyStore", "unknownJob", "random"] as const) {
+      const existing = boundTuning[key] ?? options[key];
+      if (tuning[key] !== undefined && existing !== undefined && tuning[key] !== existing) {
+        throw new Error(
+          `createJobs: runner option "${key}" is set both on the memory adapter ` +
+            `and on createJobs with different values; set it in one place so the ` +
+            `consumer behaviour is unambiguous.`
+        );
+      }
+    }
+    boundTuning = { ...boundTuning, ...tuning };
+    registry = bound;
+    runner = undefined;
+    for (const entry of scheduled) {
+      if (entry.timer === undefined) arm(entry);
+    }
+    pump();
   };
 
   const checkDrain = () => {
@@ -208,13 +284,10 @@ export function createMemoryQueueAdapter(
     },
 
     bindRegistry(bound) {
-      registry = bound;
-      runner = undefined;
-      for (const entry of scheduled) {
-        if (entry.timer === undefined) arm(entry);
-      }
-      pump();
+      bindRunner(bound);
     },
+
+    bindRunner,
 
     pending: () => scheduled.size + ready.length + inFlight,
     deadLetters,
