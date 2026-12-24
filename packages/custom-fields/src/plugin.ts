@@ -24,14 +24,19 @@ import {
   SYSTEM_TENANT_SCOPE,
   isPluginTenantConflictError,
   assertStoreChoice,
-  tagMemoryStore,
 } from "@honocube/contracts";
 import type { CustomFieldDefStore } from "./store.js";
-import { createMemoryCustomFieldDefStore } from "./store.js";
+import { isCustomFieldDuplicateError } from "./store.js";
 
 export interface CustomFieldsPluginOptions {
-  /** Persistence port — memory, Drizzle, or a custom implementation. */
-  store?: CustomFieldDefStore;
+  /**
+   * Persistence port — required; there is no implicit in-memory
+   * default (table-ports pattern, audit precedent). Pass the Drizzle
+   * store from `@honocube/custom-fields/drizzle`, your own port
+   * implementation, or `createMemoryCustomFieldDefStore()` as an
+   * explicit dev/test choice.
+   */
+  store: CustomFieldDefStore;
   /** Seed definitions at boot (registered into the store). */
   definitions?: CustomFieldDefinition[];
   /** Guards every /custom-fields route. */
@@ -46,8 +51,16 @@ export interface CustomFieldsPluginOptions {
 }
 
 export function createCustomFieldsPlugin(
-  options: CustomFieldsPluginOptions = {}
+  options: CustomFieldsPluginOptions
 ): Plugin {
+  if (!options?.store) {
+    throw new Error(
+      `createCustomFieldsPlugin: store is required — there is no implicit ` +
+        `in-memory default. Pass the Drizzle store from ` +
+        `"@honocube/custom-fields/drizzle", your own port implementation, ` +
+        `or createMemoryCustomFieldDefStore() as an explicit dev/test choice.`
+    );
+  }
   if (options.tenancy?.mode !== "single") {
     for (const def of options.definitions ?? []) {
       if (!def.tenantId) {
@@ -63,10 +76,17 @@ export function createCustomFieldsPlugin(
       ? { ...def, tenantId: singleTenantScope(options.tenancy).tenantId }
       : def
   );
-  const store = options.store ??
-    tagMemoryStore(createMemoryCustomFieldDefStore(definitions), "custom-fields.store", "implicit");
-  // Fail-fast defaults (P0.6): implicit memory store throws under a
-  // declared workers/node-multi runtime; explicit memory warns.
+  const store = options.store;
+  // Seed definitions into the provided store (idempotent re-register
+  // of the same id/tenant); awaited before validation and routes so
+  // first use sees them. Seeding failures surface on first use.
+  const seeded: Promise<void> = Promise.all(
+    definitions.map((def) => store.create(def))
+  ).then(() => undefined);
+  seeded.catch(() => {});
+  // Fail-fast defaults (P0.6): an explicitly passed memory store is
+  // allowed with a warning under workers/node-multi; it is never
+  // chosen implicitly.
   const assertStore = (runtime?: RuntimeKind, state?: RuntimeStateConfig) =>
     assertStoreChoice({ concern: "custom-fields.store", store, runtime, state });
   if (options.runtime !== undefined || options.state !== undefined) {
@@ -83,6 +103,7 @@ export function createCustomFieldsPlugin(
     authorization,
 
     async validateWrite(data, ctx) {
+      await seeded;
       // Tenant-scoped (C4): only the writing tenant's definitions apply.
       // The kernel passes ctx.tenantId; in single mode an unstamped
       // write maps to the bucket. Unresolved in multi mode fails closed
@@ -127,6 +148,7 @@ export function createCustomFieldsPlugin(
       // update cannot re-stamp tenant (C4).
 
       api.get("/custom-fields", async (c: any) => {
+        await seeded;
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
         const items = (await store.list(tenant.scope, c.req.query("collection"))).filter((d) =>
@@ -136,6 +158,7 @@ export function createCustomFieldsPlugin(
       });
 
       api.post("/custom-fields", async (c: any) => {
+        await seeded;
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
@@ -150,7 +173,7 @@ export function createCustomFieldsPlugin(
           const created = await store.create({ ...rest, tenantId: tenant.tenantId }, tenant.scope);
           return c.json({ data: created }, 201);
         } catch (error: any) {
-          if (isPluginTenantConflictError(error)) {
+          if (isPluginTenantConflictError(error) || isCustomFieldDuplicateError(error)) {
             return c.json({ error: error.message, code: error.code }, 409);
           }
           throw error;
@@ -158,6 +181,7 @@ export function createCustomFieldsPlugin(
       });
 
       api.get("/custom-fields/:id", async (c: any) => {
+        await seeded;
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
         const item = await store.get(c.req.param("id"), tenant.scope);
@@ -168,11 +192,20 @@ export function createCustomFieldsPlugin(
       });
 
       api.put("/custom-fields/:id", async (c: any) => {
+        await seeded;
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
         const { tenantId: _bodyTenant, ...rest } = body ?? {};
-        const updated = await store.update(c.req.param("id"), rest, tenant.scope);
+        let updated;
+        try {
+          updated = await store.update(c.req.param("id"), rest, tenant.scope);
+        } catch (error: any) {
+          if (isCustomFieldDuplicateError(error)) {
+            return c.json({ error: error.message, code: error.code }, 409);
+          }
+          throw error;
+        }
         if (!updated || !tenantScopeMatches(tenant.scope, updated.tenantId)) {
           return c.json({ error: "Custom field not found" }, 404);
         }
@@ -180,6 +213,7 @@ export function createCustomFieldsPlugin(
       });
 
       api.delete("/custom-fields/:id", async (c: any) => {
+        await seeded;
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
         const existing = await store.get(c.req.param("id"), tenant.scope);
@@ -192,6 +226,7 @@ export function createCustomFieldsPlugin(
       });
 
       api.post("/custom-fields/validate", async (c: any) => {
+        await seeded;
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
         const body = await c.req.json();

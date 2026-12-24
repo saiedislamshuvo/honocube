@@ -73,7 +73,7 @@ describe("createCustomFieldsPlugin — stores, routes, validation (Issue #240)",
     const { adapter } = await setup();
     const app = createApp({
       adapter,
-      plugins: [createCustomFieldsPlugin({ public: true, tenancy: { mode: "single" }, definitions: [warrantyDef] })],
+      plugins: [createCustomFieldsPlugin({ public: true, tenancy: { mode: "single" }, store: createMemoryCustomFieldDefStore(), definitions: [warrantyDef] })],
     });
     const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
@@ -110,7 +110,7 @@ describe("createCustomFieldsPlugin — stores, routes, validation (Issue #240)",
     const { adapter } = await setup();
     const app = createApp({
       adapter,
-      plugins: [createCustomFieldsPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => true })],
+      plugins: [createCustomFieldsPlugin({ public: true, tenancy: { mode: "single" }, store: createMemoryCustomFieldDefStore(), authorize: async () => true })],
     });
     const api = app.defineApi({});
 
@@ -132,7 +132,7 @@ describe("createCustomFieldsPlugin — stores, routes, validation (Issue #240)",
 
     const denyApp = createApp({
       adapter,
-      plugins: [createCustomFieldsPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => false })],
+      plugins: [createCustomFieldsPlugin({ public: true, tenancy: { mode: "single" }, store: createMemoryCustomFieldDefStore(), authorize: async () => false })],
     });
     const denyApi = denyApp.defineApi({});
     expect((await denyApi.request("/custom-fields")).status).toBe(403);
