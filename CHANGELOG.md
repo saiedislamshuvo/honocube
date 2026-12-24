@@ -21,6 +21,38 @@ first-day reader lands: npm `latest` is `@honocube/api` 2.0.2, the
 rest of this train is not yet on npm, and trying `main` means
 cloning the monorepo and using the workspace packages.
 
+### Frontend contract alignment (`@honocube/core`, `@honocube/app`)
+
+- **Workflow executes through the transition endpoint.** The frontend
+  no longer PATCHes the status field (rejected
+  `WORKFLOW_STATUS_FORBIDDEN`); `useCollectionWorkflow` posts
+  `{ action, reason?, expectedState?, expectedVersion? }` to
+  `POST /:id/transition`, honors the backend `actions` shape and the
+  detail response's `allowedActions`, and prompts for `requireReason`.
+  `WorkflowActionBar` hooks-order bug fixed.
+- **Realtime tenant param removed.** The SSE client no longer appends
+  `?tenantId=` (the server resolves the tenant and rejects the param);
+  SSR no longer reports a fake "connected" status.
+- **Opt-in methods awareness.** Collections mirror backend `methods`;
+  transition/batch/import UI is only offered when the method is
+  mounted. A `permissions` config default-hides ungranted methods.
+  One endpoint helper everywhere (explicit route endpoint wins).
+- **Kernel fields are not client-writable.** Tenant, timestamps,
+  soft-delete stamp, hidden fields, naming series, workflow status,
+  and computed/read-only fields are stripped from write payloads
+  (including child rows and import rows) and read-only in forms.
+  Metadata values nest under `metadata` only with `metadata: true`.
+- **Frontend config stays separate from the backend definition**;
+  importing it (`defineCollection({ resource })`) is optional and
+  every derived value can be overridden.
+- **Gantt vocabulary removed** (`ViewType`, view switcher, config)
+  until a charts plugin provides it; unknown views no longer silently
+  render as table. Metadata testids renamed from `custom-field-*`;
+  async combobox no longer falls back to raw `fetch` bypassing
+  auth/tenant headers. Jobs intentionally have no screen.
+- FE↔BE contract tests boot a real in-memory backend and drive the
+  frontend contract surface against it.
+
 ### Background jobs (`@honocube/jobs`)
 
 - **New package `@honocube/jobs`** plus job contracts in
