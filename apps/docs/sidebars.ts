@@ -55,6 +55,7 @@ const sidebars: SidebarsConfig = {
         'guides/computed-fields-and-naming-series',
         'guides/custom-actions',
         'guides/theme-contract',
+        'guides/frontend-getting-started',
         'guides/better-auth',
         'guides/packages',
         'guides/feature-tables',

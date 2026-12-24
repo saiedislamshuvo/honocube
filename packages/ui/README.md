@@ -26,6 +26,19 @@ npm install @honocube/ui
 import { Button, Card } from "@honocube/ui";
 ```
 
+Components use Tailwind utility classes over semantic design
+tokens. Import the shipped tokens once from your entry CSS
+(Tailwind itself is your app's dependency — this package does not
+depend on it or force a version):
+
+```css
+@import "tailwindcss"; /* Tailwind v4 hosts */
+@import "@honocube/ui/styles.css";
+```
+
+Tailwind v3 hosts: content/theme config in
+`apps/docs/docs/guides/frontend-getting-started.md`.
+
 ## Notes
 
 - shadcn/ui-style presentation primitives (Radix-based). No data layer, no Honocube runtime coupling — pair with `@honocube/core` for headless state or use standalone.
