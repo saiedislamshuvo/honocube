@@ -189,10 +189,13 @@ const webhooksPlugin = createWebhookPlugin({ ...webhookDelivery, jobs });
 Match tenancy on both sides (single-tenant: `tenancy: { mode:
 "single" }` on `createJobs` too). Without `jobs`, behaviour is
 unchanged: inline delivery plus the outbox poll for retries. With
-`jobs`, do not also run the outbox poller for retries — the queue
-owns them; the outbox row and delivery log are still written,
-408/429/5xx and transport errors retry, other 4xx and blocked
-outbound URLs dead-letter, and an enqueue failure falls back to
-inline delivery. The `/webhooks/test` ping stays inline. See the
+`jobs` the queue is the single delivery path: records are claimed
+`processing` before enqueue so the outbox poll never races it; the
+outbox row and delivery log are still written, 408/429/5xx and
+transport errors retry, other 4xx and blocked outbound URLs
+dead-letter, and an enqueue failure never falls back inline (it may
+have landed); stuck `processing` records are re-enqueued by
+`recoverStuckWebhookDeliveries`. The `/webhooks/test` ping stays
+inline. See the
 [background jobs guide](./jobs.md) for the full semantics, including
 `email.send` for `@honocube/email`.

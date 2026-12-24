@@ -107,6 +107,22 @@ export interface OutboxStore {
   listDue?(limit?: number): OutboxRecord[] | Promise<OutboxRecord[]>;
   /** Applies a dispatch status transition by id. Dispatch path. */
   updateStatus?(id: string, patch: OutboxStatusPatch): void | Promise<void>;
+  /** Reads one record by id (dispatch path, trusted operator code). */
+  get?(id: string): OutboxRecord | undefined | Promise<OutboxRecord | undefined>;
+  /**
+   * Atomically claims one delivery attempt: succeeds only while the
+   * record is `pending`/`processing` with `attempts < attempt`, and
+   * moves it to `processing` with `attempts = attempt`. This is the
+   * idempotency gate for queue redelivery — a duplicate delivery of
+   * the same attempt, or one arriving after a terminal transition,
+   * claims nothing and must not deliver again.
+   */
+  claim?(id: string, attempt: number): boolean | Promise<boolean>;
+  /** Records in one status, oldest first (stuck-delivery recovery). */
+  listByStatus?(
+    status: OutboxStatus,
+    limit?: number
+  ): OutboxRecord[] | Promise<OutboxRecord[]>;
   /** Clears only the caller's tenant scope. */
   clear?(scope: PluginTenantScope): void | Promise<void>;
 }

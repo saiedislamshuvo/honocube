@@ -8,9 +8,12 @@ import {
 import {
   calculateRetryBackoff,
   dispatchSingleWebhook,
+  processOutboxQueue,
   toWebhookEndpointConfig,
   seedWebhookEndpoints,
 } from "../src/pipeline.js";
+import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import { createTestDb } from "./fixtures.js";
 import type { OutboxRecord } from "@honocube/contracts";
 
 const sampleRecord = (): OutboxRecord => ({
@@ -91,5 +94,63 @@ describe("webhook pipeline primitives", () => {
 
   it("generates secrets", () => {
     expect(generateWebhookSecret()).toMatch(/^whsec_[0-9a-f]+$/);
+  });
+});
+
+describe("processOutboxQueue selection (P1 single delivery path)", () => {
+  const outboxTable = sqliteTable("webhook_outbox", {
+    id: text("id").primaryKey(),
+    resource: text("resource").notNull(),
+    recordId: text("record_id").notNull(),
+    event: text("event").notNull(),
+    payload: text("payload"),
+    headers: text("headers"),
+    tenantId: text("tenant_id"),
+    status: text("status").notNull(),
+    attempts: integer("attempts").notNull(),
+    lastError: text("last_error"),
+    nextRetryAt: text("next_retry_at"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at"),
+  });
+
+  it("never picks processing (jobs-owned) or terminal failed rows", async () => {
+    const { adapter, client } = await createTestDb();
+    const now = new Date().toISOString();
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const rows: [string, string, number, string | null][] = [
+      ["pending-row", "pending", 0, null],
+      ["processing-row", "processing", 1, past], // jobs-owned: queue retry owns it
+      ["terminal-failed", "failed", 1, null], // non-retryable dead letter
+      ["due-failed", "failed", 1, past], // explicitly scheduled retry
+    ];
+    for (const [id, status, attempts, nextRetryAt] of rows) {
+      await client.execute({
+        sql: `INSERT INTO webhook_outbox
+          (id, resource, record_id, event, payload, tenant_id, status, attempts, next_retry_at, created_at)
+          VALUES (?, 'orders', '7', 'create', '{}', 'acme', ?, ?, ?, ?)`,
+        args: [id, status, attempts, nextRetryAt, now],
+      });
+    }
+    const fetchFn = vi.fn(async () => new Response("ok"));
+    const result = await processOutboxQueue(adapter, {
+      outboxTable,
+      endpoints: [{
+        url: "https://hooks.test/a", secret: "whsec_test",
+        events: ["orders.*"], tenantId: "acme",
+      }],
+      fetch: fetchFn as any,
+    });
+    expect(result.processed).toBe(2);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    const statuses = await client.execute(
+      "SELECT id, status FROM webhook_outbox ORDER BY id"
+    );
+    expect(Object.fromEntries(statuses.rows.map((r: any) => [r.id, r.status]))).toEqual({
+      "due-failed": "delivered",
+      "pending-row": "delivered",
+      "processing-row": "processing",
+      "terminal-failed": "failed",
+    });
   });
 });

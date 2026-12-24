@@ -18,7 +18,7 @@
  * parsed JSON, ISO timestamps, real booleans.
  */
 
-import { eq, and, desc, lte, isNull, isNotNull, or, gte, lt } from "drizzle-orm";
+import { eq, and, asc, desc, inArray, lte, isNull, isNotNull, or, gte, lt } from "drizzle-orm";
 import type {
   OutboxRecord,
   WebhookDeliveryRecord,
@@ -189,6 +189,55 @@ export function createDrizzleOutboxStore<TDb = any, TTable = any>(
           })
         )
         .where(eq(col("id"), id));
+    },
+    async get(id) {
+      const rows = await db.select().from(table).where(eq(col("id"), id)).limit(1);
+      return rows.length > 0 ? fromRow(rows[0]) : undefined;
+    },
+    async claim(id, attempt) {
+      // One conditional UPDATE is the atomic gate: terminal records
+      // and duplicate deliveries of an already-claimed attempt match
+      // no row. (MySQL is SQL-generation/simulated in tests; the
+      // affected-rows shape is read defensively per driver.)
+      const query = db
+        .update(table)
+        .set(
+          mapper.toDbValues({
+            status: "processing",
+            attempts: attempt,
+            updatedAt: shapeTimestampForColumn(col("updatedAt"), new Date().toISOString()),
+          })
+        )
+        .where(
+          and(
+            eq(col("id"), id),
+            inArray(col("status"), ["pending", "processing"]),
+            lt(col("attempts"), attempt)
+          )
+        );
+      const result =
+        typeof query.returning === "function"
+          ? await query.returning({ id: col("id") })
+          : await query;
+      if (Array.isArray(result)) {
+        const head = result[0] as any;
+        if (head && typeof head === "object" && "affectedRows" in head) {
+          return Number(head.affectedRows) > 0;
+        }
+        return result.length > 0;
+      }
+      const affected =
+        (result as any)?.affectedRows ?? (result as any)?.rowsAffected;
+      return typeof affected === "number" ? affected > 0 : false;
+    },
+    async listByStatus(status, limit = 50) {
+      const rows = await db
+        .select()
+        .from(table)
+        .where(eq(col("status"), status))
+        .orderBy(asc(col("createdAt")))
+        .limit(limit);
+      return rows.map(fromRow);
     },
     async clear(scope) {
       const cond = tenantCond(scope, mapper, "tenantId");

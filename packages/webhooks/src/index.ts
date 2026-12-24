@@ -31,12 +31,14 @@ export {
   enqueueWebhookDelivery,
   deliverWebhookRecord,
   isRetryableWebhookFailure,
+  recoverStuckWebhookDeliveries,
 } from "./jobs.js";
 export type {
   WebhookDeliveryJobPayload,
   WebhookDeliveryJobOptions,
   WebhookDeliveryFailure,
   WebhookDeliveryResult,
+  RecoverStuckWebhookDeliveriesOptions,
 } from "./jobs.js";
 
 // Contract types re-exported for convenience (one definition: contracts).

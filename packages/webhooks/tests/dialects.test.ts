@@ -187,6 +187,14 @@ for (const dialect of ["sqlite", "postgresql", "d1"] as const) {
         nextRetryAt: null,
       });
       expect(await outbox.listDue!(50)).toHaveLength(0);
+      // Claim gate: terminal records and duplicate attempts claim
+      // nothing; the next attempt claims exactly once.
+      expect(await outbox.claim!("ob1", 2)).toBe(false);
+      expect(await outbox.claim!("ob2", 1)).toBe(false);
+      expect(await outbox.claim!("ob2", 2)).toBe(true);
+      expect(await outbox.claim!("ob2", 2)).toBe(false);
+      expect((await outbox.get!("ob2"))?.status).toBe("processing");
+      expect((await outbox.listByStatus!("processing")).map((e) => e.id)).toEqual(["ob2"]);
       await outbox.clear!(tenantScope("tenant-b"));
       await outbox.clear!(tenantScope("tenant-a"));
       expect(await outbox.listDue!(50)).toHaveLength(0);

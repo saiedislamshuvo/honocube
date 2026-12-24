@@ -32,15 +32,27 @@
  * deployment passes `tenancy: { mode: "single" }` to `createJobs` as
  * well as to the plugin (the reserved single-tenant bucket is not a
  * real tenant and enqueueing it into a multi-tenant jobs client
- * throws — the plugin then falls back to inline delivery and logs,
- * rather than losing the event).
+ * throws — the record then stays `processing` for recovery, below).
  *
- * Delivery is at-least-once, as everywhere in jobs: a retry re-delivers
- * to every matching endpoint, including ones that already succeeded
- * (the same semantics as the existing outbox retry). Receivers should
- * dedupe on the outbox record id in the payload. The idempotency key
- * (`webhooks.deliver:<outboxId>`, scoped to job + tenant) dedupes
- * duplicate enqueues where the transport/runner can.
+ * Single delivery path: in jobs mode the queue owns delivery and the
+ * outbox poll must never race it. The plugin claims the record
+ * (`pending` → `processing`) *before* enqueueing, so `listDue` /
+ * `processOutboxQueue` never pick a jobs-owned record; a retryable
+ * failure stays `processing` (the queue retry is the only retry),
+ * and terminal `failed` rows are never poll-due. An enqueue failure
+ * is ambiguous — the job may have landed — so there is deliberately
+ * NO inline fallback: the record stays `processing` and
+ * `recoverStuckWebhookDeliveries` re-enqueues records stuck there
+ * past a lease, under the same idempotency key.
+ *
+ * Duplicate queue deliveries are idempotent where the outbox store
+ * supports it (the shipped memory/Drizzle stores do): the handler
+ * atomically claims the attempt (`OutboxStore.claim`) and acks
+ * without delivering when the attempt was already claimed or the
+ * record already reached a terminal state. Delivery itself remains
+ * at-least-once across attempts — a retry re-delivers to every
+ * matching endpoint, including ones that already succeeded — so
+ * receivers should still dedupe on the outbox record id.
  */
 
 import {
@@ -218,15 +230,37 @@ export async function deliverWebhookRecord(
   options: WebhookDeliveryJobOptions & {
     attempt: number;
     deadLetterOnNonRetryable?: boolean;
+    /**
+     * Status a retryable failure returns to. Inline/poll delivery
+     * uses `"pending"` (poll-due at `nextRetryAt`); the jobs handler
+     * uses `"processing"` so the outbox poll can never race the
+     * queue retry — the queue is the single delivery path.
+     */
+    retryStatus?: "pending" | "processing";
+    /**
+     * Jobs mode: no matching endpoint is a terminal outcome (the job
+     * acks), so mark the record delivered instead of leaving it
+     * `processing` for recovery to re-enqueue forever.
+     */
+    markDeliveredWhenNoMatch?: boolean;
   }
 ): Promise<WebhookDeliveryResult> {
   const maxAttempts = options.maxAttempts ?? 3;
   const retryBackoffMs = options.retryBackoffMs ?? 1000;
   const scope = scopeForEventTenant(record.tenantId, options.tenancy);
-  // Unstamped record in multi mode delivers to no endpoint (C4).
-  if (!scope) {
+  const noMatch = async (): Promise<WebhookDeliveryResult> => {
+    if (options.markDeliveredWhenNoMatch && options.outboxStore?.updateStatus) {
+      await options.outboxStore.updateStatus(record.id, {
+        status: "delivered",
+        attempts: options.attempt,
+        lastError: null,
+        nextRetryAt: null,
+      });
+    }
     return { matched: 0, allOk: true, attempt: options.attempt, lastError: null, failures: [] };
-  }
+  };
+  // Unstamped record in multi mode delivers to no endpoint (C4).
+  if (!scope) return noMatch();
   const all = await options.endpointStore.list(scope);
   const matching = all.filter(
     (ep) =>
@@ -234,9 +268,7 @@ export async function deliverWebhookRecord(
       tenantScopeMatches(scope, ep.tenantId) &&
       isWebhookEventMatch(ep.events, record.resource, record.event)
   );
-  if (matching.length === 0) {
-    return { matched: 0, allOk: true, attempt: options.attempt, lastError: null, failures: [] };
-  }
+  if (matching.length === 0) return noMatch();
 
   const attempt = options.attempt;
   // dispatchSingleWebhook stamps delivery.attempt from record.attempts;
@@ -278,7 +310,11 @@ export async function deliverWebhookRecord(
 
   if (options.outboxStore?.updateStatus) {
     await options.outboxStore.updateStatus(record.id, {
-      status: allOk ? "delivered" : deadLettered ? "failed" : "pending",
+      status: allOk
+        ? "delivered"
+        : deadLettered
+          ? "failed"
+          : (options.retryStatus ?? "pending"),
       attempts: attempt,
       lastError,
       nextRetryAt:
@@ -337,10 +373,34 @@ export function createWebhookDeliveryJob(
           );
         }
       }
+      // Idempotency gate: claim this attempt atomically where the
+      // store supports it. A duplicate delivery of an already-claimed
+      // attempt, or one arriving after a terminal transition, acks
+      // without delivering again. A record the store no longer has
+      // dead-letters rather than resurrecting a cleared event.
+      const outboxStore = options.outboxStore;
+      if (outboxStore?.get) {
+        const current = await outboxStore.get(record.id);
+        if (!current) {
+          throw nonRetryableJobError(
+            `webhooks.deliver outbox record "${record.id}" no longer exists; refusing to deliver a cleared event.`,
+            "WEBHOOK_DELIVERY_RECORD_GONE"
+          );
+        }
+        if (current.status === "delivered" || current.status === "failed") {
+          return; // terminal: duplicate delivery, ack without re-delivering
+        }
+      }
+      if (outboxStore?.claim) {
+        const claimed = await outboxStore.claim(record.id, ctx.attempt);
+        if (!claimed) return; // duplicate/stale attempt: ack, do not deliver
+      }
       const result = await deliverWebhookRecord(record, {
         ...options,
         attempt: ctx.attempt,
         deadLetterOnNonRetryable: true,
+        retryStatus: "processing",
+        markDeliveredWhenNoMatch: true,
       });
       if (result.allOk) return;
       const summary = result.failures
@@ -363,4 +423,76 @@ export function createWebhookDeliveryJob(
       retry: webhookDeliveryRetryPolicy(options),
     }
   );
+}
+
+export interface RecoverStuckWebhookDeliveriesOptions {
+  jobs: Jobs;
+  outboxStore: OutboxStore;
+  tenancy?: PluginTenancyOptions;
+  maxAttempts?: number;
+  retryBackoffMs?: number;
+  /**
+   * How long a record may sit in `processing` before it counts as
+   * stuck (enqueue never landed, consumer down, …). Default 15
+   * minutes. Keep it comfortably above your queue's retry backoff —
+   * recovering a record whose queue retry is still scheduled
+   * re-enqueues a duplicate (the handler claim gate and the
+   * idempotency key absorb most of those, receivers dedupe the rest).
+   */
+  stuckAfterMs?: number;
+  limit?: number;
+  /** Clock override (epoch ms), for tests. */
+  now?: () => number;
+}
+
+/**
+ * Recovery for jobs-mode records stuck in `processing`: the enqueue
+ * failed ambiguously (no inline fallback, by design), the consumer
+ * was down, or the job was lost. Re-enqueues each stuck record under
+ * its original idempotency key after resetting the attempt claim, so
+ * the fresh job's first attempt can claim it. Run it on a schedule
+ * (cron) in jobs-mode deployments. Returns the ids re-enqueued;
+ * records whose re-enqueue throws stay `processing` for the next run.
+ */
+export async function recoverStuckWebhookDeliveries(
+  options: RecoverStuckWebhookDeliveriesOptions
+): Promise<string[]> {
+  const { outboxStore } = options;
+  if (!outboxStore?.listByStatus || !outboxStore?.updateStatus) {
+    throw new Error(
+      "recoverStuckWebhookDeliveries: outboxStore must implement listByStatus " +
+        "and updateStatus (the shipped memory/Drizzle stores do)."
+    );
+  }
+  const stuckAfterMs = options.stuckAfterMs ?? 15 * 60 * 1000;
+  const nowMs = options.now?.() ?? Date.now();
+  const processing = await outboxStore.listByStatus("processing", options.limit ?? 50);
+  const recovered: string[] = [];
+  for (const record of processing) {
+    const touchedAt = Date.parse(record.updatedAt ?? record.createdAt);
+    if (Number.isFinite(touchedAt) && nowMs - touchedAt < stuckAfterMs) continue;
+    // Reset the attempt claim so the re-enqueued job (attempt 1) can
+    // claim the record; the idempotency key is unchanged.
+    await outboxStore.updateStatus(record.id, {
+      status: "processing",
+      attempts: 0,
+      lastError: record.lastError ?? null,
+      nextRetryAt: null,
+    });
+    try {
+      const enqueued = await enqueueWebhookDelivery(options.jobs, record, {
+        tenancy: options.tenancy,
+        maxAttempts: options.maxAttempts,
+        retryBackoffMs: options.retryBackoffMs,
+      });
+      if (enqueued) recovered.push(record.id);
+    } catch (err) {
+      console.error(
+        `[@honocube/webhooks] recovery re-enqueue failed for outbox record ${record.id}; ` +
+          `it stays processing for the next recovery run:`,
+        err
+      );
+    }
+  }
+  return recovered;
 }
