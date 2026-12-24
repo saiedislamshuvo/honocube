@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { Collection, InferRecord } from "../types/collection.js";
 import { useApiClient } from "../query/provider.js";
 import { queryKeys } from "../query/keys.js";
+import { canUseMethod, collectionEndpoint } from "../core/contract.js";
 import {
   getCurrentWorkflowState,
   getStateMetadata,
@@ -63,10 +64,15 @@ export function useCollectionWorkflow<
   const executeTransition = useCallback(
     async (
       actionOrTarget: string,
-      patch?: Partial<TRecord>
+      options: { reason?: string; expectedVersion?: string | number } = {}
     ): Promise<TRecord> => {
       if (!workflow) {
         throw new Error(`Collection '${collection.name}' does not have a workflow defined.`);
+      }
+      if (!canUseMethod(collection, "transition")) {
+        throw new Error(
+          `Collection '${collection.name}' does not expose the opt-in 'transition' method; declare it in the collection methods mirror.`
+        );
       }
 
       const matching = availableTransitions.find(
@@ -84,15 +90,26 @@ export function useCollectionWorkflow<
         throw new Error(`Cannot execute workflow transition on an unpersisted record without an ID.`);
       }
 
-      const endpoint = collection.endpoint || `/api/${collection.name}`;
-      const payload = {
-        [workflow.field]: matching.to,
-        ...patch,
+      if (matching.requireReason && !options.reason?.trim()) {
+        throw new Error(`Transition '${matching.name}' requires a reason.`);
+      }
+
+      const endpoint = collectionEndpoint(collection);
+      const payload: Record<string, unknown> = {
+        action: matching.name,
+        expectedState: currentState,
       };
+      if (options.reason !== undefined) payload.reason = options.reason;
+      if (options.expectedVersion !== undefined) {
+        payload.expectedVersion = options.expectedVersion;
+      }
 
       setIsExecuting(true);
       try {
-        const res = await client.patch<TRecord>(`${endpoint}/${recordId}`, payload);
+        const res = await client.post<TRecord>(
+          `${endpoint}/${recordId}/transition`,
+          payload
+        );
         const updated = res.data;
 
         // Invalidate collection queries in cache
@@ -115,8 +132,7 @@ export function useCollectionWorkflow<
       availableTransitions,
       explicitId,
       record,
-      collection.endpoint,
-      collection.name,
+      collection,
       currentState,
       client,
       queryClient,

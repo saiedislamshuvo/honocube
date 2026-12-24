@@ -3,6 +3,7 @@ import type { Collection, InferRecord } from "../types/collection.js";
 import type { ApiResponse } from "../client/api-client.js";
 import { useApiClient } from "./provider.js";
 import { queryKeys } from "./keys.js";
+import { collectionEndpoint, writePayload } from "../core/contract.js";
 
 export interface UpdateMutationVariables<TData> {
   id: string | number;
@@ -31,7 +32,7 @@ export function useCollectionMutation<TCollection extends Collection<any>>(
 ): UseCollectionMutationResult<TCollection> {
   const client = useApiClient();
   const queryClient = useQueryClient();
-  const endpoint = collection.endpoint || `/api/${collection.name}`;
+  const endpoint = collectionEndpoint(collection);
 
   const invalidate = () => {
     queryClient.invalidateQueries({
@@ -40,7 +41,12 @@ export function useCollectionMutation<TCollection extends Collection<any>>(
   };
 
   const create = useMutation({
-    mutationFn: (data: Partial<InferRecord<TCollection>>) => client.post<InferRecord<TCollection>>(endpoint, data),
+    // Kernel-managed fields never ride a write payload (see contract.ts).
+    mutationFn: (data: Partial<InferRecord<TCollection>>) =>
+      client.post<InferRecord<TCollection>>(
+        endpoint,
+        writePayload(collection, data as Record<string, any>, { mode: "create" })
+      ),
     onSuccess: invalidate,
   });
 
@@ -53,9 +59,12 @@ export function useCollectionMutation<TCollection extends Collection<any>>(
             ? ifMatch
             : `W/"${ifMatch}"`;
       }
+      const payload = writePayload(collection, data as Record<string, any>, {
+        mode: "update",
+      });
       return Object.keys(customHeaders).length > 0
-        ? client.patch<InferRecord<TCollection>>(`${endpoint}/${id}`, data, { headers: customHeaders })
-        : client.patch<InferRecord<TCollection>>(`${endpoint}/${id}`, data);
+        ? client.patch<InferRecord<TCollection>>(`${endpoint}/${id}`, payload, { headers: customHeaders })
+        : client.patch<InferRecord<TCollection>>(`${endpoint}/${id}`, payload);
     },
     onSuccess: invalidate,
   });

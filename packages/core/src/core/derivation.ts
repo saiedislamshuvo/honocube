@@ -522,6 +522,68 @@ export interface DerivedCollectionDefinition<
   endpoint: string;
   label: string;
   fields: TFields;
+  methods?: string[];
+  metadata?: boolean;
+  workflow?: any;
+  systemFields?: string[];
+  tenantField?: string;
+  versionControl?: any;
+}
+
+/**
+ * Extracts the frontend contract facts from a backend resource
+ * definition: mounted methods (opt-in awareness), the metadata opt-in,
+ * the workflow declaration, and the kernel-managed fields (hidden,
+ * soft-delete stamp, configured timestamps, tenant field, naming
+ * series). Importing the backend definition is optional — a
+ * hand-written collection declares the same facts itself — and every
+ * derived value can be overridden in the frontend config, which is a
+ * separate declaration from the backend's.
+ */
+export function deriveContractFromResource(rawResource: any): {
+  methods?: string[];
+  metadata?: boolean;
+  workflow?: any;
+  systemFields: string[];
+  tenantField?: string;
+  versionControl?: any;
+} {
+  const resource = unwrapResourceConfig(rawResource) ?? {};
+  const systemFields = new Set<string>();
+  if (Array.isArray(resource.hidden)) {
+    for (const field of resource.hidden) systemFields.add(String(field));
+  }
+  if (typeof resource.softDelete === "string") systemFields.add(resource.softDelete);
+  if (resource.timestamps) {
+    const ts = resource.timestamps === true ? {} : resource.timestamps;
+    systemFields.add(ts.createdAt ?? "createdAt");
+    systemFields.add(ts.updatedAt ?? "updatedAt");
+  }
+  let tenantField: string | undefined;
+  if (resource.tenancy !== false && resource.tenancy?.skip !== true) {
+    tenantField =
+      typeof resource.tenancy === "object" && resource.tenancy?.field
+        ? String(resource.tenancy.field)
+        : undefined;
+    // Only claim a tenant field the resource actually declares; the
+    // global tenancy field name is app-level config the resource
+    // definition alone does not carry.
+    if (tenantField) systemFields.add(tenantField);
+  }
+  if (resource.namingSeries?.field && resource.namingSeries.allowManual !== true) {
+    systemFields.add(String(resource.namingSeries.field));
+  }
+  if (resource.workflow) {
+    systemFields.add(resource.workflow.field || "status");
+  }
+  return {
+    methods: Array.isArray(resource.methods) ? [...resource.methods] : undefined,
+    metadata: resource.metadata === true ? true : undefined,
+    workflow: resource.workflow,
+    systemFields: [...systemFields],
+    tenantField,
+    versionControl: resource.versionControl,
+  };
 }
 
 /**
@@ -542,12 +604,14 @@ export function fromResource<
   const endpoint = `/api/${name}`;
   const label = toHumanLabel(name);
   const fields = deriveFieldsFromResource(resource, overrides) as TFields;
+  const contract = deriveContractFromResource(resource);
 
   return {
     name,
     endpoint,
     label,
     fields,
+    ...contract,
   };
 }
 

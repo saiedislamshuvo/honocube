@@ -12,6 +12,7 @@ import { useCollectionForm } from "../src/form/use-collection-form.js";
 const invoiceCollection = defineCollection({
   name: "invoices",
   endpoint: "/api/invoices",
+  methods: ["list", "detail", "create", "update", "delete", "transition"],
   fields: {
     customer: { type: "text", required: true },
     amount: { type: "currency", default: 100 },
@@ -69,10 +70,12 @@ describe("Collection Workflow Integration", () => {
 
     const qc = new QueryClient();
     const client = createApiClient(app);
-    const mockPatch = vi.fn().mockResolvedValue({
-      data: { id: "inv-101", customer: "Acme", status: "submitted" },
+    const mockPost = vi.fn().mockResolvedValue({
+      data: { id: "inv-101", customer: "Acme", status: "submitted", allowedActions: ["approve"] },
       meta: {},
     });
+    const mockPatch = vi.fn();
+    client.post = mockPost;
     client.patch = mockPatch;
 
     renderToString(
@@ -91,9 +94,12 @@ describe("Collection Workflow Integration", () => {
     // Execute transition
     await workflowHook.executeTransition("submit");
 
-    expect(mockPatch).toHaveBeenCalledWith("/api/invoices/inv-101", {
-      status: "submitted",
+    // Transition endpoint only — the status field is never PATCHed.
+    expect(mockPost).toHaveBeenCalledWith("/api/invoices/inv-101/transition", {
+      action: "submit",
+      expectedState: "draft",
     });
+    expect(mockPatch).not.toHaveBeenCalled();
     expect(onSuccessMock).toHaveBeenCalled();
   });
 

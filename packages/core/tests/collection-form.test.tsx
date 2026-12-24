@@ -172,13 +172,17 @@ describe("useCollectionForm", () => {
     hookResult.setFieldValue("customer", "Wayne Enterprises");
     await hookResult.handleSubmit();
 
+    // Computed fields are display-only: never sent as client-writable.
     expect(mockPost).toHaveBeenCalledWith(
       "/api/invoices",
       expect.objectContaining({
         customer: "Wayne Enterprises",
-        total: 100,
+        qty: 1,
+        rate: 100,
       })
     );
+    expect(mockPost.mock.calls[0][1]).not.toHaveProperty("total");
+    expect(mockPost.mock.calls[0][1]).not.toHaveProperty("subtotal");
     expect(onSuccessMock).toHaveBeenCalled();
   });
 

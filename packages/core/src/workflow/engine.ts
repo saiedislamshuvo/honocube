@@ -1,6 +1,54 @@
-import type { WorkflowConfig, WorkflowState } from "../types/workflow.js";
+import type { WorkflowConfig, WorkflowState, WorkflowTransition } from "../types/workflow.js";
 import type { AvailableTransition, WorkflowStateMeta } from "./types.js";
 import { toHumanLabel } from "../utils/format.js";
+
+/** Status column for a workflow (backend default: "status"). */
+export function workflowField(workflow: WorkflowConfig<any> | undefined): string {
+  return workflow?.field || "status";
+}
+
+/**
+ * Normalizes both workflow shapes to named transitions: the backend
+ * `actions` record (preferred), the legacy frontend `transitions` record,
+ * and the backend `transitions` array (unnamed entries are addressable by
+ * target state, exactly as on the transition endpoint).
+ */
+export function workflowTransitions<TRecord = Record<string, unknown>>(
+  workflow: WorkflowConfig<TRecord> | undefined
+): Array<{ name: string; transition: WorkflowTransition<TRecord> }> {
+  if (!workflow) return [];
+  const out: Array<{ name: string; transition: WorkflowTransition<TRecord> }> = [];
+  if (workflow.actions) {
+    for (const [name, transition] of Object.entries(workflow.actions)) {
+      out.push({ name, transition });
+    }
+  }
+  if (Array.isArray(workflow.transitions)) {
+    for (const transition of workflow.transitions) {
+      out.push({ name: transition.action || transition.to, transition });
+    }
+  } else if (workflow.transitions) {
+    for (const [name, transition] of Object.entries(workflow.transitions)) {
+      out.push({ name, transition });
+    }
+  }
+  return out;
+}
+
+function stateConfigOf(
+  workflow: WorkflowConfig<any> | undefined,
+  stateName: string
+): Omit<WorkflowState, "name"> | undefined {
+  const states = workflow?.states;
+  if (!states) return undefined;
+  if (Array.isArray(states)) {
+    const found = states.find((s) =>
+      typeof s === "string" ? s === stateName : s?.name === stateName
+    );
+    return typeof found === "object" && found !== null ? found : undefined;
+  }
+  return states[stateName];
+}
 
 /**
  * Resolves current workflow state string from record or workflow initial fallback.
@@ -10,7 +58,7 @@ export function getCurrentWorkflowState(
   record: Record<string, any>
 ): string {
   if (!workflow) return "";
-  const val = record?.[workflow.field];
+  const val = record?.[workflowField(workflow)];
   if (typeof val === "string" && val.trim() !== "") {
     return val;
   }
@@ -18,17 +66,25 @@ export function getCurrentWorkflowState(
 }
 
 /**
- * Checks whether the record is currently in a locked state where editing is prevented.
+ * Checks whether regular field editing is frozen in the record's state:
+ * legacy `locked` list, backend `editableStates` (anything outside is
+ * locked), or a per-state `editable: false` rule.
  */
 export function isRecordLocked(
   workflow: WorkflowConfig<any> | undefined,
   record: Record<string, any>
 ): boolean {
-  if (!workflow || !workflow.locked || !Array.isArray(workflow.locked)) {
-    return false;
-  }
+  if (!workflow) return false;
   const current = getCurrentWorkflowState(workflow, record);
-  return workflow.locked.includes(current);
+  if (Array.isArray(workflow.locked) && workflow.locked.includes(current)) {
+    return true;
+  }
+  if (Array.isArray(workflow.editableStates)) {
+    return !workflow.editableStates.includes(current);
+  }
+  const state = stateConfigOf(workflow, current);
+  if (state && state.editable === false) return true;
+  return false;
 }
 
 /**
@@ -38,29 +94,18 @@ export function getStateMetadata(
   workflow: WorkflowConfig<any> | undefined,
   stateName: string
 ): WorkflowStateMeta {
-  const isLocked = Boolean(workflow?.locked?.includes(stateName));
+  const isLocked = workflow
+    ? isRecordLocked(workflow, { [workflowField(workflow)]: stateName })
+    : false;
   const fallbackLabel = stateName ? toHumanLabel(stateName) : "Draft";
+  const state = stateConfigOf(workflow, stateName);
 
-  if (!workflow?.states || !Array.isArray(workflow.states)) {
+  if (state) {
     return {
+      ...state,
       name: stateName,
-      label: fallbackLabel,
-      variant: "default",
-      isLocked,
-    };
-  }
-
-  const found = workflow.states.find((s) =>
-    typeof s === "string" ? s === stateName : s?.name === stateName
-  );
-
-  if (typeof found === "object" && found !== null) {
-    const s = found as WorkflowState;
-    return {
-      name: s.name,
-      label: s.label || toHumanLabel(s.name),
-      color: s.color,
-      variant: s.variant || "default",
+      label: state.label || fallbackLabel,
+      variant: state.variant || "default",
       isLocked,
     };
   }
@@ -74,73 +119,95 @@ export function getStateMetadata(
 }
 
 /**
- * Computes all currently executable workflow transitions from current record state,
- * filtered by role permissions and custom execution preconditions.
+ * Computes the workflow actions the UI may offer from the record's state.
+ *
+ * When the record came from a detail response it carries the server's
+ * `allowedActions` — that list is authoritative (roles, permissions, and
+ * guards were already evaluated server-side) and filters everything else.
+ * Without it, transitions are filtered locally by source state, role
+ * (`roles` backend shape or legacy `role`), and `canExecute`.
  */
 export function getAvailableTransitions<TRecord = Record<string, unknown>>(
   workflow: WorkflowConfig<TRecord> | undefined,
   record: Record<string, any>,
   user?: Record<string, unknown>
 ): AvailableTransition<TRecord>[] {
-  if (!workflow || !workflow.transitions) {
-    return [];
-  }
+  if (!workflow) return [];
 
   const current = getCurrentWorkflowState(workflow, record);
+  const allowedActions = Array.isArray(record?.allowedActions)
+    ? (record.allowedActions as unknown[]).map(String)
+    : undefined;
   const result: AvailableTransition<TRecord>[] = [];
 
-  for (const [key, transition] of Object.entries(workflow.transitions)) {
-    // 1. Source state matching
-    const fromList = Array.isArray(transition.from)
-      ? transition.from
-      : [transition.from];
-    const fromMatches = fromList.includes(current) || fromList.includes("*");
-    if (!fromMatches) {
+  for (const { name, transition } of workflowTransitions(workflow)) {
+    if (allowedActions && !allowedActions.includes(name)) {
       continue;
     }
 
-    // 2. Role permission check
-    if (transition.role) {
-      const allowedRoles = Array.isArray(transition.role)
-        ? transition.role
-        : [transition.role];
-
-      const userRoles: string[] = [];
-      if (user?.role) userRoles.push(String(user.role));
-      if (Array.isArray(user?.roles)) {
-        userRoles.push(...user.roles.map(String));
-      }
-
-      const hasRole = allowedRoles.some((r) => userRoles.includes(r));
-      if (!hasRole) {
-        continue;
-      }
+    const fromList = Array.isArray(transition.from)
+      ? transition.from
+      : [transition.from];
+    if (!fromList.includes(current) && !fromList.includes("*")) {
+      continue;
     }
 
-    // 3. Execution precondition guard
-    if (typeof transition.canExecute === "function") {
-      try {
-        const allowed = transition.canExecute({
-          record: record as TRecord,
-          user,
-        });
-        if (!allowed) {
+    // Server-evaluated allowedActions already applied role/permission/
+    // guard rules; local role checks only run without that evidence.
+    if (!allowedActions) {
+      const allowedRoles = transition.roles
+        ? [...transition.roles]
+        : transition.role
+          ? Array.isArray(transition.role)
+            ? [...transition.role]
+            : [transition.role]
+          : undefined;
+      if (allowedRoles) {
+        const userRoles: string[] = [];
+        if (user?.role) userRoles.push(String(user.role));
+        if (Array.isArray(user?.roles)) {
+          userRoles.push(...user.roles.map(String));
+        }
+        if (!allowedRoles.some((r) => userRoles.includes(r))) {
           continue;
         }
-      } catch {
-        continue;
+      }
+
+      if (typeof transition.canExecute === "function") {
+        try {
+          if (!transition.canExecute({ record: record as TRecord, user })) {
+            continue;
+          }
+        } catch {
+          continue;
+        }
       }
     }
 
     result.push({
-      name: key,
-      to: transition.to,
-      from: transition.from,
-      label: transition.label || toHumanLabel(key || transition.to),
+      ...transition,
+      name,
+      label: transition.label || toHumanLabel(name || transition.to),
       variant: transition.variant || "default",
-      role: transition.role,
-      canExecute: transition.canExecute,
     });
+  }
+
+  // Server allows an action the frontend config does not declare: still
+  // offer it (label from the action name) rather than hiding a real
+  // operation. Target state is unknown locally; execution sends the
+  // action name and the server resolves it.
+  if (allowedActions) {
+    for (const name of allowedActions) {
+      if (!result.some((t) => t.name === name)) {
+        result.push({
+          name,
+          from: current,
+          to: "",
+          label: toHumanLabel(name),
+          variant: "default",
+        });
+      }
+    }
   }
 
   return result;

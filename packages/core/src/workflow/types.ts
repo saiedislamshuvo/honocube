@@ -45,11 +45,14 @@ export interface UseWorkflowReturn<TRecord = Record<string, unknown>> {
   canTransitionTo: (targetState: string) => boolean;
 
   /**
-   * Dispatches transition mutation to the backend and updates cache.
+   * Executes a workflow action through `POST /:id/transition` and
+   * updates cache. The status field is never PATCHed directly. Pass
+   * `reason` for actions declared `requireReason`, and
+   * `expectedVersion` to bind the transition to the seen OCC version.
    */
   executeTransition: (
     actionOrTarget: string,
-    patch?: Partial<TRecord>
+    options?: { reason?: string; expectedVersion?: string | number }
   ) => Promise<TRecord>;
 
   /**

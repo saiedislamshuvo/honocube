@@ -9,6 +9,7 @@ import type {
 import type { FieldConfig } from "../types/fields.js";
 import { toHumanLabel } from "../utils/format.js";
 import {
+  deriveContractFromResource,
   deriveFieldsFromDrizzleTable,
   deriveFieldsFromResource,
   getDrizzleTableName,
@@ -145,9 +146,15 @@ export function defineCollection(config: any): Collection<any> {
     identifier = { field: "id", ...(titleField ? { titleField } : {}) };
   }
 
+  // Optional backend-definition import: derive the contract facts
+  // (methods, metadata, workflow, kernel fields); explicit frontend
+  // config always wins — the two declarations stay separate.
+  const derivedContract = anyConfig.resource
+    ? deriveContractFromResource(anyConfig.resource)
+    : undefined;
+
   const versionControl =
-    anyConfig.versionControl ??
-    (anyConfig.resource ? unwrapResourceConfig(anyConfig.resource).versionControl : undefined);
+    anyConfig.versionControl ?? derivedContract?.versionControl;
 
   const fieldKeys = Object.keys(derivedFields);
 
@@ -161,6 +168,13 @@ export function defineCollection(config: any): Collection<any> {
     defaultView,
     identifier,
     versionControl,
+    methods: anyConfig.methods ?? derivedContract?.methods,
+    metadata: anyConfig.metadata ?? derivedContract?.metadata,
+    workflow: anyConfig.workflow ?? derivedContract?.workflow,
+    tenantField: anyConfig.tenantField ?? derivedContract?.tenantField,
+    systemFields: Array.from(
+      new Set([...(derivedContract?.systemFields ?? []), ...(anyConfig.systemFields ?? [])])
+    ),
     _isCollection: true,
     getField: (key: string) => (derivedFields as any)[key],
     getFieldKeys: () => fieldKeys,

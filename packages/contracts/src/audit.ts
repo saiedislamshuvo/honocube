@@ -1,5 +1,5 @@
 /**
- * Audit trail contracts — the manager implementation lives in `@honocube/api`.
+ * Audit trail contracts — the manager implementation lives in `@honocube/audit`.
  */
 
 import type { PluginTenantScope } from "./plugin-tenant.js";

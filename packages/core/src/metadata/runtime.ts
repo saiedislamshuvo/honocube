@@ -2,8 +2,9 @@ import type { Collection } from "../types/collection.js";
 import type { FieldConfig } from "../types/fields.js";
 // Metadata contracts and the pure validators live in
 // @honocube/contracts (core holds no server runtime; the stores and
-// plugin live in @honocube/metadata). UI is unbound: these helpers
-// only shape definitions/values for forms and tables.
+// plugin live in @honocube/metadata). Values ride create/update payloads
+// as the nested `metadata` object when the collection mirrors the
+// backend `metadata: true` opt-in (see core/contract writePayload).
 import {
   type MetadataFieldType,
   type MetadataFieldDefinition,
@@ -88,6 +89,7 @@ export function injectMetadataIntoCollection<T extends Collection<any>>(
 
   const augmentedCollection: Collection<any> = {
     ...collection,
+    metadata: true,
     fields: allFields,
     getFieldKeys: () => allKeys,
     getField: (key: string) => {
