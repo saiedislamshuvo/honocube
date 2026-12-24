@@ -57,6 +57,8 @@ interface ColumnInfo {
   columnType: string;
   textType?: string;
   length?: number;
+  precision?: number;
+  scale?: number;
   withTimezone?: boolean;
   notNull: boolean;
   primary: boolean;
@@ -96,6 +98,10 @@ function sqlType(dialect: TableDialect, column: ColumnInfo): string {
         case "PgTimestamp":
         case "PgTimestampString":
           return column.withTimezone ? "timestamptz" : "timestamp";
+        case "PgNumeric":
+          return column.precision !== undefined
+            ? `numeric(${column.precision}, ${column.scale ?? 0})`
+            : "numeric";
         case "PgJsonb": return "jsonb";
         case "PgJson": return "json";
         default: return fail();
@@ -112,6 +118,10 @@ function sqlType(dialect: TableDialect, column: ColumnInfo): string {
         case "MySqlTimestampString": return "timestamp";
         case "MySqlDateTime":
         case "MySqlDateTimeString": return "datetime";
+        case "MySqlDecimal":
+          return column.precision !== undefined
+            ? `decimal(${column.precision}, ${column.scale ?? 0})`
+            : "decimal";
         case "MySqlJson": return "json";
         default: return fail();
       }
@@ -154,6 +164,10 @@ function tsBuilder(dialect: TableDialect, column: ColumnInfo): string {
           return column.withTimezone
             ? `timestamp(${name}, { withTimezone: true, mode: "string" })`
             : `timestamp(${name}, { mode: "string" })`;
+        case "PgNumeric":
+          return column.precision !== undefined
+            ? `numeric(${name}, { precision: ${column.precision}, scale: ${column.scale ?? 0} })`
+            : `numeric(${name})`;
         case "PgJsonb": return `jsonb(${name})`;
         case "PgJson": return `json(${name})`;
         default: return fail();
@@ -170,6 +184,10 @@ function tsBuilder(dialect: TableDialect, column: ColumnInfo): string {
         case "MySqlTimestampString": return `timestamp(${name}, { mode: "string" })`;
         case "MySqlDateTime": return `datetime(${name})`;
         case "MySqlDateTimeString": return `datetime(${name}, { mode: "string" })`;
+        case "MySqlDecimal":
+          return column.precision !== undefined
+            ? `decimal(${name}, { precision: ${column.precision}, scale: ${column.scale ?? 0} })`
+            : `decimal(${name})`;
         case "MySqlJson": return `json(${name})`;
         default: return fail();
       }
@@ -278,6 +296,8 @@ export function deriveTableGist(
     columnType: column.columnType,
     textType: column.textType,
     length: column.length,
+    precision: column.precision,
+    scale: column.scale,
     withTimezone: column.withTimezone,
     notNull: Boolean(column.notNull),
     primary: Boolean(column.primary),
@@ -293,9 +313,12 @@ export function deriveTableGist(
       ? columns.filter((c) => c.primary).map((c) => c.name)
       : [];
   const checks: Array<{ name: string; value: any }> = config.checks ?? [];
-  const indexes: Array<{ name: string; columns: string[]; unique: boolean }> = (
-    config.indexes ?? []
-  ).map((index: any) => {
+  const indexes: Array<{
+    name: string;
+    columns: string[];
+    unique: boolean;
+    where?: any;
+  }> = (config.indexes ?? []).map((index: any) => {
     const columns = index.config.columns.map((c: any) => {
       if (typeof c?.name !== "string") {
         throw new Error(
@@ -306,7 +329,15 @@ export function deriveTableGist(
       }
       return c.name;
     });
-    return { name: index.config.name, columns, unique: Boolean(index.config.unique) };
+    return {
+      name: index.config.name,
+      columns,
+      unique: Boolean(index.config.unique),
+      // Partial index predicate (pg/sqlite); MySQL has none, so a
+      // mysql factory must not declare one — renderCheckSql fails
+      // loudly on shapes it cannot render faithfully either way.
+      where: index.config.where,
+    };
   });
   const uniqueConstraints: Array<{ name: string; columns: string[] }> = (
     config.uniqueConstraints ?? []
@@ -351,7 +382,11 @@ export function deriveTableGist(
   for (const index of indexes) {
     sqlText +=
       `\nCREATE ${index.unique ? "UNIQUE " : ""}INDEX ${quote(dialect, index.name)} ON ${quote(dialect, tableName)} ` +
-      `(${index.columns.map((name) => quote(dialect, name)).join(", ")});`;
+      `(${index.columns.map((name) => quote(dialect, name)).join(", ")})` +
+      (index.where
+        ? ` WHERE ${renderCheckSql(dialect, index.where, "sql", propertyByName)}`
+        : "") +
+      ";";
   }
 
   // --- TypeScript ---
@@ -392,13 +427,18 @@ export function deriveTableGist(
     const builder = index.unique ? "uniqueIndex" : "index";
     builderNames.add(builder);
     extras.push(
-      `${builder}(${JSON.stringify(index.name)}).on(${index.columns.map((name) => `t.${propertyByName.get(name)}`).join(", ")})`
+      `${builder}(${JSON.stringify(index.name)}).on(${index.columns.map((name) => `t.${propertyByName.get(name)}`).join(", ")})` +
+        (index.where
+          ? `.where(sql\`${renderCheckSql(dialect, index.where, "ts", propertyByName)}\`)`
+          : "")
     );
   }
   const imports = [
     `import { ${[...builderNames].sort().join(", ")} } from "${module}";`,
   ];
-  if (checks.length > 0) imports.push(`import { sql } from "drizzle-orm";`);
+  if (checks.length > 0 || indexes.some((index) => index.where)) {
+    imports.push(`import { sql } from "drizzle-orm";`);
+  }
   const varName = tableName.replace(/_([a-z])/g, (_, ch: string) =>
     ch.toUpperCase()
   );

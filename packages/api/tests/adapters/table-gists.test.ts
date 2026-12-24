@@ -189,3 +189,68 @@ describe("gist SQL generation — mysql (SIMULATED, SQL-generation only)", () =>
     expect(guard.sql).toContain("CONSTRAINT `honocube_write_guard_ok` CHECK (`ok` = 1)");
   });
 });
+
+describe("gist derivation — numeric/decimal + partial indexes (Phase 3)", () => {
+  it("derives pg numeric + partial unique index, executes it live", { timeout: 60_000 }, async (ctx) => {
+    const { pgTable, text, numeric, boolean, uniqueIndex } =
+      await import("drizzle-orm/pg-core");
+    const { sql } = await import("drizzle-orm");
+    const table = pgTable("probe_rates", {
+      code: text("code").primaryKey(),
+      rate: numeric("rate", { precision: 20, scale: 10 }).notNull(),
+      isBase: boolean("is_base"),
+    }, (t) => [
+      uniqueIndex("probe_rates_base_unique").on(t.isBase).where(sql`${t.isBase} = true`),
+    ]);
+    const gist = deriveTableGist("probe", "postgresql", "declareProbeTable", table);
+    expect(gist.sql).toContain('"rate" numeric(20, 10) NOT NULL');
+    expect(gist.sql).toContain(
+      'CREATE UNIQUE INDEX "probe_rates_base_unique" ON "probe_rates" ("is_base") WHERE "is_base" = true;'
+    );
+    expect(gist.typescript).toContain('numeric("rate", { precision: 20, scale: 10 })');
+    expect(gist.typescript).toContain(".where(sql`${t.isBase} = true`)");
+    const harness = await setupDialect("postgresql");
+    if (!harness) {
+      ctx.skip("postgresql via pglite (live) driver not installed (scratch-only dependency)");
+      return;
+    }
+    harnesses.push(harness);
+    await harness.execSql(gist.sql);
+    await harness.execSql(`INSERT INTO probe_rates VALUES ('USD', '1', true), ('EUR', '0.9', false), ('GBP', '0.8', false)`);
+    await expect(
+      harness.execSql(`INSERT INTO probe_rates VALUES ('JPY', '150', true)`)
+    ).rejects.toThrow();
+  });
+
+  it("derives mysql decimal + sqlite partial unique index shapes", async () => {
+    const { mysqlTable, varchar, decimal } = await import("drizzle-orm/mysql-core");
+    const mysql = deriveTableGist("probe", "mysql", "declareProbeTable",
+      mysqlTable("probe_rates", {
+        code: varchar("code", { length: 16 }).primaryKey(),
+        rate: decimal("rate", { precision: 20, scale: 10 }).notNull(),
+      }));
+    expect(mysql.sql).toContain("`rate` decimal(20, 10) NOT NULL");
+    expect(mysql.typescript).toContain('decimal("rate", { precision: 20, scale: 10 })');
+
+    const { sqliteTable, text, integer, uniqueIndex } =
+      await import("drizzle-orm/sqlite-core");
+    const { sql } = await import("drizzle-orm");
+    const lite = deriveTableGist("probe", "sqlite", "declareProbeTable",
+      sqliteTable("probe_rates", {
+        code: text("code").primaryKey(),
+        isBase: integer("is_base", { mode: "boolean" }),
+      }, (t) => [
+        uniqueIndex("probe_rates_base_unique").on(t.isBase).where(sql`${t.isBase} = 1`),
+      ]));
+    expect(lite.sql).toContain(
+      'CREATE UNIQUE INDEX "probe_rates_base_unique" ON "probe_rates" ("is_base") WHERE "is_base" = 1;'
+    );
+    const harness = await setupDialect("sqlite");
+    harnesses.push(harness!);
+    await harness!.execSql(lite.sql);
+    await harness!.execSql(`INSERT INTO probe_rates VALUES ('USD', 1), ('EUR', 0), ('GBP', 0)`);
+    await expect(
+      harness!.execSql(`INSERT INTO probe_rates VALUES ('JPY', 1)`)
+    ).rejects.toThrow();
+  });
+});
