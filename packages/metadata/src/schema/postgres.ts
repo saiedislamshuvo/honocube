@@ -1,20 +1,25 @@
 /**
- * PostgreSQL table factory for runtime metadata fields.
+ * PostgreSQL table factories for metadata.
  * The single column contract — `schema/postgres.sql` and the docs gist are
- * generated from this factory (scripts/generate-table-gists.mjs).
+ * generated from these factories (scripts/generate-table-gists.mjs).
+ *
+ * Two tables: the shared definitions table, and one values table per
+ * metadata-enabled resource. The developer names the values table
+ * after their resource (`purchase_order_metadatas`) and owns the
+ * migration — Honocube never creates either table.
  */
 
-import { pgTable, text, integer, jsonb, boolean, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, jsonb, boolean, bigint, index, uniqueIndex } from "drizzle-orm/pg-core";
 
-export function declareMetadataFieldTable(name = "metadata_definitions") {
+export function declareMetadataDefinitionTable(name = "metadata_definitions") {
   return pgTable(name, {
     id: text("id").primaryKey(),
-    collection: text("collection").notNull(),
+    resource: text("resource").notNull(),
     name: text("name").notNull(),
     label: text("label").notNull(),
     type: text("type").notNull(),
     options: jsonb("options"),
-    defaultValue: text("default_value"),
+    defaultValue: text("default_value"), // JSON-encoded, type-preserving
     placeholder: text("placeholder"),
     description: text("description"),
     required: boolean("required"),
@@ -24,15 +29,42 @@ export function declareMetadataFieldTable(name = "metadata_definitions") {
     // NULL tenants would be distinct under a unique index.
     tenantId: text("tenant_id").notNull().default(""),
   }, (table) => [
-    // Definition list: collection + tenant scope (perf B). The
-    // collection prefix also serves collection-only lookups.
-    index(`${name}_collection_tenant_idx`).on(table.collection, table.tenantId),
-    uniqueIndex(`${name}_collection_name_tenant_unique`).on(
-      table.collection,
+    index(`${name}_resource_tenant_idx`).on(table.resource, table.tenantId),
+    uniqueIndex(`${name}_resource_name_tenant_unique`).on(
+      table.resource,
       table.name,
       table.tenantId
     ),
   ]);
 }
 
-export type MetadataFieldTable = ReturnType<typeof declareMetadataFieldTable>;
+/**
+ * Values table for ONE resource — the name is required and is yours
+ * to choose, conventionally `<resource>_metadatas`
+ * (e.g. `declareMetadataTable("purchase_order_metadatas")`). One row
+ * per (record, tenant) holding the JSON values object; values are
+ * validated against the definitions at write time and are not core
+ * reporting data.
+ */
+export function declareMetadataTable(name: string) {
+  if (!name) {
+    throw new Error(
+      'declareMetadataTable: table name is required — name it after your resource, e.g. declareMetadataTable("purchase_order_metadatas").'
+    );
+  }
+  return pgTable(name, {
+    id: text("id").primaryKey(),
+    recordId: text("record_id").notNull(),
+    tenantId: text("tenant_id").notNull().default(""),
+    values: jsonb("values").notNull(),
+    // Epoch milliseconds: bigint mode-number (int32 would overflow).
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  }, (table) => [
+    uniqueIndex(`${name}_record_tenant_unique`).on(table.recordId, table.tenantId),
+    index(`${name}_tenant_idx`).on(table.tenantId),
+  ]);
+}
+
+export type MetadataDefinitionTable = ReturnType<typeof declareMetadataDefinitionTable>;
+export type MetadataTable = ReturnType<typeof declareMetadataTable>;

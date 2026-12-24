@@ -1699,6 +1699,16 @@ export interface ResourceConfig<
    * are always stripped and cannot be opted in.
    */
   includeRestrictedFields?: boolean | string[];
+  /**
+   * Per-resource metadata (typed field definitions + per-record
+   * values, `@honocube/metadata`). Default off. `true` requires the
+   * metadata plugin with an explicit value store for this resource
+   * (its own `<resource>_metadatas` table, developer-migrated via
+   * the gist) — assembly fails loudly without it; there is no
+   * implicit in-memory store. Values are validated against the
+   * tenant's definitions and are not core reporting data.
+   */
+  metadata?: boolean;
   namingSeries?: NamingSeriesConfig<AppContext, TSelect>;
   workflow?: WorkflowConfig<AppContext, TSelect>;
   audit?: boolean | AuditConfig<AppContext, TSelect>;

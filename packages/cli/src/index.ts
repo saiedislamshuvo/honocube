@@ -39,7 +39,7 @@ export const PLUGIN_PACKAGES: Record<
 > = {
   audit: { pkg: "@honocube/audit", factory: "@honocube/audit/schema/sqlite", factoryName: "declareAuditTable", tables: "audit_logs" },
   webhooks: { pkg: "@honocube/webhooks", factory: "@honocube/webhooks/schema/sqlite", factoryName: "declareOutboxTable / declareWebhookDeliveryTable / declareWebhookEndpointTable", tables: "webhook_outbox, webhook_deliveries, webhook_endpoints" },
-  "metadata": { pkg: "@honocube/metadata", factory: "@honocube/metadata/schema/sqlite", factoryName: "declareMetadataFieldTable", tables: "metadata_definitions" },
+  "metadata": { pkg: "@honocube/metadata", factory: "@honocube/metadata/schema/sqlite", factoryName: "declareMetadataDefinitionTable / declareMetadataTable", tables: "metadata_definitions, <resource>_metadatas" },
   notifications: { pkg: "@honocube/notifications", factory: "@honocube/notifications/schema/sqlite", factoryName: "declareNotificationTable / declareNotificationRuleTable", tables: "notifications, notification_rules" },
   automation: { pkg: "@honocube/automation", factory: "@honocube/automation/schema/sqlite", factoryName: "declareAutomationRuleTable / declareAutomationRunTable", tables: "automation_rules, automation_runs" },
   media: { pkg: "@honocube/media", factory: "@honocube/media/schema/sqlite", factoryName: "declareMediaAssetTable", tables: "media_assets" },

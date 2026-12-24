@@ -21,7 +21,7 @@ describe("Runtime Metadata Fields in Collections (Issue #141)", () => {
   const metadata: MetadataFieldDefinition[] = [
     {
       id: "cf-serial",
-      collection: "orders",
+      resource: "orders",
       name: "serialNumber",
       label: "Device Serial Number",
       type: "text",
@@ -30,7 +30,7 @@ describe("Runtime Metadata Fields in Collections (Issue #141)", () => {
     },
     {
       id: "cf-warranty",
-      collection: "orders",
+      resource: "orders",
       name: "warrantyMonths",
       label: "Warranty Period (Months)",
       type: "number",
@@ -38,7 +38,7 @@ describe("Runtime Metadata Fields in Collections (Issue #141)", () => {
     },
     {
       id: "cf-tier",
-      collection: "orders",
+      resource: "orders",
       name: "customerTier",
       label: "Customer Tier",
       type: "select",

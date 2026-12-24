@@ -72,7 +72,7 @@ export function MetadataManagerDialog({
 
     const newField: MetadataFieldDefinition = {
       id: `cf_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      collection: collectionName,
+      resource: collectionName,
       name: name.trim(),
       label: label.trim(),
       type,
@@ -135,7 +135,7 @@ export function MetadataManagerDialog({
 
             {metadata.length === 0 ? (
               <div className="rounded-md border border-dashed p-4 text-center text-muted-foreground">
-                No metadata fields defined yet for this collection.
+                No metadata fields defined yet for this resource.
               </div>
             ) : (
               <div className="rounded-md border divide-y max-h-48 overflow-y-auto">

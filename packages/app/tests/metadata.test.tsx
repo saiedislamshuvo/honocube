@@ -11,7 +11,7 @@ describe("Metadata Fields UI Components (Issue #141)", () => {
   const mockMetadata: MetadataFieldDefinition[] = [
     {
       id: "cf-1",
-      collection: "orders",
+      resource: "orders",
       name: "serialNumber",
       label: "Serial Number",
       type: "text",
@@ -20,7 +20,7 @@ describe("Metadata Fields UI Components (Issue #141)", () => {
     },
     {
       id: "cf-2",
-      collection: "orders",
+      resource: "orders",
       name: "warrantyPeriod",
       label: "Warranty (Years)",
       type: "number",
@@ -28,14 +28,14 @@ describe("Metadata Fields UI Components (Issue #141)", () => {
     },
     {
       id: "cf-3",
-      collection: "orders",
+      resource: "orders",
       name: "rushDelivery",
       label: "Rush Delivery",
       type: "boolean",
     },
     {
       id: "cf-4",
-      collection: "orders",
+      resource: "orders",
       name: "channelSource",
       label: "Channel Source",
       type: "select",

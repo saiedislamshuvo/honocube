@@ -439,9 +439,11 @@ export type {
   DispatchedNotification,
 } from "./notifications/rules.js";
 
-// Runtime User-Defined Metadata Fields (Issue #141)
+// Per-resource metadata fields (definitions/values; UI unbound)
 export {
-  validateMetadata,
+  validateMetadataDefinition,
+  validateMetadataValues,
+  effectiveMetadataValues,
   injectMetadataIntoCollection,
   extractMetadata,
   mergeMetadataWithRecord,
@@ -450,7 +452,7 @@ export {
 export type {
   MetadataFieldType,
   MetadataFieldDefinition,
-  MetadataStore,
+  MetadataValues,
 } from "./metadata/runtime.js";
 
 // Low-Code Workflow Automation Engine (Issue #142)

@@ -1,4 +1,3 @@
-import { SYSTEM_TENANT_SCOPE } from "@honocube/contracts";
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
@@ -6,11 +5,12 @@ import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { createApp, createDrizzleAdapter } from "@honocube/api";
 import { createMetadataPlugin } from "../src/plugin.js";
-import { createMemoryMetadataFieldDefStore, type MetadataFieldDefStore } from "../src/store.js";
-import { createDrizzleMetadataFieldDefStore } from "../src/drizzle.js";
-import { declareMetadataFieldTable } from "../src/schema/sqlite.js";
+import {
+  createMemoryMetadataDefinitionStore,
+  createMemoryMetadataValueStore,
+} from "../src/store.js";
 
-const posts = sqliteTable("posts", {
+const purchaseOrders = sqliteTable("purchase_orders", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   title: text("title").notNull(),
 });
@@ -18,87 +18,115 @@ const posts = sqliteTable("posts", {
 async function setup() {
   const client = createClient({ url: ":memory:" });
   const db = drizzle(client);
-  await client.execute(`CREATE TABLE posts (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL)`);
-  await client.execute(`CREATE TABLE metadata_definitions (
-    id TEXT PRIMARY KEY, collection TEXT NOT NULL, name TEXT NOT NULL,
-    label TEXT NOT NULL, type TEXT NOT NULL, options TEXT, default_value TEXT,
-    placeholder TEXT, description TEXT, required INTEGER, position INTEGER,
-    tenant_id TEXT
-  )`);
+  await client.execute(
+    `CREATE TABLE purchase_orders (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL)`
+  );
   return { client, db, adapter: createDrizzleAdapter(db, { dialect: "sqlite" }) };
 }
 
 const warrantyDef = {
-  id: "cf1",
-  collection: "posts",
+  id: "md1",
+  resource: "purchase_orders",
   name: "warrantyMonths",
   label: "Warranty Months",
   type: "number" as const,
   required: true,
 };
 
-describe("createMetadataPlugin — stores, routes, validation (Issue #240)", () => {
-  it("mode 1+4: memory store CRUD and custom-port compatibility", async () => {
-    const store = createMemoryMetadataFieldDefStore([warrantyDef]);
-    expect(store.list(SYSTEM_TENANT_SCOPE, "posts")).toHaveLength(1);
-    const created = store.create({ ...warrantyDef, id: "cf2", name: "serial", label: "Serial", required: false });
-    expect((created as any).id).toBe("cf2");
-    expect(store.get("cf1", SYSTEM_TENANT_SCOPE)).toBeDefined();
-    expect(store.update("cf1", { label: "Warranty" }, SYSTEM_TENANT_SCOPE)).toBeDefined();
-    expect(store.delete("cf2", SYSTEM_TENANT_SCOPE)).toBe(true);
-    store.clear(SYSTEM_TENANT_SCOPE);
-    expect(store.list(SYSTEM_TENANT_SCOPE)).toHaveLength(0);
+function memoryPlugin(extra: Record<string, unknown> = {}) {
+  return createMetadataPlugin({
+    public: true,
+    tenancy: { mode: "single" },
+    definitions: createMemoryMetadataDefinitionStore(),
+    values: { purchase_orders: createMemoryMetadataValueStore("purchase_orders") },
+    ...extra,
+  } as any);
+}
 
-    // mode 4: any object with the port shape works
-    const custom: MetadataFieldDefStore = createMemoryMetadataFieldDefStore();
-    expect(await custom.list(SYSTEM_TENANT_SCOPE)).toHaveLength(0);
+describe("createMetadataPlugin — gating, routes, validation", () => {
+  it("stores are explicit: missing definitions/values fails at construction", () => {
+    expect(() => createMetadataPlugin({} as any)).toThrow(/definitions store is required/);
+    expect(() =>
+      createMetadataPlugin({ definitions: createMemoryMetadataDefinitionStore() } as any)
+    ).toThrow(/values is required/);
   });
 
-  it("mode 2+3: drizzle store over declared schema and a bring-your-own table", async () => {
-    const { db, client } = await setup();
-    const store = createDrizzleMetadataFieldDefStore({ db, table: declareMetadataFieldTable() });
-    await store.create(warrantyDef);
-    expect(await store.list(SYSTEM_TENANT_SCOPE, "posts")).toHaveLength(1);
-    expect(await store.get("cf1", SYSTEM_TENANT_SCOPE)).toBeDefined();
-    await store.delete("cf1", SYSTEM_TENANT_SCOPE);
-    expect(await store.list(SYSTEM_TENANT_SCOPE)).toHaveLength(0);
-
-    const byo = createDrizzleMetadataFieldDefStore({ db, table: declareMetadataFieldTable("metadata_definitions") });
-    await byo.create({ ...warrantyDef, id: "cf9" });
-    expect(await byo.get("cf9", SYSTEM_TENANT_SCOPE)).toBeDefined();
-    await client.close();
+  it("metadata: true without the plugin fails app assembly", async () => {
+    const { adapter } = await setup();
+    const app = createApp({ adapter });
+    const resource = app.defineResource({
+      public: true,
+      name: "purchase_orders",
+      table: purchaseOrders,
+      metadata: true,
+      validator: z.object({ title: z.string() }),
+    } as any);
+    expect(() => app.defineApi({ purchase_orders: resource })).toThrow(
+      /metadata: true but no metadata plugin/
+    );
   });
 
-  it("validates create/update payloads through the kernel write seam", async () => {
+  it("metadata: true without a value store for that resource fails registration", async () => {
     const { adapter } = await setup();
     const app = createApp({
       adapter,
-      plugins: [createMetadataPlugin({ public: true, tenancy: { mode: "single" }, store: createMemoryMetadataFieldDefStore(), definitions: [warrantyDef] })],
+      plugins: [
+        createMetadataPlugin({
+          public: true,
+          tenancy: { mode: "single" },
+          definitions: createMemoryMetadataDefinitionStore(),
+          values: { invoices: createMemoryMetadataValueStore("invoices") },
+        }),
+      ],
     });
-    const postsResource = app.defineResource({ public: true, name: "posts",
-      table: posts,
-      validator: z.object({ title: z.string(), warrantyMonths: z.number().optional() }),
-    });
+    const resource = app.defineResource({
+      public: true,
+      name: "purchase_orders",
+      table: purchaseOrders,
+      metadata: true,
+      validator: z.object({ title: z.string() }),
+    } as any);
+    expect(() => app.defineApi({ purchase_orders: resource })).toThrow(
+      /no metadata value store is registered/
+    );
+  });
 
-    // create missing the required metadata field → 422
-    const bad = await postsResource.request("/", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ title: "No warranty" }),
+  it("validates payload metadata through the kernel write seam", async () => {
+    const { adapter } = await setup();
+    const app = createApp({
+      adapter,
+      plugins: [memoryPlugin({ seed: [warrantyDef] })],
     });
-    expect(bad.status).toBe(422);
+    const resource = app.defineResource({
+      public: true,
+      name: "purchase_orders",
+      table: purchaseOrders,
+      metadata: true,
+      validator: z.object({
+        title: z.string(),
+        metadata: z.record(z.string(), z.unknown()).optional(),
+      }),
+    } as any);
+    const api = app.defineApi({ purchase_orders: resource });
+    const post = (body: unknown) =>
+      api.request("/purchase_orders", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
 
-    // create with the field → 201
-    const good = await postsResource.request("/", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ title: "Warranted", warrantyMonths: 24 }),
-    });
+    // Create without required metadata -> 422.
+    expect((await post({ title: "No warranty" })).status).toBe(422);
+    // Create with invalid metadata value -> 422.
+    expect(
+      (await post({ title: "Bad", metadata: { warrantyMonths: "abc" } })).status
+    ).toBe(422);
+    // Create with valid metadata -> 201.
+    const good = await post({ title: "Warranted", metadata: { warrantyMonths: 24 } });
     expect(good.status).toBe(201);
-
-    // partial update without the field → allowed (only provided keys checked)
-    const created = await good.json();
-    const patch = await postsResource.request(`/${(created as any).data.id}`, {
+    const created = (await good.json()) as any;
+    // Partial update without metadata -> allowed.
+    const patch = await api.request(`/purchase_orders/${created.data.id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ title: "Renamed" }),
@@ -106,42 +134,94 @@ describe("createMetadataPlugin — stores, routes, validation (Issue #240)", () 
     expect(patch.status).toBe(200);
   });
 
-  it("serves the /metadata admin routes and guards them", async () => {
+  it("serves definition + value routes and guards them", async () => {
     const { adapter } = await setup();
-    const app = createApp({
-      adapter,
-      plugins: [createMetadataPlugin({ public: true, tenancy: { mode: "single" }, store: createMemoryMetadataFieldDefStore(), authorize: async () => true })],
-    });
+    const app = createApp({ adapter, plugins: [memoryPlugin({ authorize: async () => true })] });
     const api = app.defineApi({});
+    const json = { headers: { "content-type": "application/json" } };
 
-    const create = await api.request("/metadata", {
+    const create = await api.request("/metadata/definitions", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      ...json,
       body: JSON.stringify(warrantyDef),
     });
     expect(create.status).toBe(201);
-    expect(((await (await api.request("/metadata")).json()) as any).data).toHaveLength(1);
-    expect((await api.request("/metadata/cf1")).status).toBe(200);
+    expect(
+      ((await (await api.request("/metadata/definitions?resource=purchase_orders")).json()) as any)
+        .data
+    ).toHaveLength(1);
+    expect((await api.request("/metadata/definitions/md1")).status).toBe(200);
+
+    // Invalid definition -> 422 typed errors.
+    const badDef = await api.request("/metadata/definitions", {
+      method: "POST",
+      ...json,
+      body: JSON.stringify({ ...warrantyDef, id: "md2", name: "bad name" }),
+    });
+    expect(badDef.status).toBe(422);
+    expect(((await badDef.json()) as any).code).toBe("METADATA_VALIDATION");
+
+    // Values: set / get / patch / delete.
+    const set = await api.request("/metadata/purchase_orders/7", {
+      method: "PUT",
+      ...json,
+      body: JSON.stringify({ values: { warrantyMonths: 12 } }),
+    });
+    expect(set.status).toBe(200);
+    const got = (await (await api.request("/metadata/purchase_orders/7")).json()) as any;
+    expect(got.data.values).toEqual({ warrantyMonths: 12 });
+    const patched = await api.request("/metadata/purchase_orders/7", {
+      method: "PATCH",
+      ...json,
+      body: JSON.stringify({ values: { warrantyMonths: 36 } }),
+    });
+    expect(((await patched.json()) as any).data.values.warrantyMonths).toBe(36);
+    // Invalid value -> 422; unknown field -> 422.
+    expect(
+      (
+        await api.request("/metadata/purchase_orders/7", {
+          method: "PUT",
+          ...json,
+          body: JSON.stringify({ values: { warrantyMonths: "x" } }),
+        })
+      ).status
+    ).toBe(422);
+    expect(
+      (
+        await api.request("/metadata/purchase_orders/7", {
+          method: "PUT",
+          ...json,
+          body: JSON.stringify({ values: { warrantyMonths: 1, nope: 2 } }),
+        })
+      ).status
+    ).toBe(422);
+    // Resource with no value store -> 404 not-enabled.
+    expect((await api.request("/metadata/invoices/7")).status).toBe(404);
+    expect(
+      (await api.request("/metadata/purchase_orders/7", { method: "DELETE" })).status
+    ).toBe(200);
+
     const validate = await api.request("/metadata/validate", {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ collection: "posts", values: {} }),
+      ...json,
+      body: JSON.stringify({ resource: "purchase_orders", values: {} }),
     });
     expect(validate.status).toBe(200);
     expect(((await validate.json()) as any).valid).toBe(false);
 
     const denyApp = createApp({
       adapter,
-      plugins: [createMetadataPlugin({ public: true, tenancy: { mode: "single" }, store: createMemoryMetadataFieldDefStore(), authorize: async () => false })],
+      plugins: [memoryPlugin({ authorize: async () => false })],
     });
     const denyApi = denyApp.defineApi({});
-    expect((await denyApi.request("/metadata")).status).toBe(403);
+    expect((await denyApi.request("/metadata/definitions")).status).toBe(403);
+    expect((await denyApi.request("/metadata/purchase_orders/7")).status).toBe(403);
   });
 
-  it("registers nothing when no plugin is passed (Tier-1 boots clean)", async () => {
+  it("registers nothing when no plugin is passed", async () => {
     const { adapter } = await setup();
     const app = createApp({ adapter });
     const api = app.defineApi({});
-    expect((await api.request("/metadata")).status).toBe(404);
+    expect((await api.request("/metadata/definitions")).status).toBe(404);
   });
 });

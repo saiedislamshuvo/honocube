@@ -1,20 +1,25 @@
 import type { Collection } from "../types/collection.js";
 import type { FieldConfig } from "../types/fields.js";
-// Custom-field contracts and the pure validator live in @honocube/contracts
-// (RFC 0003 Phase 2.2 — core holds no server runtime; import
-// createMetadataStore from @honocube/api).
+// Metadata contracts and the pure validators live in
+// @honocube/contracts (core holds no server runtime; the stores and
+// plugin live in @honocube/metadata). UI is unbound: these helpers
+// only shape definitions/values for forms and tables.
 import {
   type MetadataFieldType,
   type MetadataFieldDefinition,
-  type MetadataStore,
-  validateMetadata,
+  type MetadataValues,
+  validateMetadataDefinition,
+  validateMetadataValues,
+  effectiveMetadataValues,
 } from "@honocube/contracts";
 
 export {
-  validateMetadata,
+  validateMetadataDefinition,
+  validateMetadataValues,
+  effectiveMetadataValues,
   type MetadataFieldType,
   type MetadataFieldDefinition,
-  type MetadataStore,
+  type MetadataValues,
 };
 
 /**

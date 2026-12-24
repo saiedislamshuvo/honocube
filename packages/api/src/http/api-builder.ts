@@ -221,6 +221,8 @@ export function buildApi<
       {
         name: (resourceApp as any)[RESOURCE_CONFIG]?.name ?? path,
         path,
+        metadata:
+          (resourceApp as any)[RESOURCE_CONFIG]?.metadata === true || undefined,
       },
     ])
   );
@@ -253,6 +255,24 @@ export function buildApi<
   for (const resourceApp of Object.values(resources)) {
     const resConfig = (resourceApp as any)[RESOURCE_CONFIG];
     if (resConfig) assertImportPluginInstalled(resConfig, plugins);
+  }
+
+  // Metadata opted in without the metadata plugin (and its explicit
+  // per-resource value store) fails composition the same way — never
+  // a silent no-op or an implicit in-memory table. The plugin itself
+  // additionally fails registration when a metadata: true resource
+  // has no value store registered for it.
+  for (const resourceApp of Object.values(resources)) {
+    const resConfig = (resourceApp as any)[RESOURCE_CONFIG];
+    const installed = [...plugins, ...((resConfig?.plugins as Plugin[] | undefined) ?? [])];
+    if (resConfig?.metadata === true && !installed.some((f) => f.name === "metadata")) {
+      throw new Error(
+        `Resource '${resConfig.name}' enables metadata: true but no metadata plugin is installed. ` +
+          "Add createMetadataPlugin({ definitions, values: { " +
+          `${resConfig.name}: <value store> } }) from @honocube/metadata to ` +
+          "createApp/defineApi plugins, or remove metadata: true from the resource."
+      );
+    }
   }
 
   const apiConfig = { resources, version };
