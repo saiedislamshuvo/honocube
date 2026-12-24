@@ -33,8 +33,15 @@ import {
 import type { NotificationRuleStore } from "./rule-store.js";
 
 export interface NotificationsPluginOptions {
-  store?: NotificationStore;
-  ruleStore?: NotificationRuleStore;
+  /**
+   * Persistence ports — required; there is no implicit in-memory
+   * default (table-ports pattern, audit precedent). Pass the Drizzle
+   * stores from `@honocube/notifications/drizzle`, your own port
+   * implementations, or the memory factories as an explicit dev/test
+   * choice.
+   */
+  store: NotificationStore;
+  ruleStore: NotificationRuleStore;
   initialRules?: NotificationRule[];
   /** Channel adapters — keyed by channel type ("email", "slack", …). */
   channelSenders?: Record<string, ChannelHandler>;
@@ -52,8 +59,17 @@ export interface NotificationsPluginOptions {
 }
 
 export function createNotificationsPlugin(
-  options: NotificationsPluginOptions = {}
+  options: NotificationsPluginOptions
 ): Plugin {
+  if (!options?.store || !options?.ruleStore) {
+    throw new Error(
+      `createNotificationsPlugin: store and ruleStore are required — there is ` +
+        `no implicit in-memory default. Pass the Drizzle stores from ` +
+        `"@honocube/notifications/drizzle", your own port implementations, ` +
+        `or createMemoryNotificationStore() / createMemoryNotificationRuleStore() ` +
+        `as an explicit dev/test choice.`
+    );
+  }
   if (options.tenancy?.mode !== "single") {
     for (const rule of options.initialRules ?? []) {
       if (!rule.tenantId) {
@@ -68,14 +84,12 @@ export function createNotificationsPlugin(
     assertStoreChoice({
       concern: "notifications.store",
       store: options.store,
-      source: options.store ? undefined : "implicit",
       runtime: options.runtime,
       state: options.state,
     });
     assertStoreChoice({
       concern: "notifications.rule-store",
       store: options.ruleStore,
-      source: options.ruleStore ? undefined : "implicit",
       runtime: options.runtime,
       state: options.state,
     });
@@ -98,8 +112,6 @@ export function createNotificationsPlugin(
           ? { ...rule, tenantId: singleTenantScope(options.tenancy).tenantId }
           : rule
       );
-      // Stores pass through uncreated so the engine can distinguish
-      // implicit memory defaults from explicit stores (P0.6).
       engine = createNotificationEngine({
         eventBus: ctx.eventBus,
         store: options.store,
@@ -219,5 +231,5 @@ export function createNotificationsPlugin(
 export { createMemoryNotificationRuleStore } from "./rule-store.js";
 export type { NotificationRuleStore } from "./rule-store.js";
 export type { NotificationStore, ChannelHandler, NotificationEngine } from "./engine.js";
-export { createNotificationEngine, createNotificationStore } from "./engine.js";
+export { createNotificationEngine, createNotificationStore, createMemoryNotificationStore } from "./engine.js";
 export type { InAppNotification };

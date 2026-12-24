@@ -203,8 +203,9 @@ describe("fail-fast defaults (P0.6)", () => {
       .toThrow(/HONOCUBE_MEMORY_STORE_EMAIL_STORE/);
     expect(() => createMediaPlugin({ runtime: "node-multi" } as any))
       .toThrow(/HONOCUBE_MEMORY_STORE_MEDIA_STORE/);
+    // Notifications stores are explicit/required (Phase 3).
     expect(() => createNotificationsPlugin({ runtime: "workers" } as any))
-      .toThrow(/HONOCUBE_MEMORY_STORE_NOTIFICATIONS_STORE/);
+      .toThrow(/store and ruleStore are required/);
     // Webhooks stores are explicit/required (Phase 2): no implicit
     // memory default exists to refuse under workers.
     expect(() => createWebhookPlugin({ runtime: "workers" } as any))

@@ -97,7 +97,8 @@ describe("Notification store SQL pushdown (perf B)", () => {
         return inner.list(scope, resource);
       },
     };
-    const engine = createNotificationEngine({ ruleStore: ruleStore as any });
+    const { createNotificationStore } = await import("../src/engine.js");
+    const engine = createNotificationEngine({ store: createNotificationStore(), ruleStore: ruleStore as any });
     const results = await engine.processEvent({
       resource: "tickets", type: "create", data: { id: 1 }, tenantId: "tenant-a",
     } as any);

@@ -115,6 +115,7 @@ describe("C4 notifications tenant isolation", () => {
     const store = createNotificationStore();
     const engine = createNotificationEngine({
       store,
+      ruleStore: createMemoryNotificationRuleStore(),
       initialRules: [
         { ...ruleB },
         { ...ruleB, id: "global", tenantId: undefined },
@@ -129,7 +130,7 @@ describe("C4 notifications tenant isolation", () => {
 
   it("seeded rule without tenant fails at plugin boot in multi mode", () => {
     expect(() =>
-      createNotificationsPlugin({ public: true, initialRules: [{ ...ruleB, tenantId: undefined }] })
+      createNotificationsPlugin({ public: true, store: createNotificationStore(), ruleStore: createMemoryNotificationRuleStore(), initialRules: [{ ...ruleB, tenantId: undefined }] })
     ).toThrow(/no tenantId/);
   });
 });

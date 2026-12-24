@@ -1,15 +1,31 @@
--- Generated from @honocube/notifications/schema/sqlite (declare*Table).
-CREATE TABLE IF NOT EXISTS notifications (
-  id TEXT PRIMARY KEY, rule_id TEXT, title TEXT NOT NULL, body TEXT NOT NULL,
-  severity TEXT NOT NULL DEFAULT 'info', resource TEXT, record_id TEXT,
-  data TEXT, read INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
-  tenant_id TEXT
+-- Generated from @honocube/notifications/schema/sqlite (declareNotificationTable / declareNotificationRuleTable)
+-- by scripts/generate-table-gists.mjs — do not edit by hand.
+-- Copy into your migration; Honocube never creates these tables.
+CREATE TABLE "notifications" (
+  "id" text PRIMARY KEY,
+  "rule_id" text NULL,
+  "title" text NOT NULL,
+  "body" text NOT NULL,
+  "severity" text NOT NULL DEFAULT 'info',
+  "resource" text NULL,
+  "record_id" text NULL,
+  "data" text NULL,
+  "read" integer NOT NULL DEFAULT false,
+  "created_at" integer NOT NULL,
+  "tenant_id" text NULL
 );
-CREATE TABLE IF NOT EXISTS notification_rules (
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT,
-  enabled INTEGER NOT NULL DEFAULT 1, resource TEXT NOT NULL, event TEXT,
-  conditions TEXT, match_all INTEGER, template TEXT NOT NULL,
-  channels TEXT NOT NULL, tenant_id TEXT
+CREATE INDEX "notifications_tenant_read_created_idx" ON "notifications" ("tenant_id", "read", "created_at");
+CREATE TABLE "notification_rules" (
+  "id" text PRIMARY KEY,
+  "name" text NOT NULL,
+  "description" text NULL,
+  "enabled" integer NOT NULL DEFAULT true,
+  "resource" text NOT NULL,
+  "event" text NULL,
+  "conditions" text NULL,
+  "match_all" integer NULL,
+  "template" text NOT NULL,
+  "channels" text NOT NULL,
+  "tenant_id" text NULL
 );
-CREATE INDEX IF NOT EXISTS notifications_tenant_read_created_idx ON notifications (tenant_id, read, created_at);
-CREATE INDEX IF NOT EXISTS notification_rules_resource_enabled_idx ON notification_rules (resource, enabled);
+CREATE INDEX "notification_rules_resource_enabled_idx" ON "notification_rules" ("resource", "enabled");

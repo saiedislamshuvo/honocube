@@ -1,5 +1,4 @@
 import type { NotificationRuleStore } from "./rule-store.js";
-import { createMemoryNotificationRuleStore } from "./rule-store.js";
 import type {
   RuntimeKind,
   RuntimeStateConfig,
@@ -47,8 +46,15 @@ export interface NotificationStore {
 
 export interface NotificationEngineOptions {
   eventBus?: any;
-  store?: NotificationStore;
-  ruleStore?: NotificationRuleStore;
+  /**
+   * Persistence ports — required; there is no implicit in-memory
+   * default (table-ports pattern, audit precedent). Pass the Drizzle
+   * stores from `@honocube/notifications/drizzle`, your own port
+   * implementations, or the memory factories as an explicit dev/test
+   * choice.
+   */
+  store: NotificationStore;
+  ruleStore: NotificationRuleStore;
   initialRules?: NotificationRule[];
   channelHandlers?: Record<string, ChannelHandler>;
   maxHistorySize?: number;
@@ -134,24 +140,35 @@ export function createNotificationStore(): NotificationStore {
   }, "notifications.store");
 }
 
-export function createNotificationEngine(options: NotificationEngineOptions = {}): NotificationEngine {
-  // Fail-fast defaults (P0.6): implicit memory stores throw under a
-  // declared workers/node-multi runtime; explicit memory warns.
+/** Explicit in-memory choice (dev/test); the engine never defaults to it. */
+export const createMemoryNotificationStore = createNotificationStore;
+
+export function createNotificationEngine(options: NotificationEngineOptions): NotificationEngine {
+  if (!options?.store || !options?.ruleStore) {
+    throw new Error(
+      `createNotificationEngine: store and ruleStore are required — there is ` +
+        `no implicit in-memory default. Pass the Drizzle stores from ` +
+        `"@honocube/notifications/drizzle", your own port implementations, ` +
+        `or createMemoryNotificationStore() / createMemoryNotificationRuleStore() ` +
+        `as an explicit dev/test choice.`
+    );
+  }
+  // Fail-fast defaults (P0.6): an explicitly passed memory store is
+  // allowed with a warning under workers/node-multi; it is never
+  // chosen implicitly.
   assertStoreChoice({
     concern: "notifications.store",
     store: options.store,
-    source: options.store ? undefined : "implicit",
     runtime: options.runtime,
     state: options.state,
   });
   assertStoreChoice({
     concern: "notifications.rule-store",
     store: options.ruleStore,
-    source: options.ruleStore ? undefined : "implicit",
     runtime: options.runtime,
     state: options.state,
   });
-  const store = options.store || tagMemoryStore(createNotificationStore(), "notifications.store", "implicit");
+  const store = options.store;
   const channelHandlers = new Map<string, ChannelHandler>();
   const dispatched: DispatchedNotification[] = [];
   const maxHistory = options.maxHistorySize || 500;
@@ -161,11 +178,10 @@ export function createNotificationEngine(options: NotificationEngineOptions = {}
       ? { ...rule, tenantId: scopeForEventTenant(undefined, options.tenancy)!.tenantId }
       : rule
   );
-  const ruleStore = options.ruleStore ||
-    tagMemoryStore(createMemoryNotificationRuleStore(initialRules), "notifications.rule-store", "implicit");
-  const initial = options.ruleStore
-    ? Promise.all(initialRules.map((rule) => ruleStore.add(rule)))
-    : Promise.resolve([]);
+  const ruleStore = options.ruleStore;
+  // Seed initial rules into the provided store (idempotent re-add of
+  // the same id/tenant); awaited before dispatch and rule reads.
+  const initial = Promise.all(initialRules.map((rule) => ruleStore.add(rule)));
   initial.catch(() => undefined);
   channelHandlers.set("in_app", async (notification) => {
     const item: InAppNotification = {

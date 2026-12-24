@@ -1,6 +1,8 @@
 /**
- * SQLite table factories for in-app notifications and rules.
- * The single column contract — `schema/sqlite.sql` is generated from these.
+ * SQLite / Cloudflare D1 table factories for in-app notifications and rules.
+ * The single column contract — `schema/sqlite.sql` and the docs gist
+ * are generated from these factories (scripts/generate-table-gists.mjs).
+ * `created_at` is epoch milliseconds; SQLite integers are 64-bit.
  */
 
 import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
@@ -42,3 +44,6 @@ export function declareNotificationRuleTable(name = "notification_rules") {
     index(`${name}_resource_enabled_idx`).on(table.resource, table.enabled),
   ]);
 }
+
+export type NotificationTable = ReturnType<typeof declareNotificationTable>;
+export type NotificationRuleTable = ReturnType<typeof declareNotificationRuleTable>;

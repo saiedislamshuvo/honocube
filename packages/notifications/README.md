@@ -19,16 +19,27 @@ npm install @honocube/notifications
 
 ```typescript
 import { createNotificationsPlugin } from "@honocube/notifications";
+import {
+  createDrizzleNotificationStore,
+  createDrizzleNotificationRuleStore,
+} from "@honocube/notifications/drizzle";
+import {
+  declareNotificationTable,
+  declareNotificationRuleTable,
+} from "@honocube/notifications/schema/postgres";
 
 const app = createApp({
   adapter,
-  runtime: "node-single",
   plugins: [
     createNotificationsPlugin({
+      // Both stores are required — there is no implicit default.
+      // Memory (createMemoryNotificationStore /
+      // createMemoryNotificationRuleStore) is an explicit dev/test
+      // choice. channelSenders: your email/slack/telegram/sms
+      // adapters (in_app works out of the box).
+      store: createDrizzleNotificationStore({ db, table: declareNotificationTable() }),
+      ruleStore: createDrizzleNotificationRuleStore({ db, table: declareNotificationRuleTable() }),
       authorize: (c, ctx) => !!ctx?.user,
-      // store / ruleStore: Drizzle stores from
-      // "@honocube/notifications/drizzle"; channelSenders: your
-      // email/slack/telegram/sms adapters (in_app works out of the box).
     }),
   ],
 });
@@ -37,7 +48,7 @@ const app = createApp({
 ## Notes
 
 - Rules and notifications are tenant-scoped — a rule never receives another tenant's events. Single-tenant deployments opt in with `tenancy: { mode: "single" }`.
-- Schema DDL: `honocube generate notifications` (sqlite), or `declareNotificationTable` / `declareNotificationRuleTable`.
+- Tables: copy the per-dialect gists (Drizzle definitions + SQL, side by side) from the [feature-tables guide](https://honocube.com/docs/guides/feature-tables) into your schema/migration — Honocube never creates them. The `declareNotificationTable` / `declareNotificationRuleTable` factories from `@honocube/notifications/schema/<dialect>` declare the same tables in code; existing tables with different property names work via `columns: { tenantId: "orgId" }`. JSON fields are native `jsonb`/`json` values on PostgreSQL/MySQL, JSON text on SQLite/D1; `created_at` is epoch milliseconds (`bigint` on PostgreSQL/MySQL).
 
 Docs: [honocube.com](https://honocube.com) ·
 [`apps/docs`](https://github.com/saiedislamshuvo/honocube/tree/main/apps/docs)
