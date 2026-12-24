@@ -12,15 +12,19 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./styles.css": "./styles.css",
     "./package.json": "./package.json"
   },
   "files": [
     "dist",
     "README.md",
     "package.json",
-    "LICENSE"
+    "LICENSE",
+    "styles.css"
   ],
-  "sideEffects": false,
+  "sideEffects": [
+    "**/*.css"
+  ],
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"

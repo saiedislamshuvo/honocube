@@ -17,15 +17,19 @@
       "import": "./dist/headless.js",
       "default": "./dist/headless.js"
     },
+    "./styles.css": "./styles.css",
     "./package.json": "./package.json"
   },
   "files": [
     "dist",
     "LICENSE",
     "README.md",
-    "package.json"
+    "package.json",
+    "styles.css"
   ],
-  "sideEffects": false,
+  "sideEffects": [
+    "**/*.css"
+  ],
   "engines": {
     "node": ">=18"
   },
