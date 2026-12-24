@@ -4,6 +4,7 @@ import { tenantScope, SYSTEM_TENANT_SCOPE } from "@honocube/contracts";
 import { createWebhookPlugin } from "../src/plugin.js";
 import {
   createMemoryDeliveryStore,
+  createMemoryOutboxStore,
   createMemoryWebhookEndpointStore,
 } from "../src/store.js";
 import { createWebhookManager } from "../src/manager.js";
@@ -34,6 +35,7 @@ function setup() {
         authorize: async () => true, // tenant admin gate passes for both tenants
         endpointStore,
         deliveryStore,
+        outboxStore: createMemoryOutboxStore(),
         fetchFn: fetchFn as any,
       }),
     ],
@@ -171,6 +173,9 @@ describe("C4 webhooks tenant isolation", () => {
     expect(() =>
       createWebhookPlugin({
         public: true,
+        endpointStore: createMemoryWebhookEndpointStore(),
+        outboxStore: createMemoryOutboxStore(),
+        deliveryStore: createMemoryDeliveryStore(),
         endpoints: [{ id: "g", url: "https://hooks.test/g", secret: "s", events: ["*"], enabled: true }],
       })
     ).toThrow(/no tenantId/);
@@ -210,7 +215,7 @@ describe("C4 webhooks tenant isolation", () => {
     const app = createApp({
       adapter: {} as any,
       plugins: [
-        createWebhookPlugin({ public: true, tenancy: { mode: "single" }, endpointStore }),
+        createWebhookPlugin({ public: true, tenancy: { mode: "single" }, endpointStore, outboxStore: createMemoryOutboxStore(), deliveryStore: createMemoryDeliveryStore() }),
       ],
     } as any);
     const api = app.defineApi({});

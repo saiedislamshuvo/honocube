@@ -25,7 +25,6 @@ import {
   tenantScopeMatches,
   isPluginTenantConflictError,
   assertStoreChoice,
-  tagMemoryStore,
 } from "@honocube/contracts";
 import {
   isWebhookEventMatch,
@@ -36,14 +35,20 @@ import {
 } from "@honocube/contracts";
 import { dispatchSingleWebhook, toWebhookEndpointConfig, calculateRetryBackoff } from "./pipeline.js";
 import type { OutboxStore, DeliveryStore, WebhookEndpointStore } from "./store.js";
-import { createMemoryOutboxStore, createMemoryDeliveryStore, createMemoryWebhookEndpointStore } from "./store.js";
 
 export interface WebhookPluginOptions {
   /** Static endpoints seeded into the registry at boot. */
   endpoints?: WebhookEndpoint[];
-  endpointStore?: WebhookEndpointStore;
-  outboxStore?: OutboxStore;
-  deliveryStore?: DeliveryStore;
+  /**
+   * Persistence ports — all three are required; there is no implicit
+   * in-memory default (table-ports pattern, audit precedent). Pass
+   * the Drizzle stores from `@honocube/webhooks/drizzle` for durable
+   * delivery, or the `createMemory*` stores as an explicit dev/test
+   * choice.
+   */
+  endpointStore: WebhookEndpointStore;
+  outboxStore: OutboxStore;
+  deliveryStore: DeliveryStore;
   /** Guards every /webhooks route; third arg carries read/write/clear/send. */
   authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
   /**
@@ -79,12 +84,24 @@ const redactEndpoint = (endpoint: any) => {
   return { ...rest, hasSecret: Boolean(_secret) };
 };
 
-export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin {
+export function createWebhookPlugin(options: WebhookPluginOptions): Plugin {
+  // Explicit store choice: silently defaulting the outbox/registry to
+  // process memory loses deliveries on restart and splits state
+  // across instances. Fail at construction, naming the missing port.
+  for (const key of ["endpointStore", "outboxStore", "deliveryStore"] as const) {
+    if (!options?.[key]) {
+      throw new Error(
+        `createWebhookPlugin: ${key} is required — there is no implicit ` +
+          `in-memory default. Pass the Drizzle store from ` +
+          `"@honocube/webhooks/drizzle", your own port implementation, or ` +
+          `a createMemory* store as an explicit dev/test choice.`
+      );
+    }
+  }
   // Static endpoints are operator configuration: fail fast at boot on
   // a destination the egress policy would block at delivery time.
   for (const ep of options.endpoints ?? []) validateOutboundUrl(ep.url, options.outbound);
-  const endpointStore = options.endpointStore ??
-    tagMemoryStore(createMemoryWebhookEndpointStore(), "webhooks.endpoint-store", "implicit");
+  const endpointStore = options.endpointStore;
   const staticEndpoints = (options.endpoints ?? []).map((ep) => {
     if (options.tenancy?.mode === "single") {
       return { ...ep, tenantId: ep.tenantId ?? scopeForEventTenant(undefined, options.tenancy)!.tenantId };
@@ -102,12 +119,11 @@ export function createWebhookPlugin(options: WebhookPluginOptions = {}): Plugin 
   const endpointRegistration = Promise.all(
     staticEndpoints.map((ep) => endpointStore.register(ep))
   );
-  const outboxStore = options.outboxStore ??
-    tagMemoryStore(createMemoryOutboxStore(), "webhooks.outbox-store", "implicit");
-  const deliveryStore = options.deliveryStore ??
-    tagMemoryStore(createMemoryDeliveryStore(), "webhooks.delivery-store", "implicit");
-  // Fail-fast defaults (P0.6): each implicit memory store throws under
-  // a declared workers/node-multi runtime; explicit memory warns.
+  const outboxStore = options.outboxStore;
+  const deliveryStore = options.deliveryStore;
+  // Fail-fast defaults (P0.6): an explicitly passed memory store is
+  // allowed with a warning under workers/node-multi; it is never
+  // chosen implicitly.
   const assertStores = (runtime?: RuntimeKind, state?: RuntimeStateConfig) => {
     assertStoreChoice({ concern: "webhooks.endpoint-store", store: endpointStore, runtime, state });
     assertStoreChoice({ concern: "webhooks.outbox-store", store: outboxStore, runtime, state });

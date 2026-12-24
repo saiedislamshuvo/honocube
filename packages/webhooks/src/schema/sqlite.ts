@@ -1,6 +1,7 @@
 /**
  * SQLite / Cloudflare D1 table factories for the webhook package.
- * The single column contract — `schema/sqlite.sql` is generated from these.
+ * The single column contract — `schema/sqlite.sql` and the docs gists are
+ * generated from these factories (scripts/generate-table-gists.mjs).
  */
 
 import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
@@ -65,3 +66,7 @@ export function declareWebhookEndpointTable(name = "webhook_endpoints") {
     index(`${name}_tenant_idx`).on(table.tenantId),
   ]);
 }
+
+export type OutboxTable = ReturnType<typeof declareOutboxTable>;
+export type WebhookDeliveryTable = ReturnType<typeof declareWebhookDeliveryTable>;
+export type WebhookEndpointTable = ReturnType<typeof declareWebhookEndpointTable>;

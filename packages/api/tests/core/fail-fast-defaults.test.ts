@@ -204,8 +204,10 @@ describe("fail-fast defaults (P0.6)", () => {
       .toThrow(/HONOCUBE_MEMORY_STORE_MEDIA_STORE/);
     expect(() => createNotificationsPlugin({ runtime: "workers" } as any))
       .toThrow(/HONOCUBE_MEMORY_STORE_NOTIFICATIONS_STORE/);
+    // Webhooks stores are explicit/required (Phase 2): no implicit
+    // memory default exists to refuse under workers.
     expect(() => createWebhookPlugin({ runtime: "workers" } as any))
-      .toThrow(/HONOCUBE_MEMORY_STORE_WEBHOOKS_ENDPOINT_STORE/);
+      .toThrow(/endpointStore is required/);
     expect(() => createCurrencyPlugin({ scope: "global", runtime: "workers" } as any))
       .toThrow(/HONOCUBE_MEMORY_STORE_CURRENCY_MANAGER/);
     expect(() => createDomainsPlugin({ runtime: "workers" } as any))

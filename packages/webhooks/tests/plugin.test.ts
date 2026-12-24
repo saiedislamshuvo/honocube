@@ -19,6 +19,14 @@ import {
 } from "../src/schema/sqlite.js";
 import { createTestDb, posts } from "./fixtures.js";
 
+// Explicit store choice (no implicit memory default): tests that do
+// not care about persistence pass memory stores deliberately.
+const memoryStores = () => ({
+  endpointStore: createMemoryWebhookEndpointStore(),
+  outboxStore: createMemoryOutboxStore(),
+  deliveryStore: createMemoryDeliveryStore(),
+});
+
 describe("Outbox delivery only starts after the native transaction commits (issue #369)", () => {
   it("does not deliver before commit or start another libSQL read while active", async () => {
     const { adapter, db } = await createTestDb();
@@ -65,7 +73,7 @@ describe("Outbox delivery only starts after the native transaction commits (issu
     const app = createApp({
       adapter,
       outbox: { enabledByDefault: true },
-      plugins: [createWebhookPlugin({ public: true, tenancy: { mode: "single" }, endpoints: [{ id: "ep1", enabled: true, url: "https://hooks.test/plain", secret: "x", events: ["*"] }],
+      plugins: [createWebhookPlugin({ public: true, tenancy: { mode: "single" }, ...memoryStores(), endpoints: [{ id: "ep1", enabled: true, url: "https://hooks.test/plain", secret: "x", events: ["*"] }],
         fetchFn: responses as any,
       })],
     });
@@ -146,6 +154,7 @@ describe("createWebhookPlugin — kernel outbox seam + admin routes (Issue #238)
       outbox: { enabledByDefault: true },
       plugins: [
         createWebhookPlugin({ public: true, tenancy: { mode: "single" }, outboxStore,
+          endpointStore: createMemoryWebhookEndpointStore(),
           deliveryStore,
           fetchFn: fetchFn as any,
           mode: "async",
@@ -180,7 +189,7 @@ describe("createWebhookPlugin — kernel outbox seam + admin routes (Issue #238)
     const app = createApp({
       adapter,
       plugins: [
-        createWebhookPlugin({ public: true, tenancy: { mode: "single" }, endpointStore, deliveryStore, fetchFn: fetchFn as any, mode: "sync" }),
+        createWebhookPlugin({ public: true, tenancy: { mode: "single" }, endpointStore, deliveryStore, outboxStore: createMemoryOutboxStore(), fetchFn: fetchFn as any, mode: "sync" }),
       ],
     });
     const api = app.defineApi({});
@@ -216,7 +225,7 @@ describe("createWebhookPlugin — kernel outbox seam + admin routes (Issue #238)
     const { adapter } = await createTestDb();
     const app = createApp({
       adapter,
-      plugins: [createWebhookPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => false })],
+      plugins: [createWebhookPlugin({ public: true, tenancy: { mode: "single" }, ...memoryStores(), authorize: async () => false })],
     });
     const api = app.defineApi({});
 

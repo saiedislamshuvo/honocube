@@ -1,7 +1,21 @@
 /**
  * Drizzle-backed stores (optional — import from `@honocube/webhooks/drizzle`).
- * JSON fields are stored as JSON strings and parsed on read so the adapters
- * behave identically across SQLite/Postgres/MySQL.
+ *
+ * Bring your own tables: copy the per-dialect gists from the
+ * feature-tables guide into your schema/migration (or declare them
+ * with the shipped `./schema/*` factories), then pass `{ db, table }`
+ * per store. Existing tables with different JS property names work
+ * via the `columns` mapping; differing storage shapes via
+ * `transforms`. Honocube never creates the tables.
+ *
+ * Values are shaped by the actual declared column: JSON fields are
+ * native values in `jsonb`/`json` columns and JSON text in text
+ * columns; timestamps are ISO text except date-mode columns (MySQL
+ * `timestamp`), which take a `Date`; `enabled` is a boolean except
+ * plain-integer columns, which take 1/0. Reads tolerate legacy rows
+ * (JSON stored as a string in a native JSON column, `Date`
+ * timestamps, 0/1 booleans) and always return canonical records:
+ * parsed JSON, ISO timestamps, real booleans.
  */
 
 import { eq, and, desc, lte, isNull, isNotNull, or, gte, lt } from "drizzle-orm";
@@ -11,6 +25,8 @@ import type {
   WebhookEndpoint,
   WebhookDeliveryFilter,
   PluginTenantScope,
+  TableAdapterOptions,
+  ColumnMapper,
 } from "@honocube/contracts";
 import {
   tenantScopeMatches,
@@ -18,107 +34,164 @@ import {
   normalizeTenantScope,
   assertTenantCreateAllowed,
   assertTenantImmutable,
+  createColumnMapper,
+  shapeJsonForColumn,
+  parseJsonColumn,
+  shapeTimestampForColumn,
+  parseTimestampColumn,
+  shapeBooleanForColumn,
+  parseBooleanColumn,
 } from "@honocube/contracts";
+import type { OutboxStore, DeliveryStore, WebhookEndpointStore } from "./store.js";
 
-/** SQL tenant predicate for a table column (C4); undefined = system scope. */
-const tenantCond = (scope: PluginTenantScope, column: any) =>
-  column ? tenantScopeCondition(scope, column, { eq, or, isNull }) : undefined;
+/** Canonical outbox fields the adapter maps onto your table. */
+export type OutboxField =
+  | "id" | "resource" | "recordId" | "event" | "payload" | "headers"
+  | "tenantId" | "status" | "attempts" | "lastError" | "nextRetryAt"
+  | "createdAt" | "updatedAt";
+
+export const OUTBOX_FIELDS: readonly OutboxField[] = [
+  "id", "resource", "recordId", "event", "payload", "headers",
+  "tenantId", "status", "attempts", "lastError", "nextRetryAt",
+  "createdAt", "updatedAt",
+];
+
+/** Canonical delivery-log fields the adapter maps onto your table. */
+export type WebhookDeliveryField =
+  | "id" | "outboxId" | "endpointUrl" | "event" | "attempt" | "statusCode"
+  | "durationMs" | "error" | "requestHeaders" | "requestPayload"
+  | "responseBody" | "tenantId" | "timestamp";
+
+export const WEBHOOK_DELIVERY_FIELDS: readonly WebhookDeliveryField[] = [
+  "id", "outboxId", "endpointUrl", "event", "attempt", "statusCode",
+  "durationMs", "error", "requestHeaders", "requestPayload",
+  "responseBody", "tenantId", "timestamp",
+];
+
+/** Canonical endpoint-registry fields the adapter maps onto your table. */
+export type WebhookEndpointField =
+  | "id" | "name" | "description" | "url" | "secret" | "events" | "headers"
+  | "enabled" | "tenantId" | "createdAt" | "updatedAt";
+
+export const WEBHOOK_ENDPOINT_FIELDS: readonly WebhookEndpointField[] = [
+  "id", "name", "description", "url", "secret", "events", "headers",
+  "enabled", "tenantId", "createdAt", "updatedAt",
+];
+
+export type DrizzleOutboxStoreOptions<TDb = any, TTable = any> =
+  TableAdapterOptions<TDb, TTable, OutboxField>;
+export type DrizzleDeliveryStoreOptions<TDb = any, TTable = any> =
+  TableAdapterOptions<TDb, TTable, WebhookDeliveryField>;
+export interface DrizzleWebhookEndpointStoreOptions<TDb = any, TTable = any>
+  extends TableAdapterOptions<TDb, TTable, WebhookEndpointField> {
+  /** Endpoints seeded (registered) at construction; awaited on first use. */
+  initialEndpoints?: WebhookEndpoint[];
+}
+
+/** SQL tenant predicate for a mapped column (C4); undefined = system scope. */
+const tenantCond = <F extends string>(
+  scope: PluginTenantScope,
+  mapper: ColumnMapper<F>,
+  field: F
+) =>
+  mapper.has(field)
+    ? tenantScopeCondition(scope, mapper.column(field) as any, { eq, or, isNull })
+    : undefined;
 
 const andAll = (conds: any[]) => {
   const present = conds.filter(Boolean);
   return present.length === 0 ? undefined : present.length === 1 ? present[0] : and(...present);
 };
-import type { OutboxStore, DeliveryStore, WebhookEndpointStore } from "./store.js";
 
-function ser(value: unknown): string | null {
-  return value === undefined || value === null ? null : typeof value === "string" ? value : JSON.stringify(value);
-}
-
-function de(value: unknown): any {
-  if (value === null || value === undefined) return undefined;
-  if (typeof value === "string") {
-    try {
-      return JSON.parse(value);
-    } catch {
-      return value;
-    }
-  }
-  return value;
-}
-
-export function createDrizzleOutboxStore(options: { db: any; table: any }): OutboxStore {
-  const { db, table } = options;
-
-  const toRow = (e: OutboxRecord) => ({
-    id: e.id,
-    resource: e.resource,
-    recordId: String(e.recordId),
-    event: e.event,
-    payload: ser(e.payload),
-    headers: ser(e.headers),
-    tenantId: e.tenantId == null ? null : String(e.tenantId),
-    status: e.status,
-    attempts: e.attempts,
-    lastError: e.lastError ?? null,
-    nextRetryAt: e.nextRetryAt ?? null,
-    createdAt: e.createdAt,
-    updatedAt: e.updatedAt ?? null,
+export function createDrizzleOutboxStore<TDb = any, TTable = any>(
+  options: DrizzleOutboxStoreOptions<TDb, TTable>
+): OutboxStore {
+  const { db, table } = options as { db: any; table: any };
+  const mapper = createColumnMapper<OutboxField>({
+    table,
+    fields: OUTBOX_FIELDS,
+    columns: options.columns,
+    transforms: options.transforms,
+    owner: "webhook outbox store",
   });
+  const col = (field: OutboxField) => mapper.column(field) as any;
 
-  const fromRow = (r: any): OutboxRecord => ({
-    id: r.id,
-    resource: r.resource,
-    recordId: r.recordId,
-    event: r.event,
-    payload: de(r.payload),
-    headers: de(r.headers),
-    tenantId: r.tenantId ?? null,
-    status: r.status,
-    attempts: r.attempts,
-    lastError: r.lastError ?? null,
-    nextRetryAt: r.nextRetryAt ?? null,
-    createdAt: r.createdAt,
-    updatedAt: r.updatedAt ?? null,
-  });
+  const toValues = (e: OutboxRecord) =>
+    mapper.toDbValues({
+      id: e.id,
+      resource: e.resource,
+      recordId: String(e.recordId),
+      event: e.event,
+      payload: shapeJsonForColumn(col("payload"), e.payload ?? null),
+      headers: shapeJsonForColumn(col("headers"), e.headers ?? null),
+      tenantId: e.tenantId == null ? null : String(e.tenantId),
+      status: e.status,
+      attempts: e.attempts,
+      lastError: e.lastError ?? null,
+      nextRetryAt: shapeTimestampForColumn(col("nextRetryAt"), e.nextRetryAt ?? null),
+      createdAt: shapeTimestampForColumn(col("createdAt"), e.createdAt),
+      updatedAt: shapeTimestampForColumn(col("updatedAt"), e.updatedAt ?? null),
+    });
+
+  const fromRow = (row: any): OutboxRecord => {
+    const r = mapper.fromDbRow(row);
+    return {
+      id: r.id as string,
+      resource: r.resource as string,
+      recordId: r.recordId as string,
+      event: r.event as string,
+      payload: parseJsonColumn(r.payload),
+      headers: parseJsonColumn(r.headers),
+      tenantId: (r.tenantId as string | null) ?? null,
+      status: r.status as OutboxRecord["status"],
+      attempts: r.attempts as number,
+      lastError: (r.lastError as string | null) ?? null,
+      nextRetryAt: parseTimestampColumn(r.nextRetryAt) ?? null,
+      createdAt: parseTimestampColumn(r.createdAt) as string,
+      updatedAt: parseTimestampColumn(r.updatedAt) ?? null,
+    };
+  };
 
   return {
     inTransaction(tx) {
-      return createDrizzleOutboxStore({ db: tx.getDb(), table });
+      return createDrizzleOutboxStore({ ...options, db: tx.getDb() });
     },
     enlistStatement(entry, tx) {
       // Statement built from the mutation's own db instance so the
       // driver batch executes it atomically with the write.
       const batchDb = typeof tx?.getDb === "function" ? tx.getDb() : db;
-      return batchDb.insert(table).values(toRow(entry));
+      return batchDb.insert(table).values(toValues(entry));
     },
     async record(entry) {
-      await db.insert(table).values(toRow(entry));
+      await db.insert(table).values(toValues(entry));
       return entry;
     },
     async listDue(limit = 50) {
-      const now = new Date().toISOString();
+      const now = shapeTimestampForColumn(col("nextRetryAt"), new Date().toISOString());
       const rows = await db
         .select()
         .from(table)
-        .where(and(eq(table.status, "pending"), or(isNull(table.nextRetryAt), lte(table.nextRetryAt, now))))
-        .orderBy(desc(table.createdAt))
+        .where(and(eq(col("status"), "pending"), or(isNull(col("nextRetryAt")), lte(col("nextRetryAt"), now))))
+        .orderBy(desc(col("createdAt")))
         .limit(limit);
       return rows.map(fromRow);
     },
     async updateStatus(id, patch) {
       await db
         .update(table)
-        .set({
-          status: patch.status,
-          attempts: patch.attempts ?? 0,
-          lastError: patch.lastError ?? null,
-          nextRetryAt: patch.nextRetryAt ?? null,
-          updatedAt: new Date().toISOString(),
-        })
-        .where(eq(table.id, id));
+        .set(
+          mapper.toDbValues({
+            status: patch.status,
+            attempts: patch.attempts ?? 0,
+            lastError: patch.lastError ?? null,
+            nextRetryAt: shapeTimestampForColumn(col("nextRetryAt"), patch.nextRetryAt ?? null),
+            updatedAt: shapeTimestampForColumn(col("updatedAt"), new Date().toISOString()),
+          })
+        )
+        .where(eq(col("id"), id));
     },
     async clear(scope) {
-      const cond = tenantCond(scope, table.tenantId);
+      const cond = tenantCond(scope, mapper, "tenantId");
       if (cond) await db.delete(table).where(cond);
       else if (scope.mode === "system") await db.delete(table);
       // No tenant column + tenant scope: fail closed, delete nothing.
@@ -126,50 +199,66 @@ export function createDrizzleOutboxStore(options: { db: any; table: any }): Outb
   };
 }
 
-export function createDrizzleDeliveryStore(options: { db: any; table: any }): DeliveryStore {
-  const { db, table } = options;
-
-  const toRow = (d: WebhookDeliveryRecord) => ({
-    id: d.id,
-    // Only written when the consumer's table has the tenant_id column
-    // (added by the C4 schema factories; existing tables need
-    // `ALTER TABLE webhook_deliveries ADD COLUMN tenant_id TEXT`).
-    ...(table.tenantId ? { tenantId: d.tenantId ?? null } : {}),
-    outboxId: d.outboxId ?? null,
-    endpointUrl: d.endpointUrl,
-    event: d.event,
-    attempt: d.attempt,
-    statusCode: d.statusCode ?? null,
-    durationMs: d.durationMs,
-    error: d.error ?? null,
-    requestHeaders: ser(d.requestHeaders),
-    requestPayload: ser(d.requestPayload),
-    responseBody: d.responseBody ?? null,
-    timestamp: d.timestamp,
+export function createDrizzleDeliveryStore<TDb = any, TTable = any>(
+  options: DrizzleDeliveryStoreOptions<TDb, TTable>
+): DeliveryStore {
+  const { db, table } = options as { db: any; table: any };
+  // `tenantId` is optional for legacy tables predating the column
+  // (existing tables: `ALTER TABLE webhook_deliveries ADD COLUMN
+  // tenant_id TEXT`); mapping it explicitly makes it required. A
+  // table without it fails closed on tenant scopes.
+  const mapper = createColumnMapper<WebhookDeliveryField>({
+    table,
+    fields: WEBHOOK_DELIVERY_FIELDS,
+    optionalFields: ["tenantId"],
+    columns: options.columns,
+    transforms: options.transforms,
+    owner: "webhook delivery store",
   });
+  const col = (field: WebhookDeliveryField) => mapper.column(field) as any;
 
-  const fromRow = (r: any): WebhookDeliveryRecord => ({
-    id: r.id,
-    tenantId: r.tenantId ?? null,
-    outboxId: r.outboxId ?? undefined,
-    endpointUrl: r.endpointUrl,
-    event: r.event,
-    attempt: r.attempt,
-    statusCode: r.statusCode ?? null,
-    durationMs: r.durationMs,
-    error: r.error ?? null,
-    requestHeaders: de(r.requestHeaders),
-    requestPayload: de(r.requestPayload),
-    responseBody: r.responseBody ?? null,
-    timestamp: r.timestamp,
-  });
+  const toValues = (d: WebhookDeliveryRecord) =>
+    mapper.toDbValues({
+      id: d.id,
+      tenantId: d.tenantId ?? null,
+      outboxId: d.outboxId ?? null,
+      endpointUrl: d.endpointUrl,
+      event: d.event,
+      attempt: d.attempt,
+      statusCode: d.statusCode ?? null,
+      durationMs: d.durationMs,
+      error: d.error ?? null,
+      requestHeaders: shapeJsonForColumn(col("requestHeaders"), d.requestHeaders ?? null),
+      requestPayload: shapeJsonForColumn(col("requestPayload"), d.requestPayload ?? null),
+      responseBody: d.responseBody ?? null,
+      timestamp: shapeTimestampForColumn(col("timestamp"), d.timestamp),
+    });
+
+  const fromRow = (row: any): WebhookDeliveryRecord => {
+    const r = mapper.fromDbRow(row);
+    return {
+      id: r.id as string,
+      tenantId: (r.tenantId as string | null) ?? null,
+      outboxId: (r.outboxId as string | null) ?? undefined,
+      endpointUrl: r.endpointUrl as string,
+      event: r.event as string,
+      attempt: r.attempt as number,
+      statusCode: (r.statusCode as number | null) ?? null,
+      durationMs: r.durationMs as number,
+      error: (r.error as string | null) ?? null,
+      requestHeaders: parseJsonColumn(r.requestHeaders),
+      requestPayload: parseJsonColumn(r.requestPayload),
+      responseBody: (r.responseBody as string | null) ?? null,
+      timestamp: parseTimestampColumn(r.timestamp) as string,
+    };
+  };
 
   return {
     async record(delivery) {
-      await db.insert(table).values(toRow(delivery));
+      await db.insert(table).values(toValues(delivery));
     },
     async get(id, scope) {
-      const cond = andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]);
+      const cond = andAll([eq(col("id"), id), tenantCond(scope, mapper, "tenantId")]);
       const rows = await db.select().from(table).where(cond).limit(1);
       const delivery = rows.length > 0 ? fromRow(rows[0]) : undefined;
       // JS backstop for tables without a tenant column: fail closed.
@@ -178,27 +267,27 @@ export function createDrizzleDeliveryStore(options: { db: any; table: any }): De
     async list(filter: WebhookDeliveryFilter) {
       const scope = normalizeTenantScope(filter?.tenant ?? filter?.tenantId);
       if (!scope) return []; // No scope = no deliveries, never all tenants (C4).
-      const conds: any[] = [tenantCond(scope, table.tenantId)];
-      if (filter?.endpointUrl) conds.push(eq(table.endpointUrl, filter.endpointUrl));
-      if (filter?.event) conds.push(eq(table.event, filter.event));
+      const conds: any[] = [tenantCond(scope, mapper, "tenantId")];
+      if (filter?.endpointUrl) conds.push(eq(col("endpointUrl"), filter.endpointUrl));
+      if (filter?.event) conds.push(eq(col("event"), filter.event));
       // Status predicate in SQL, BEFORE limit (perf B): filtering after
       // LIMIT returned short/empty pages whenever the newest rows were
       // mostly the other status. Success = no error and 2xx; failure is
       // its exact negation (NULL status_code counts as failure).
       if (filter?.status === "success") {
-        conds.push(isNull(table.error), gte(table.statusCode, 200), lt(table.statusCode, 300));
+        conds.push(isNull(col("error")), gte(col("statusCode"), 200), lt(col("statusCode"), 300));
       } else if (filter?.status === "failure") {
         conds.push(or(
-          isNotNull(table.error),
-          isNull(table.statusCode),
-          lt(table.statusCode, 200),
-          gte(table.statusCode, 300)
+          isNotNull(col("error")),
+          isNull(col("statusCode")),
+          lt(col("statusCode"), 200),
+          gte(col("statusCode"), 300)
         ));
       }
       let query = db.select().from(table).$dynamic();
       const where = andAll(conds);
       if (where) query = query.where(where);
-      query = query.orderBy(desc(table.timestamp));
+      query = query.orderBy(desc(col("timestamp")));
       if (filter?.limit && filter.limit > 0) query = query.limit(filter.limit);
       const rows = await query;
       // JS tenant backstop only; status was decided in SQL.
@@ -207,7 +296,7 @@ export function createDrizzleDeliveryStore(options: { db: any; table: any }): De
       );
     },
     async clear(scope) {
-      const cond = tenantCond(scope, table.tenantId);
+      const cond = tenantCond(scope, mapper, "tenantId");
       if (cond) await db.delete(table).where(cond);
       else if (scope.mode === "system") await db.delete(table);
       // No tenant column + tenant scope: fail closed, delete nothing.
@@ -215,50 +304,62 @@ export function createDrizzleDeliveryStore(options: { db: any; table: any }): De
   };
 }
 
-export function createDrizzleWebhookEndpointStore(options: {
-  db: any;
-  table: any;
-  initialEndpoints?: WebhookEndpoint[];
-}): WebhookEndpointStore {
-  const { db, table } = options;
-
-  const toRow = (e: WebhookEndpoint) => ({
-    id: e.id,
-    name: e.name ?? null,
-    description: e.description ?? null,
-    url: e.url,
-    secret: e.secret,
-    events: ser(e.events),
-    headers: ser(e.headers),
-    enabled: e.enabled,
-    tenantId: e.tenantId ?? null,
-    createdAt: e.createdAt ?? null,
-    updatedAt: e.updatedAt ?? null,
+export function createDrizzleWebhookEndpointStore<TDb = any, TTable = any>(
+  options: DrizzleWebhookEndpointStoreOptions<TDb, TTable>
+): WebhookEndpointStore {
+  const { db, table } = options as { db: any; table: any };
+  const mapper = createColumnMapper<WebhookEndpointField>({
+    table,
+    fields: WEBHOOK_ENDPOINT_FIELDS,
+    columns: options.columns,
+    transforms: options.transforms,
+    owner: "webhook endpoint store",
   });
+  const col = (field: WebhookEndpointField) => mapper.column(field) as any;
 
-  const fromRow = (r: any): WebhookEndpoint => ({
-    id: r.id,
-    name: r.name ?? undefined,
-    description: r.description ?? undefined,
-    url: r.url,
-    secret: r.secret,
-    events: de(r.events) ?? ["*"],
-    headers: de(r.headers),
-    enabled: r.enabled !== false,
-    disabled: r.enabled === false,
-    tenantId: r.tenantId ?? undefined,
-    createdAt: r.createdAt ?? undefined,
-    updatedAt: r.updatedAt ?? undefined,
-  });
+  const toValues = (e: WebhookEndpoint) =>
+    mapper.toDbValues({
+      id: e.id,
+      name: e.name ?? null,
+      description: e.description ?? null,
+      url: e.url,
+      secret: e.secret,
+      events: shapeJsonForColumn(col("events"), e.events ?? null),
+      headers: shapeJsonForColumn(col("headers"), e.headers ?? null),
+      enabled: shapeBooleanForColumn(col("enabled"), e.enabled),
+      tenantId: e.tenantId ?? null,
+      createdAt: shapeTimestampForColumn(col("createdAt"), e.createdAt ?? null),
+      updatedAt: shapeTimestampForColumn(col("updatedAt"), e.updatedAt ?? null),
+    });
+
+  const fromRow = (row: any): WebhookEndpoint => {
+    const r = mapper.fromDbRow(row);
+    const enabled = parseBooleanColumn(r.enabled) !== false;
+    return {
+      id: r.id as string,
+      name: (r.name as string | null) ?? undefined,
+      description: (r.description as string | null) ?? undefined,
+      url: r.url as string,
+      secret: r.secret as string,
+      events: parseJsonColumn(r.events) ?? ["*"],
+      headers: parseJsonColumn(r.headers),
+      enabled,
+      disabled: !enabled,
+      tenantId: (r.tenantId as string | null) ?? undefined,
+      createdAt: parseTimestampColumn(r.createdAt),
+      updatedAt: parseTimestampColumn(r.updatedAt),
+    };
+  };
 
   const getRaw = async (id: string) => {
-    const rows = await db.select().from(table).where(eq(table.id, id)).limit(1);
+    const rows = await db.select().from(table).where(eq(col("id"), id)).limit(1);
     return rows.length > 0 ? fromRow(rows[0]) : undefined;
   };
 
-  return {
+  const store: WebhookEndpointStore = {
     async list(scope) {
-      const cond = tenantCond(scope, table.tenantId);
+      await seeded;
+      const cond = tenantCond(scope, mapper, "tenantId");
       let query = db.select().from(table);
       if (cond) query = query.where(cond);
       const rows = await query;
@@ -267,7 +368,8 @@ export function createDrizzleWebhookEndpointStore(options: {
       );
     },
     async get(id, scope) {
-      const cond = andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]);
+      await seeded;
+      const cond = andAll([eq(col("id"), id), tenantCond(scope, mapper, "tenantId")]);
       const rows = await db.select().from(table).where(cond).limit(1);
       const endpoint = rows.length > 0 ? fromRow(rows[0]) : undefined;
       return endpoint && tenantScopeMatches(scope, endpoint.tenantId) ? endpoint : undefined;
@@ -286,13 +388,14 @@ export function createDrizzleWebhookEndpointStore(options: {
       assertTenantCreateAllowed(existing?.tenantId, Boolean(existing), item.tenantId, scope);
       if (existing) {
         item.createdAt = existing.createdAt ?? item.createdAt;
-        await db.update(table).set(toRow(item)).where(eq(table.id, item.id));
+        await db.update(table).set(toValues(item)).where(eq(col("id"), item.id));
       } else {
-        await db.insert(table).values(toRow(item));
+        await db.insert(table).values(toValues(item));
       }
       return item;
     },
     async update(id, updates, scope) {
+      await seeded;
       const existing = await getRaw(id);
       if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return undefined;
       assertTenantImmutable(existing.tenantId, updates.tenantId);
@@ -303,16 +406,27 @@ export function createDrizzleWebhookEndpointStore(options: {
         tenantId: existing.tenantId,
         updatedAt: new Date().toISOString(),
       };
-      const cond = andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]);
-      await db.update(table).set(toRow(updated)).where(cond);
+      const cond = andAll([eq(col("id"), id), tenantCond(scope, mapper, "tenantId")]);
+      await db.update(table).set(toValues(updated)).where(cond);
       return updated;
     },
     async delete(id, scope) {
+      await seeded;
       const existing = await getRaw(id);
       if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return false;
-      const cond = andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]);
+      const cond = andAll([eq(col("id"), id), tenantCond(scope, mapper, "tenantId")]);
       await db.delete(table).where(cond);
       return true;
     },
   };
+
+  // initialEndpoints seed through register() (same tenant guards);
+  // every read/write awaits seeding so first use sees them. A seeding
+  // failure surfaces on first use instead of an unhandled rejection.
+  const seeded: Promise<void> = Promise.all(
+    (options.initialEndpoints ?? []).map((ep) => store.register(ep))
+  ).then(() => undefined);
+  seeded.catch(() => {});
+
+  return store;
 }

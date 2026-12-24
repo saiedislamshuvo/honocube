@@ -4,7 +4,12 @@ import { createApp } from "../../src/core/factory.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 import { createAuditPlugin } from "../../../audit/src/index.js";
 import { createMemoryAuditLogStore } from "../../../audit/src/store.js";
-import { createWebhookPlugin } from "../../../webhooks/src/index.js";
+import {
+  createWebhookPlugin,
+  createMemoryOutboxStore,
+  createMemoryDeliveryStore,
+  createMemoryWebhookEndpointStore,
+} from "../../../webhooks/src/index.js";
 import { createCurrencyPlugin } from "../../../currency/src/index.js";
 
 /**
@@ -134,7 +139,13 @@ describe("fail-closed access defaults", () => {
     const app = createApp({
       adapter,
       plugins: [
-        createWebhookPlugin({ authorize: async () => true, tenancy: { mode: "single" } }),
+        createWebhookPlugin({
+          authorize: async () => true,
+          tenancy: { mode: "single" },
+          endpointStore: createMemoryWebhookEndpointStore(),
+          outboxStore: createMemoryOutboxStore(),
+          deliveryStore: createMemoryDeliveryStore(),
+        }),
         createCurrencyPlugin({ scope: "global" }),
       ],
     });
