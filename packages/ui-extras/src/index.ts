@@ -33,3 +33,10 @@ export { useBarcodeScanner, playScanBeep } from "./lib/use-barcode-scanner.js";
 export { BarcodeCameraScanner } from "./components/barcode-camera-scanner.js";
 export { BarcodeScannerDialog } from "./components/barcode-scanner-dialog.js";
 export type { BarcodeScannerOptions, BarcodeCameraScannerProps, BarcodeScannerDialogProps } from "@honocube/contracts";
+
+// Chart cards and barcode/QR form fields (moved out of @honocube/app in
+// the plugin UI split: charts/scanner are opt-in, not core/app).
+export { MetricCard, AnalyticsChartCard } from "./components/analytics-cards.js";
+export { BarcodeField } from "./components/barcode-field.js";
+export { QRCodeField } from "./components/qr-code-field.js";
+export { scannerFieldRenderers } from "./components/field-renderers.js";
