@@ -1,9 +1,8 @@
 import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import type { Collection, InferRecord } from "../types/collection.js";
 import type { ApiResponse } from "../client/api-client.js";
-import { useApiClient } from "./provider.js";
+import { useResourceBinding } from "./use-resource.js";
 import { queryKeys } from "./keys.js";
-import { collectionEndpoint, writePayload } from "../core/contract.js";
 
 export interface UpdateMutationVariables<TData> {
   id: string | number;
@@ -17,6 +16,14 @@ export type RemoveMutationVariables =
   | number
   | { id: string | number; headers?: Record<string, string>; ifMatch?: string | number };
 
+export interface TransitionMutationVariables {
+  id: string | number;
+  action: string;
+  reason?: string;
+  expectedState?: string;
+  expectedVersion?: string | number;
+}
+
 export interface UseCollectionMutationResult<TCollection extends Collection<any>> {
   create: UseMutationResult<ApiResponse<InferRecord<TCollection>>, Error, Partial<InferRecord<TCollection>>>;
   update: UseMutationResult<
@@ -25,14 +32,53 @@ export interface UseCollectionMutationResult<TCollection extends Collection<any>
     UpdateMutationVariables<InferRecord<TCollection>>
   >;
   remove: UseMutationResult<ApiResponse<unknown>, Error, RemoveMutationVariables>;
+  /** Opt-in: throws before any request when `restore` is not mounted. */
+  restore: UseMutationResult<
+    ApiResponse<InferRecord<TCollection>>,
+    Error,
+    string | number
+  >;
+  transition: UseMutationResult<
+    ApiResponse<InferRecord<TCollection>>,
+    Error,
+    TransitionMutationVariables
+  >;
+  batchCreate: UseMutationResult<
+    ApiResponse<InferRecord<TCollection>[]>,
+    Error,
+    Array<Partial<InferRecord<TCollection>>>
+  >;
+  batchUpdate: UseMutationResult<
+    ApiResponse<InferRecord<TCollection>[]>,
+    Error,
+    {
+      ids?: Array<string | number>;
+      data?: Partial<InferRecord<TCollection>>;
+      items?: Array<{ id: string | number; data: Partial<InferRecord<TCollection>> }>;
+    }
+  >;
+  batchDelete: UseMutationResult<
+    ApiResponse<unknown>,
+    Error,
+    Array<string | number>
+  >;
+  batchTransition: UseMutationResult<
+    ApiResponse<InferRecord<TCollection>[]>,
+    Error,
+    { ids: Array<string | number>; action: string; reason?: string }
+  >;
 }
 
+/**
+ * Write operations through the binding layer. Every mutation
+ * invalidates the collection's queries (list/detail/aggregate/audit/
+ * metadata values share the collection key prefix).
+ */
 export function useCollectionMutation<TCollection extends Collection<any>>(
   collection: TCollection
 ): UseCollectionMutationResult<TCollection> {
-  const client = useApiClient();
+  const binding = useResourceBinding(collection);
   const queryClient = useQueryClient();
-  const endpoint = collectionEndpoint(collection);
 
   const invalidate = () => {
     queryClient.invalidateQueries({
@@ -41,31 +87,13 @@ export function useCollectionMutation<TCollection extends Collection<any>>(
   };
 
   const create = useMutation({
-    // Kernel-managed fields never ride a write payload (see contract.ts).
-    mutationFn: (data: Partial<InferRecord<TCollection>>) =>
-      client.post<InferRecord<TCollection>>(
-        endpoint,
-        writePayload(collection, data as Record<string, any>, { mode: "create" })
-      ),
+    mutationFn: (data: Partial<InferRecord<TCollection>>) => binding.create(data),
     onSuccess: invalidate,
   });
 
   const update = useMutation({
-    mutationFn: ({ id, data, headers, ifMatch }: UpdateMutationVariables<InferRecord<TCollection>>) => {
-      const customHeaders: Record<string, string> = { ...(headers || {}) };
-      if (ifMatch !== undefined && ifMatch !== null) {
-        customHeaders["If-Match"] =
-          typeof ifMatch === "string" && (ifMatch.startsWith("W/") || ifMatch.startsWith('"'))
-            ? ifMatch
-            : `W/"${ifMatch}"`;
-      }
-      const payload = writePayload(collection, data as Record<string, any>, {
-        mode: "update",
-      });
-      return Object.keys(customHeaders).length > 0
-        ? client.patch<InferRecord<TCollection>>(`${endpoint}/${id}`, payload, { headers: customHeaders })
-        : client.patch<InferRecord<TCollection>>(`${endpoint}/${id}`, payload);
-    },
+    mutationFn: ({ id, data, headers, ifMatch }: UpdateMutationVariables<InferRecord<TCollection>>) =>
+      binding.update(id, data, { headers, ifMatch }),
     onSuccess: invalidate,
   });
 
@@ -74,17 +102,51 @@ export function useCollectionMutation<TCollection extends Collection<any>>(
       const id = typeof param === "object" ? param.id : param;
       const headers = typeof param === "object" ? param.headers : undefined;
       const ifMatch = typeof param === "object" ? param.ifMatch : undefined;
-      const customHeaders: Record<string, string> = { ...(headers || {}) };
-      if (ifMatch !== undefined && ifMatch !== null) {
-        customHeaders["If-Match"] =
-          typeof ifMatch === "string" && (ifMatch.startsWith("W/") || ifMatch.startsWith('"'))
-            ? ifMatch
-            : `W/"${ifMatch}"`;
-      }
-      return Object.keys(customHeaders).length > 0
-        ? client.delete(`${endpoint}/${id}`, { headers: customHeaders })
-        : client.delete(`${endpoint}/${id}`);
+      return binding.remove(id, { headers, ifMatch });
     },
+    onSuccess: invalidate,
+  });
+
+  const restore = useMutation({
+    mutationFn: (id: string | number) => binding.restore(id),
+    onSuccess: invalidate,
+  });
+
+  const transition = useMutation({
+    mutationFn: ({ id, action, reason, expectedState, expectedVersion }: TransitionMutationVariables) =>
+      binding.transition(id, action, { reason, expectedState, expectedVersion }),
+    onSuccess: invalidate,
+  });
+
+  const batchCreate = useMutation({
+    mutationFn: (items: Array<Partial<InferRecord<TCollection>>>) =>
+      binding.batchCreate(items),
+    onSuccess: invalidate,
+  });
+
+  const batchUpdate = useMutation({
+    mutationFn: (variables: {
+      ids?: Array<string | number>;
+      data?: Partial<InferRecord<TCollection>>;
+      items?: Array<{ id: string | number; data: Partial<InferRecord<TCollection>> }>;
+    }) =>
+      variables.items
+        ? binding.batchUpdate(variables.items)
+        : binding.batchUpdate(variables.ids ?? [], variables.data ?? {}),
+    onSuccess: invalidate,
+  });
+
+  const batchDelete = useMutation({
+    mutationFn: (ids: Array<string | number>) => binding.batchDelete(ids),
+    onSuccess: invalidate,
+  });
+
+  const batchTransition = useMutation({
+    mutationFn: (variables: {
+      ids: Array<string | number>;
+      action: string;
+      reason?: string;
+    }) => binding.batchTransition(variables.ids, variables.action, { reason: variables.reason }),
     onSuccess: invalidate,
   });
 
@@ -92,5 +154,11 @@ export function useCollectionMutation<TCollection extends Collection<any>>(
     create,
     update,
     remove,
+    restore,
+    transition,
+    batchCreate,
+    batchUpdate,
+    batchDelete,
+    batchTransition,
   };
 }

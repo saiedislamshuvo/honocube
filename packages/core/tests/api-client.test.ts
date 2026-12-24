@@ -89,7 +89,10 @@ describe("createApiClient", () => {
     const parsedUrl = new URL(capturedUrl);
     expect(parsedUrl.searchParams.get("page")).toBe("2");
     expect(parsedUrl.searchParams.get("limit")).toBe("25");
-    expect(parsedUrl.searchParams.get("sort")).toBe("-createdAt");
+    // Backend contract is sort=<field>&order=desc; "-createdAt" is a
+    // frontend sort string and must never reach the wire as a column.
+    expect(parsedUrl.searchParams.get("sort")).toBe("createdAt");
+    expect(parsedUrl.searchParams.get("order")).toBe("desc");
     expect(parsedUrl.searchParams.get("q")).toBe("Acme Corp");
     expect(parsedUrl.searchParams.get("status")).toBe("paid");
     expect(parsedUrl.searchParams.get("category")).toBe("hardware");

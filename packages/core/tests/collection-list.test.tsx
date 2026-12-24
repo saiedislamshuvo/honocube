@@ -123,7 +123,8 @@ describe("Collection List Engine", () => {
         expect.objectContaining({
           page: 1,
           limit: 20,
-          sort: "-id",
+          sort: "id",
+          order: "desc",
         })
       );
 

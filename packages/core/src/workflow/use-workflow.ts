@@ -1,9 +1,9 @@
 import { useState, useMemo, useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Collection, InferRecord } from "../types/collection.js";
-import { useApiClient } from "../query/provider.js";
 import { queryKeys } from "../query/keys.js";
-import { canUseMethod, collectionEndpoint } from "../core/contract.js";
+import { canUseMethod } from "../core/contract.js";
+import { useResourceBinding } from "../query/use-resource.js";
 import {
   getCurrentWorkflowState,
   getStateMetadata,
@@ -29,7 +29,7 @@ export function useCollectionWorkflow<
   options: UseWorkflowOptions<TRecord> = {}
 ): UseWorkflowReturn<TRecord> {
   const { id: explicitId, user, onSuccess, onError } = options;
-  const client = useApiClient();
+  const binding = useResourceBinding(collection);
   const queryClient = useQueryClient();
 
   const workflow = collection.workflow;
@@ -94,23 +94,14 @@ export function useCollectionWorkflow<
         throw new Error(`Transition '${matching.name}' requires a reason.`);
       }
 
-      const endpoint = collectionEndpoint(collection);
-      const payload: Record<string, unknown> = {
-        action: matching.name,
-        expectedState: currentState,
-      };
-      if (options.reason !== undefined) payload.reason = options.reason;
-      if (options.expectedVersion !== undefined) {
-        payload.expectedVersion = options.expectedVersion;
-      }
-
       setIsExecuting(true);
       try {
-        const res = await client.post<TRecord>(
-          `${endpoint}/${recordId}/transition`,
-          payload
-        );
-        const updated = res.data;
+        const res = await binding.transition(recordId, matching.name, {
+          reason: options.reason,
+          expectedState: currentState,
+          expectedVersion: options.expectedVersion,
+        });
+        const updated = res.data as TRecord;
 
         // Invalidate collection queries in cache
         queryClient.invalidateQueries({
@@ -134,7 +125,7 @@ export function useCollectionWorkflow<
       record,
       collection,
       currentState,
-      client,
+      binding,
       queryClient,
       onSuccess,
       onError,
