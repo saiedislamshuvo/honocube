@@ -119,6 +119,8 @@ export function statementBuilder(dialect: TableDialect) {
 export interface ExecResult {
   rows: any[];
   changes: number | null;
+  /** MySQL packet insertId (LAST_INSERT_ID), when the driver surfaces it. */
+  insertId: number | null;
 }
 
 /**
@@ -130,20 +132,22 @@ export function normalizeExecResult(raw: any): ExecResult {
   if (Array.isArray(raw)) {
     // MySQL tuple [rows, fields] vs a plain rows array.
     if (raw.length === 2 && Array.isArray(raw[0]) && Array.isArray(raw[1])) {
-      return { rows: raw[0], changes: null };
+      return { rows: raw[0], changes: null, insertId: null };
     }
-    return { rows: raw, changes: null };
+    return { rows: raw, changes: null, insertId: null };
   }
-  if (raw == null) return { rows: [], changes: null };
+  if (raw == null) return { rows: [], changes: null, insertId: null };
   const changes =
     typeof raw.meta?.changes === "number" ? raw.meta.changes
     : typeof raw.rowsAffected === "number" ? raw.rowsAffected
     : typeof raw.affectedRows === "number" ? raw.affectedRows
     : typeof raw.changes === "number" ? raw.changes
     : null;
-  if (Array.isArray(raw.results)) return { rows: raw.results, changes };
-  if (Array.isArray(raw.rows)) return { rows: raw.rows, changes };
-  return { rows: changes === null ? [raw] : [], changes };
+  const insertId =
+    typeof raw.insertId === "number" ? raw.insertId : null;
+  if (Array.isArray(raw.results)) return { rows: raw.results, changes, insertId };
+  if (Array.isArray(raw.rows)) return { rows: raw.rows, changes, insertId };
+  return { rows: changes === null ? [raw] : [], changes, insertId };
 }
 
 /** A mutation landed when RETURNING produced a row or the packet reports changes. */

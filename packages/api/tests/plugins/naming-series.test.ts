@@ -300,7 +300,7 @@ describe("Configurable Naming Series Engine", () => {
 
     let customCallCount = 0;
     const mockCounter = {
-      getNext: async (_prefix: string) => {
+      getNext: async (_request: any) => {
         customCallCount++;
         return 777 + customCallCount;
       },

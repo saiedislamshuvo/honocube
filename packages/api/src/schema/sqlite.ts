@@ -42,6 +42,13 @@ import {
   type SqlIdempotencyStorage,
 } from "./idempotency.js";
 import type { TableExecutor } from "./table-executor.js";
+import {
+  createSqlNamingCounter,
+  normalizeNamingCounterArgs,
+  type NamingCounter,
+  type NamingCounterAdapterOptions,
+  type NamingCounterOptions,
+} from "./naming-counter.js";
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -78,25 +85,9 @@ export async function seedSqliteNamingCounter(
   executor: any,
   seed: { tenantId?: string; series: string; value: number; table?: string }
 ): Promise<void> {
-  const table = assertTableIdentifier(seed.table ?? "honocube_naming_counter");
-  // Values are bound through the sql template, never interpolated.
-  const bound = sql`insert into ${sql.identifier(table)} (tenant_id, series, value)
-    values (${seed.tenantId ?? ""}, ${seed.series}, ${seed.value})`;
-  const run = executor?.queryRaw ?? executor?.execute ?? executor?.run ?? executor?.all;
-  if (typeof run !== "function") {
-    throw new Error("Seed executor must be a Honocube adapter or Drizzle db (queryRaw/execute/run).");
-  }
-  try {
-    await run.call(executor, bound);
-  } catch (err: any) {
-    // Unique conflict: raise the floor with an UPDATE instead. Walk
-    // the cause chain \u2014 drivers wrap the real message, and matching
-    // only err.message rethrew genuine conflicts as failures.
-    if (!errorChainMatches(err, /unique|duplicate|conflict|primary/i)) throw err;
-    const update = sql`update ${sql.identifier(table)} set value = case when value < ${seed.value} then ${seed.value} else value end
-      where tenant_id = ${seed.tenantId ?? ""} and series = ${seed.series}`;
-    await run.call(executor, update);
-  }
+  await createSqlNamingCounter("sqlite", executor, {
+    table: seed.table,
+  }).seed(seed);
 }
 
 // ---------------------------------------------------------------------------
@@ -166,4 +157,24 @@ export function createSqliteIdempotencyStorage(
     options
   );
   return createSqlIdempotencyStorage("sqlite", normalized.executor, normalized.options);
+}
+
+export type SqliteNamingCounterTable = ReturnType<typeof declareSqliteNamingCounterTable>;
+export type SqliteNamingCounterOptions = NamingCounterOptions<SqliteNamingCounterTable>;
+
+/**
+ * Reference naming-counter adapter over the sqlite counter table:
+ * pass your table object (plus a `columns` mapping for renamed
+ * columns) and hand the result to `namingSeries.counter`. Allocation
+ * joins the kernel write transaction when one is provided.
+ */
+export function createSqliteNamingCounter(
+  executorOrOptions:
+    | TableExecutor
+    | (() => TableExecutor | Promise<TableExecutor>)
+    | NamingCounterAdapterOptions<any, SqliteNamingCounterTable>,
+  options: SqliteNamingCounterOptions = {}
+): NamingCounter {
+  const normalized = normalizeNamingCounterArgs(executorOrOptions as any, options);
+  return createSqlNamingCounter("sqlite", normalized.executor, normalized.options);
 }

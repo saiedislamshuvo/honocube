@@ -17,3 +17,4 @@ export * from "./schema/postgres.js";
 export * from "./schema/mysql.js";
 export * from "./schema/gists.js";
 export * from "./schema/idempotency.js";
+export * from "./schema/naming-counter.js";

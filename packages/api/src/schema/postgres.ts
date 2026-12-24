@@ -35,6 +35,13 @@ import {
   type SqlIdempotencyStorage,
 } from "./idempotency.js";
 import type { TableExecutor } from "./table-executor.js";
+import {
+  createSqlNamingCounter,
+  normalizeNamingCounterArgs,
+  type NamingCounter,
+  type NamingCounterAdapterOptions,
+  type NamingCounterOptions,
+} from "./naming-counter.js";
 import { assertSqlIdentifier } from "@honocube/contracts";
 import { errorChainMatches } from "../utils/errors.js";
 import { sql } from "drizzle-orm";
@@ -65,28 +72,9 @@ export async function seedPostgresNamingCounter(
   executor: any,
   seed: { tenantId?: string; series: string; value: number; table?: string }
 ): Promise<void> {
-  const table = seed.table ?? "honocube_naming_counter";
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) {
-    throw new Error(`Invalid table name "${table}": expected a plain SQL identifier.`);
-  }
-  // Values are bound through the sql template, never interpolated.
-  const bound = sql`insert into ${sql.identifier(table)} (tenant_id, series, value)
-    values (${seed.tenantId ?? ""}, ${seed.series}, ${seed.value})`;
-  const run = executor?.queryRaw ?? executor?.execute ?? executor?.run ?? executor?.all;
-  if (typeof run !== "function") {
-    throw new Error("Seed executor must be a Honocube adapter or Drizzle db (queryRaw/execute/run).");
-  }
-  try {
-    await run.call(executor, bound);
-  } catch (err: any) {
-    // Unique conflict: raise the floor with an UPDATE instead. Walk
-    // the cause chain \u2014 drivers wrap the real message, and matching
-    // only err.message rethrew genuine conflicts as failures.
-    if (!errorChainMatches(err, /unique|duplicate|conflict|primary/i)) throw err;
-    const update = sql`update ${sql.identifier(table)} set value = case when value < ${seed.value} then ${seed.value} else value end
-      where tenant_id = ${seed.tenantId ?? ""} and series = ${seed.series}`;
-    await run.call(executor, update);
-  }
+  await createSqlNamingCounter("postgresql", executor, {
+    table: seed.table,
+  }).seed(seed);
 }
 
 // ---------------------------------------------------------------------------
@@ -135,4 +123,24 @@ export function createPostgresIdempotencyStorage(
 ): PostgresIdempotencyStorage {
   const normalized = normalizeIdempotencyArgs(executorOrOptions as any, options);
   return createSqlIdempotencyStorage("postgresql", normalized.executor, normalized.options);
+}
+
+export type PostgresNamingCounterTable = ReturnType<typeof declarePostgresNamingCounterTable>;
+export type PostgresNamingCounterOptions = NamingCounterOptions<PostgresNamingCounterTable>;
+
+/**
+ * Reference naming-counter adapter over the postgresql counter table:
+ * pass your table object (plus a `columns` mapping for renamed
+ * columns) and hand the result to `namingSeries.counter`. Allocation
+ * joins the kernel write transaction when one is provided.
+ */
+export function createPostgresNamingCounter(
+  executorOrOptions:
+    | TableExecutor
+    | (() => TableExecutor | Promise<TableExecutor>)
+    | NamingCounterAdapterOptions<any, PostgresNamingCounterTable>,
+  options: PostgresNamingCounterOptions = {}
+): NamingCounter {
+  const normalized = normalizeNamingCounterArgs(executorOrOptions as any, options);
+  return createSqlNamingCounter("postgresql", normalized.executor, normalized.options);
 }
