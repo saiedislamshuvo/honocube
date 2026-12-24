@@ -38,7 +38,7 @@ export function ExchangeRateDialog({
 
   const [from, setFrom] = useState<string>(existingRate?.from || "EUR");
   const [to, setTo] = useState<string>(existingRate?.to || baseCurrency);
-  const [rate, setRate] = useState<string>(existingRate ? String(existingRate.rate) : "1.085");
+  const [rate, setRate] = useState<string>(existingRate ? String(existingRate.rate) : "");
   const [source, setSource] = useState<string>(existingRate?.source || "Manual");
 
   React.useEffect(() => {
@@ -50,7 +50,7 @@ export function ExchangeRateDialog({
     } else {
       setFrom("EUR");
       setTo(baseCurrency);
-      setRate("1.085");
+      setRate("");
       setSource("Manual");
     }
   }, [existingRate, baseCurrency, open]);
