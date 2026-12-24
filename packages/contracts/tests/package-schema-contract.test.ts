@@ -88,10 +88,14 @@ describe("Optional-package schema exports and metadata (issue #336)", () => {
       const manifest = readPackageJson(pkg);
       const source = join(repoRoot, pkg, "src/drizzle.ts");
       expect(Boolean(manifest.exports["./drizzle"]), `adapter export mismatch in ${pkg}`).toBe(existsSync(source));
-      // No unverified dialect is advertised merely because another package ships it.
-      if (pkg !== "audit" && pkg !== "webhooks" && pkg !== "custom-fields") {
-        expect(manifest.exports["./schema/postgres"]).toBeUndefined();
-        expect(manifest.exports["./schema/mysql"]).toBeUndefined();
+      // Table-ports: every table-owning plugin ships all three
+      // dialects (factory + SQL gist); import owns no tables.
+      for (const dialect of ["sqlite", "postgres", "mysql"]) {
+        const advertised = Boolean(manifest.exports[`./schema/${dialect}`]);
+        expect(advertised, `${pkg} must ${pkg === "import" ? "not " : ""}advertise ./schema/${dialect}`).toBe(pkg !== "import");
+        if (pkg !== "import") {
+          expect(manifest.exports[`./schema/${dialect}.sql`]).toBe(`./schema/${dialect}.sql`);
+        }
       }
     }
   });
