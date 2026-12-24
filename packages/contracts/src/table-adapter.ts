@@ -1,0 +1,224 @@
+/**
+ * Table-adapter conventions (table-ports pattern, Phase 0).
+ *
+ * Every table-owning feature follows one shape: a typed port, a
+ * copy-paste schema gist per dialect, a reference Drizzle adapter that
+ * accepts the developer's own table object, and this column-mapping
+ * building block so an existing table with different JS property names
+ * works without implementing the whole port:
+ *
+ *   createXStore({ db, table: myTable, columns: { tenantId: "orgId" } })
+ *
+ * `columns` maps a canonical field name (the port's vocabulary) to the
+ * JS property name on the developer's Drizzle table. Unmapped fields
+ * use their canonical name. Optional per-field value transformers
+ * cover storage-shape differences (JSON text vs native JSON, epoch ms
+ * vs Date, boolean vs 0/1) without forking the adapter.
+ *
+ * This module is pure and dependency-free on purpose: it lives in
+ * contracts so plugin packages can use it without depending on the
+ * kernel (`@honocube/api`), and the kernel can use it without a new
+ * dependency. It never imports Drizzle — a "column" here is any object
+ * with a string `name` (the SQL column name), which is exactly what a
+ * Drizzle column exposes.
+ */
+
+export type TableDialect = "postgresql" | "mysql" | "sqlite";
+
+/** Canonical field name -> JS property name on the developer's table. */
+export type ColumnMapping<TField extends string> = Partial<Record<TField, string>>;
+
+/** Storage-shape conversion for one field, in either direction. */
+export interface ColumnTransform {
+  /** Canonical value -> value written to the column. */
+  toDb?: (value: any) => unknown;
+  /** Raw column value -> canonical value. */
+  fromDb?: (value: any) => any;
+}
+
+export type ColumnTransforms<TField extends string> = Partial<
+  Record<TField, ColumnTransform>
+>;
+
+/**
+ * Options every reference table adapter accepts. `TTable` is the
+ * developer's Drizzle table object, preserved as a generic so a
+ * mismatched table is a compile error at the call site when the
+ * adapter constrains it, and `columns`/`transforms` adapt an existing
+ * table whose property names or storage shapes differ.
+ */
+export interface TableAdapterOptions<
+  TDb,
+  TTable,
+  TField extends string = string,
+> {
+  /** Drizzle database instance (the dialect the table was declared for). */
+  db: TDb;
+  /** The developer's table object (factory-declared or their own). */
+  table: TTable;
+  /** Canonical field -> JS property name on `table`, for renamed columns. */
+  columns?: ColumnMapping<TField>;
+  /** Per-field value transformers for differing storage shapes. */
+  transforms?: ColumnTransforms<TField>;
+}
+
+const SQL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Validates a plain SQL identifier (table or column name) before it is
+ * spliced into raw SQL. Values are always bound parameters; identifiers
+ * cannot be bound, so anything that is not a plain identifier is a
+ * loud configuration error, never silently quoted-and-hoped.
+ */
+export function assertSqlIdentifier(name: string, kind = "table"): string {
+  if (typeof name !== "string" || !SQL_IDENTIFIER.test(name)) {
+    throw new Error(
+      `Invalid ${kind} name "${String(name)}": expected a plain SQL identifier.`
+    );
+  }
+  return name;
+}
+
+/** Minimal structural shape of a Drizzle column. */
+export interface TableColumnLike {
+  name: string;
+}
+
+export interface ColumnMapper<TField extends string> {
+  /** Canonical fields this mapper was built for, in declared order. */
+  readonly fields: readonly TField[];
+  /** JS property name on the table for a canonical field. */
+  property(field: TField): string;
+  /** The table's column object for a canonical field. */
+  column(field: TField): TableColumnLike & Record<string, any>;
+  /** Validated SQL column name for a canonical field (for raw SQL). */
+  sqlName(field: TField): string;
+  /**
+   * Canonical record -> insert/update values keyed by JS property name
+   * (the shape Drizzle's insert/update builders expect), with `toDb`
+   * transformers applied. Fields absent from the record stay absent.
+   */
+  toDbValues(
+    record: Partial<Record<TField, unknown>>
+  ): Record<string, unknown>;
+  /**
+   * Database row -> canonical record. Accepts rows keyed by JS property
+   * name (Drizzle select) or by SQL column name (raw SQL), applying
+   * `fromDb` transformers. Fields absent from the row stay absent.
+   */
+  fromDbRow(
+    row: Record<string, unknown>
+  ): Partial<Record<TField, unknown>>;
+}
+
+export interface ColumnMapperOptions<TField extends string> {
+  /** The developer's Drizzle table object. */
+  table: Record<string, any>;
+  /** Canonical fields the adapter needs, in declared order. */
+  fields: readonly TField[];
+  /** Canonical field -> JS property name on `table`, for renamed columns. */
+  columns?: ColumnMapping<TField>;
+  /** Per-field value transformers for differing storage shapes. */
+  transforms?: ColumnTransforms<TField>;
+  /** Adapter name used in error messages, e.g. "audit log store". */
+  owner?: string;
+}
+
+/**
+ * Builds (and validates) the column mapping for one adapter instance.
+ * Fails fast at construction — not at first query — when the table is
+ * missing a required column, a mapping points at a property that is
+ * not a column, two canonical fields map to the same property, or a
+ * SQL column name is not a plain identifier.
+ */
+export function createColumnMapper<TField extends string>(
+  options: ColumnMapperOptions<TField>
+): ColumnMapper<TField> {
+  const { table, fields, columns, transforms } = options;
+  const owner = options.owner ?? "table adapter";
+  if (!table || typeof table !== "object") {
+    throw new Error(`${owner}: a Drizzle table object is required.`);
+  }
+
+  const properties = new Map<TField, string>();
+  const seen = new Map<string, TField>();
+  const missing: string[] = [];
+  for (const field of fields) {
+    const property = columns?.[field] ?? field;
+    const column = table[property];
+    if (!column || typeof column !== "object" || typeof column.name !== "string") {
+      missing.push(
+        property === field ? field : `${field} (mapped to "${property}")`
+      );
+      continue;
+    }
+    const clash = seen.get(property);
+    if (clash !== undefined) {
+      throw new Error(
+        `${owner}: fields "${clash}" and "${field}" both map to table property "${property}". ` +
+          `Each canonical field needs its own column.`
+      );
+    }
+    seen.set(property, field);
+    assertSqlIdentifier(column.name, "column");
+    properties.set(field, property);
+  }
+  if (missing.length > 0) {
+    const available = Object.keys(table).filter(
+      (key) =>
+        table[key] &&
+        typeof table[key] === "object" &&
+        typeof table[key].name === "string"
+    );
+    throw new Error(
+      `${owner}: table is missing required column(s): ${missing.join(", ")}. ` +
+        `Available columns: ${available.join(", ") || "(none)"}. ` +
+        `Declare the table with the shipped schema factory/gist, or map ` +
+        `existing columns with the \`columns\` option.`
+    );
+  }
+
+  const propertyOf = (field: TField): string => {
+    const property = properties.get(field);
+    if (property === undefined) {
+      throw new Error(`${owner}: unknown field "${field}".`);
+    }
+    return property;
+  };
+
+  return {
+    fields,
+    property: propertyOf,
+    column(field) {
+      return table[propertyOf(field)];
+    },
+    sqlName(field) {
+      return table[propertyOf(field)].name;
+    },
+    toDbValues(record) {
+      const values: Record<string, unknown> = {};
+      for (const field of fields) {
+        if (!(field in record)) continue;
+        const transform = transforms?.[field]?.toDb;
+        values[propertyOf(field)] = transform
+          ? transform(record[field])
+          : record[field];
+      }
+      return values;
+    },
+    fromDbRow(row) {
+      const record: Partial<Record<TField, unknown>> = {};
+      for (const field of fields) {
+        const property = propertyOf(field);
+        const sqlName = table[property].name;
+        let value: unknown;
+        if (property in row) value = row[property];
+        else if (sqlName in row) value = row[sqlName];
+        else continue;
+        const transform = transforms?.[field]?.fromDb;
+        record[field] = transform ? transform(value) : value;
+      }
+      return record;
+    },
+  };
+}
