@@ -5,13 +5,13 @@
  * implementations live in consumer land or in thin adapter packages
  * (Better Auth for auth, Resend/SES for email, …).
  *
- * Cache, rate limiting and background jobs are vendor-port-only by
- * decision (table-ports Phase 1): no shipped SQL adapters/tables for
- * them. Cache/rate-limit state belongs in Redis/KV-class stores
- * (atomic increments and TTLs are the point); jobs belong in a real
- * queue (Cloudflare Queues, BullMQ, PgBoss) called directly from
- * hooks/outbox consumers — the former dead `QueuePort` (never
- * consumed by the kernel) was removed rather than kept as decoration.
+ * Cache and rate limiting are vendor-port-only by decision
+ * (table-ports Phase 1): no shipped SQL adapters/tables for them —
+ * that state belongs in Redis/KV-class stores (atomic increments and
+ * TTLs are the point). Background jobs live in `./jobs.js`:
+ * `defineJob`/`enqueue` over a pluggable `QueueAdapter` (Cloudflare
+ * Queues + in-memory reference adapters in `@honocube/jobs`), still
+ * with no kernel-owned tables and no vendor SDK in the kernel.
  *
  * Request-scoped configs that reference Hono's `Context` (e.g.
  * `RateLimitConfig`, `NamingSeriesConfig`) stay in `@honocube/api` — this
