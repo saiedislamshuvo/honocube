@@ -355,3 +355,67 @@ export function parseBooleanColumn(value: unknown): boolean | undefined {
   if (typeof value === "string") return value === "true" || value === "1";
   return Boolean(value);
 }
+
+/**
+ * Canonical epoch milliseconds -> column value. Epoch columns are
+ * `bigint` mode-number on PostgreSQL/MySQL (a 32-bit `integer`/`int`
+ * overflows epoch-ms) and plain `integer` on SQLite (64-bit there);
+ * those take the number itself. A bring-your-own date-mode timestamp
+ * column takes a `Date`, and a text column takes the decimal text, so
+ * an existing table with either shape works without a fork.
+ */
+export function shapeEpochMsForColumn(
+  column: ColumnShapeLike,
+  value: unknown
+): unknown {
+  if (value === null || value === undefined) return null;
+  const ms = value instanceof Date ? value.getTime() : Number(value);
+  if (!Number.isFinite(ms)) return value;
+  if (column?.dataType === "date") return new Date(ms);
+  if (column?.dataType === "string" && !isDecimalColumn(column)) {
+    return String(ms);
+  }
+  return ms;
+}
+
+/**
+ * Column value -> canonical epoch milliseconds. Tolerates numbers,
+ * numeric text, `bigint` values and `Date` objects from
+ * bring-your-own timestamp columns. SQL NULL reads as `undefined`.
+ */
+export function parseEpochMsColumn(value: unknown): number | undefined {
+  if (value === null || value === undefined) return undefined;
+  if (value instanceof Date) return value.getTime();
+  const ms = Number(value);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+/** True for exact-decimal columns (pg `numeric`, mysql `decimal`). */
+export function isDecimalColumn(column: ColumnShapeLike): boolean {
+  return (
+    column?.columnType === "PgNumeric" ||
+    column?.columnType === "MySqlDecimal"
+  );
+}
+
+/**
+ * Canonical number (e.g. an exchange rate) -> column value. Exact
+ * decimal columns take the decimal text — their Drizzle mappers are
+ * string-mode, and the stored value is the exact decimal the operator
+ * supplied instead of a binary float; float/real columns take the
+ * number. The port boundary stays `number` either way.
+ */
+export function shapeDecimalForColumn(
+  column: ColumnShapeLike,
+  value: unknown
+): unknown {
+  if (value === null || value === undefined) return null;
+  return isDecimalColumn(column) ? String(value) : Number(value);
+}
+
+/** Column value -> canonical number; SQL NULL reads as `undefined`. */
+export function parseDecimalColumn(value: unknown): number | undefined {
+  if (value === null || value === undefined) return undefined;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : undefined;
+}

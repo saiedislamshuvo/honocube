@@ -130,6 +130,11 @@ import {
   parseTimestampColumn,
   shapeBooleanForColumn,
   parseBooleanColumn,
+  shapeEpochMsForColumn,
+  parseEpochMsColumn,
+  shapeDecimalForColumn,
+  parseDecimalColumn,
+  isDecimalColumn,
 } from "../src/table-adapter.js";
 
 describe("column shaping helpers (Phase 2)", () => {
@@ -192,6 +197,37 @@ describe("column shaping helpers (Phase 2)", () => {
     expect(parseBooleanColumn(0)).toBe(false);
     expect(parseBooleanColumn("true")).toBe(true);
     expect(parseBooleanColumn(null)).toBeUndefined();
+  });
+
+  it("shapes epoch-ms: bigint/integer number, Date or text for BYO columns (Phase 3)", () => {
+    const pgBigint = { columnType: "PgBigInt53", dataType: "number" };
+    const mysqlTimestamp = { columnType: "MySqlTimestamp", dataType: "date" };
+    const ms = 1766570400000; // beyond int32: the overflow trap
+    expect(shapeEpochMsForColumn(pgBigint, ms)).toBe(ms);
+    expect(shapeEpochMsForColumn(integer, ms)).toBe(ms);
+    expect((shapeEpochMsForColumn(mysqlTimestamp, ms) as Date).getTime()).toBe(ms);
+    expect(shapeEpochMsForColumn(text, ms)).toBe(String(ms));
+    expect(shapeEpochMsForColumn(pgBigint, null)).toBeNull();
+    expect(parseEpochMsColumn(ms)).toBe(ms);
+    expect(parseEpochMsColumn(String(ms))).toBe(ms);
+    expect(parseEpochMsColumn(BigInt(ms))).toBe(ms);
+    expect(parseEpochMsColumn(new Date(ms))).toBe(ms);
+    expect(parseEpochMsColumn(null)).toBeUndefined();
+  });
+
+  it("shapes decimals: exact text for numeric/decimal, number for float (Phase 3)", () => {
+    const pgNumeric = { columnType: "PgNumeric", dataType: "string" };
+    const mysqlDecimal = { columnType: "MySqlDecimal", dataType: "string" };
+    const sqliteReal = { columnType: "SQLiteReal", dataType: "number" };
+    expect(isDecimalColumn(pgNumeric)).toBe(true);
+    expect(isDecimalColumn(sqliteReal)).toBe(false);
+    expect(shapeDecimalForColumn(pgNumeric, 0.1)).toBe("0.1");
+    expect(shapeDecimalForColumn(mysqlDecimal, 149.5)).toBe("149.5");
+    expect(shapeDecimalForColumn(sqliteReal, 0.1)).toBe(0.1);
+    expect(shapeDecimalForColumn(pgNumeric, null)).toBeNull();
+    expect(parseDecimalColumn("149.5000000000")).toBe(149.5);
+    expect(parseDecimalColumn(0.1)).toBe(0.1);
+    expect(parseDecimalColumn(null)).toBeUndefined();
   });
 });
 
