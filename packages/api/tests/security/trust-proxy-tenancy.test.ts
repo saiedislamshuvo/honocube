@@ -60,6 +60,36 @@ describe("H1 forwarded-host trust", () => {
   });
 
   it("honours x-forwarded-host only with trustProxy: true", async () => {
+    // Membership evidence (appContext) authorizes the forwarded host's
+    // tenant; trustProxy decides whether the header is read at all.
+    const resource = await setup(
+      {
+        field: "tenantId",
+        resolve: () => null,
+        domainManager,
+        trustProxy: true,
+      },
+      () => ({ tenantIds: ["org_a", "org_b"] })
+    );
+    const res = await resource.request("/", {
+      headers: { host: "internal.local", "x-forwarded-host": "victim.example.com" },
+    });
+    expect(res.status).toBe(200);
+    expect(await titles(res)).toEqual(["B secret"]);
+  });
+
+  it("host alone never adopts a tenant without membership evidence (fail closed)", async () => {
+    const resource = await setup({
+      field: "tenantId",
+      resolve: () => null,
+      domainManager,
+    });
+    const res = await resource.request("/", { headers: { host: "victim.example.com" } });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as any).error.code).toBe("TENANT_MEMBERSHIP_REQUIRED");
+  });
+
+  it("forwarded host alone also fails closed even with trustProxy: true", async () => {
     const resource = await setup({
       field: "tenantId",
       resolve: () => null,
@@ -69,16 +99,15 @@ describe("H1 forwarded-host trust", () => {
     const res = await resource.request("/", {
       headers: { host: "internal.local", "x-forwarded-host": "victim.example.com" },
     });
-    expect(res.status).toBe(200);
-    expect(await titles(res)).toEqual(["B secret"]);
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as any).error.code).toBe("TENANT_MEMBERSHIP_REQUIRED");
   });
 
-  it("real Host still selects the tenant for public host routing", async () => {
-    const resource = await setup({
-      field: "tenantId",
-      resolve: () => null,
-      domainManager,
-    });
+  it("membership evidence selects among member tenants via the host", async () => {
+    const resource = await setup(
+      { field: "tenantId", resolve: () => null, domainManager },
+      () => ({ user: { tenantIds: ["org_a", "org_b"] } })
+    );
     const res = await resource.request("/", { headers: { host: "victim.example.com" } });
     expect(res.status).toBe(200);
     expect(await titles(res)).toEqual(["B secret"]);

@@ -340,7 +340,12 @@ export interface TenancyConfig<
 
   /**
    * Domain manager for host-based multi-tenant routing (create it with
-   * `@honocube/domains` — the kernel consumes it as a port).
+   * `@honocube/domains` — the kernel consumes it as a port). The host
+   * only selects among tenants the caller already belongs to: with no
+   * membership evidence (resolver answer or tenant claims on the
+   * context) the host tenant is never adopted (403
+   * TENANT_MEMBERSHIP_REQUIRED); a host outside the membership is 403
+   * TENANT_HOST_MISMATCH.
    */
   domains?: DomainManager;
   domainManager?: DomainManager;

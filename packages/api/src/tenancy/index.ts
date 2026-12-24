@@ -80,9 +80,15 @@ export function createTenancyResolver(globalConfig: any, config: any) {
       const hostTenantId = domainResolution?.tenantId;
       if (hostTenantId !== null && hostTenantId !== undefined) {
         // Membership evidence: the tenancy resolver's answer and/or
-        // tenant claims on the authenticated context. When either
-        // exists, the host-selected tenant must be a member —
-        // mismatch is 403, never a silent switch to the host tenant.
+        // tenant claims on the authenticated context. The host only
+        // *selects* among tenants the caller already belongs to:
+        // with no membership evidence at all the host tenant is never
+        // adopted (an unauthenticated caller presenting another
+        // tenant's host must not gain that tenant's scope), and a
+        // host tenant outside the membership is 403, never a silent
+        // switch. A genuinely public host-routed surface returns the
+        // host tenant from its own `resolve` — that resolver answer
+        // is the membership evidence.
         const membership = new Set<string>();
         const addMembership = (value: any) => {
           if (value === undefined || value === null || value === "") return;
@@ -96,7 +102,14 @@ export function createTenancyResolver(globalConfig: any, config: any) {
         addMembership(appContext?.tenantIds);
         addMembership(appContext?.user?.tenantId);
         addMembership(appContext?.user?.tenantIds);
-        if (membership.size > 0 && !membership.has(String(hostTenantId))) {
+        if (membership.size === 0) {
+          throw new ApiError(
+            403,
+            "TENANT_MEMBERSHIP_REQUIRED",
+            "The request host selects a tenant, but the caller has no authenticated tenant membership authorizing it."
+          );
+        }
+        if (!membership.has(String(hostTenantId))) {
           throw new ApiError(
             403,
             "TENANT_HOST_MISMATCH",

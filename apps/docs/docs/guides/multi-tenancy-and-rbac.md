@@ -159,7 +159,12 @@ tenancy: {
   platform-admin check, never a request parameter.
 - **Host-based tenancy** (`domains`): the host *selects* a tenant;
   the caller's authenticated membership still *authorizes* it. A
-  mismatch answers 403. `x-forwarded-host` is honoured only with
+  mismatch answers 403, and with no membership evidence at all (the
+  resolver returns nothing and the context carries no tenant claim)
+  the host tenant is never adopted — that also answers 403
+  (`TENANT_MEMBERSHIP_REQUIRED`). A genuinely public host-routed
+  surface returns the host tenant from its own `resolve`; that
+  resolver answer is the membership evidence. `x-forwarded-host` is honoured only with
   `trustProxy: true`, which you set only behind a proxy that
   overwrites forwarded headers — otherwise any client can present
   another tenant's host. The same flag gates forwarded IP headers
