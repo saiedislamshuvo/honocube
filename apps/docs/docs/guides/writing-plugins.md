@@ -9,6 +9,15 @@ packages (`@honocube/audit`, `@honocube/webhooks`, …) and your own code use
 the exact same contract. A plugin is registered explicitly; nothing is
 mounted unless you pass it:
 
+:::warning Unreleased main
+These docs describe the current `main` branch, which is **not yet
+published**. npm `latest` for `@honocube/api` is **2.0.2**, and the
+other `@honocube/*` packages and APIs described here are not yet on
+npm — install commands will not fetch the code these pages describe
+until the next release. To try `main`, clone the monorepo and use
+the workspace packages; expect breaking changes before release.
+:::
+
 ```ts
 import { createApp } from "@honocube/api";
 import { createAuditPlugin, createMemoryAuditLogStore } from "@honocube/audit";

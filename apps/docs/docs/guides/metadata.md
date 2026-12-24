@@ -11,6 +11,15 @@ all tenants), and each record's tenant-scoped values live in that
 resource's own `<resource>_metadatas` table. It is the one thing formerly called "custom fields" — see the
 [migration note](#migration-from-custom-fields).
 
+:::warning Unreleased main
+These docs describe the current `main` branch, which is **not yet
+published**. npm `latest` for `@honocube/api` is **2.0.2**, and the
+other `@honocube/*` packages and APIs described here are not yet on
+npm — install commands will not fetch the code these pages describe
+until the next release. To try `main`, clone the monorepo and use
+the workspace packages; expect breaking changes before release.
+:::
+
 Rules that shape the design:
 
 - **Opt-in per resource.** `metadata: true` on the resource config,

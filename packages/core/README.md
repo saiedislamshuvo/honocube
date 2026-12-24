@@ -3,6 +3,11 @@
 Pure headless data layer, state machines, and theme contracts for HonoCube.
 Contains **ZERO** UI rendering components, styling tokens, or Tailwind/Radix dependencies.
 
+> **Not yet published:** this package is part of unreleased
+> `main`. The install command below will not fetch this code until
+> the next release (npm `latest` for `@honocube/api` is **2.0.2**).
+> Clone the monorepo and use the workspace package meanwhile.
+
 > **Charter** (RFC 0003 Phase 5.5): `src/views/types.ts` holds the **generic
 > theme-slot vocabulary only** — the props a theme must accept. Domain prop
 > types (documents, inventory, org, finance) live in `@honocube/pack-erp`;

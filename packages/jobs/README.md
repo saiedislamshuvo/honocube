@@ -14,6 +14,11 @@ is no per-tenant job definition, no admin UI bound to jobs, and no
 kernel-owned job table. This is an ordinary package: install it with
 any package manager, with or without mounting the plugin.
 
+> **Not yet published:** this package is part of unreleased
+> `main`. The install command below will not fetch this code until
+> the next release (npm `latest` for `@honocube/api` is **2.0.2**).
+> Clone the monorepo and use the workspace package meanwhile.
+
 ## Install
 
 ```bash

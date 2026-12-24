@@ -9,6 +9,11 @@ change between minor releases until 1.0.
 
 Peer dependencies (your copy runs): `@tanstack/react-form` `^0.40.0 || ^1.0.0`, `@tanstack/react-query` `^5.0.0`, `@tanstack/react-table` `^8.0.0 || ^9.0.0`, `react` `^18.0.0 || ^19.0.0`, `react-dom` `^18.0.0 || ^19.0.0`.
 
+> **Not yet published:** this package is part of unreleased
+> `main`. The install command below will not fetch this code until
+> the next release (npm `latest` for `@honocube/api` is **2.0.2**).
+> Clone the monorepo and use the workspace package meanwhile.
+
 ## Install
 
 ```bash

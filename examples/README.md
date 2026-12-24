@@ -6,6 +6,12 @@ anywhere — with guarded OpenAPI docs, idempotency, migrations and
 tests. Copy one into your own project and replace `posts` with
 your resources.
 
+> **Unreleased main:** this page describes current `main`, not yet
+> published. npm `latest` for `@honocube/api` is **2.0.2**; the other
+> `@honocube/*` packages/APIs here are not yet on npm, so install
+> commands will not fetch this code until the next release. Clone the
+> monorepo and use the workspace packages to try `main`.
+
 | Example | Runtime | Database | Guide |
 | :--- | :--- | :--- | :--- |
 | [`api-workers/`](./api-workers) | Cloudflare Workers | D1 | [Deploy on Cloudflare Workers + D1](../apps/docs/docs/guides/deploy-cloudflare-workers-d1.md) |

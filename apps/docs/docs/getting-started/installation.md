@@ -6,6 +6,15 @@ runnable app up; the snippet below is executed by
 `packages/api/tests/docs/quickstart.test.ts`, so it returns 200s as
 written.
 
+:::warning Unreleased main
+These docs describe the current `main` branch, which is **not yet
+published**. npm `latest` for `@honocube/api` is **2.0.2**, and the
+other `@honocube/*` packages and APIs described here are not yet on
+npm — install commands will not fetch the code these pages describe
+until the next release. To try `main`, clone the monorepo and use
+the workspace packages; expect breaking changes before release.
+:::
+
 ## Prerequisites
 
 - **Node.js:** v18 or higher (or a Workers/edge runtime).

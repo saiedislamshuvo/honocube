@@ -2,6 +2,15 @@
 
 HonoCube provides opt-in **field-level audit entries** and a **webhook outbox** through separately registered plugin packages. Audit storage and delivery behavior depend on the stores you provide.
 
+:::warning Unreleased main
+These docs describe the current `main` branch, which is **not yet
+published**. npm `latest` for `@honocube/api` is **2.0.2**, and the
+other `@honocube/*` packages and APIs described here are not yet on
+npm — install commands will not fetch the code these pages describe
+until the next release. To try `main`, clone the monorepo and use
+the workspace packages; expect breaking changes before release.
+:::
+
 ---
 
 ## Field-Level Audit Trail

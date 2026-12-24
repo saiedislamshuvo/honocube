@@ -20,6 +20,15 @@ tables behind your back — there is no runtime DDL anywhere. When a
 feature needs a table (idempotency, naming counters, audit logs, …),
 it follows one pattern, modelled on Better Auth:
 
+:::warning Unreleased main
+These docs describe the current `main` branch, which is **not yet
+published**. npm `latest` for `@honocube/api` is **2.0.2**, and the
+other `@honocube/*` packages and APIs described here are not yet on
+npm — install commands will not fetch the code these pages describe
+until the next release. To try `main`, clone the monorepo and use
+the workspace packages; expect breaking changes before release.
+:::
+
 1. **Typed port** — a small interface in the feature package (or
    `@honocube/contracts` for kernel seams). Tenant scope is explicit on
    every method; there is no `any` in the signatures.

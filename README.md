@@ -2,6 +2,12 @@
 
 Honocube is a lightweight, type-safe resource framework built on top of [Hono](https://hono.dev/) and [Drizzle ORM](https://orm.drizzle.team/).
 
+> **Unreleased main:** this page describes current `main`, not yet
+> published. npm `latest` for `@honocube/api` is **2.0.2**; the other
+> `@honocube/*` packages/APIs here are not yet on npm, so install
+> commands will not fetch this code until the next release. Clone the
+> monorepo and use the workspace packages to try `main`.
+
 ## Project Structure
 
 This monorepo is managed by [Turborepo](https://turbo.build/) and [Yarn Workspaces](https://yarnpkg.com/features/workspaces).

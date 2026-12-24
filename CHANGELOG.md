@@ -14,7 +14,12 @@ approved API-surface work). No version number yet: the next release
 will be a major bump, numbered by the maintainer at the release gate.
 Nothing here is published. Internal dependency ranges and package
 versions are intentionally untouched until that gate, so the workspace
-keeps installing as one train.
+keeps installing as one train. The docs site (announcement bar +
+notices on the installation/package/plugin/deploy pages), the root
+and package READMEs, the examples, and `llm.txt` now say so where a
+first-day reader lands: npm `latest` is `@honocube/api` 2.0.2, the
+rest of this train is not yet on npm, and trying `main` means
+cloning the monorepo and using the workspace packages.
 
 ### Background jobs (`@honocube/jobs`)
 

@@ -11,6 +11,12 @@ readable at `GET /audit-logs` behind the same API key), with
 systemd + Caddy deploy files. Full walkthrough:
 [Deploy on a VPS with Node](../../apps/docs/docs/guides/deploy-vps-node.md).
 
+> **Unreleased main:** this page describes current `main`, not yet
+> published. npm `latest` for `@honocube/api` is **2.0.2**; the other
+> `@honocube/*` packages/APIs here are not yet on npm, so install
+> commands will not fetch this code until the next release. Clone the
+> monorepo and use the workspace packages to try `main`.
+
 ## Setup (your project)
 
 ```bash
