@@ -222,3 +222,116 @@ export function createColumnMapper<TField extends string>(
     },
   };
 }
+
+/**
+ * Column-shape helpers (table-ports Phase 2).
+ *
+ * Reference adapters shape values by the *actual column* the developer
+ * declared, not by an assumed dialect: the same adapter serves a
+ * SQLite text column, a PostgreSQL `jsonb`/`timestamptz` column and a
+ * MySQL `json`/`timestamp` column, plus bring-your-own tables whose
+ * storage shapes differ (JSON in text, boolean as 0/1, epoch text).
+ * Detection reads the structural `columnType`/`dataType` pair every
+ * Drizzle column exposes, so contracts still imports no Drizzle.
+ *
+ * Canonical shapes crossing the port boundary are always: JSON values
+ * as parsed values, timestamps as ISO-8601 strings, booleans as
+ * booleans. Reads are tolerant of legacy rows (JSON stored as a
+ * string in a native JSON column, raw text payloads, `Date` objects,
+ * 0/1 booleans) so tables written by older adapters keep reading.
+ */
+export interface ColumnShapeLike {
+  columnType?: string;
+  dataType?: string;
+}
+
+/** True when the column stores JSON natively (jsonb/json/json-mode). */
+export function isNativeJsonColumn(column: ColumnShapeLike): boolean {
+  return column?.dataType === "json";
+}
+
+/**
+ * Canonical JSON value -> column value. Native JSON columns take the
+ * value itself (object/array/primitive); text columns take its JSON
+ * text, so a string payload round-trips as a string instead of being
+ * conflated with a JSON document. `null`/`undefined` become SQL NULL.
+ */
+export function shapeJsonForColumn(
+  column: ColumnShapeLike,
+  value: unknown
+): unknown {
+  if (value === null || value === undefined) return null;
+  if (isNativeJsonColumn(column)) return value;
+  return JSON.stringify(value) ?? null;
+}
+
+/**
+ * Column value -> canonical JSON value. Tolerates native values,
+ * JSON text, and legacy raw text (returned as the string it is).
+ * SQL NULL reads as `undefined` (absent), matching the ports.
+ */
+export function parseJsonColumn(value: unknown): any {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
+/**
+ * Canonical timestamp (ISO string or Date) -> column value. Date-mode
+ * columns (MySQL `timestamp`/`datetime`, PostgreSQL timestamp in date
+ * mode) take a `Date` — their mappers reject ISO strings; string/text
+ * columns take ISO text. Unparseable input passes through unchanged
+ * so the database, not the adapter, reports it.
+ */
+export function shapeTimestampForColumn(
+  column: ColumnShapeLike,
+  value: unknown
+): unknown {
+  if (value === null || value === undefined) return null;
+  const when = value instanceof Date ? value : new Date(String(value));
+  if (Number.isNaN(when.getTime())) return value;
+  return column?.dataType === "date" ? when : when.toISOString();
+}
+
+/**
+ * Column value -> canonical ISO timestamp string. Normalizes `Date`
+ * objects and PostgreSQL string-mode output
+ * (`2026-12-24 10:00:00+00`) so canonical records compare and sort
+ * identically on every dialect. SQL NULL reads as `undefined`.
+ */
+export function parseTimestampColumn(value: unknown): string | undefined {
+  if (value === null || value === undefined) return undefined;
+  if (value instanceof Date) return value.toISOString();
+  const text = String(value);
+  const when = new Date(text);
+  return Number.isNaN(when.getTime()) ? text : when.toISOString();
+}
+
+/**
+ * Canonical boolean -> column value. Boolean columns (including
+ * SQLite integer-boolean mode and MySQL boolean) take the boolean;
+ * a plain integer bring-your-own column takes 1/0.
+ */
+export function shapeBooleanForColumn(
+  column: ColumnShapeLike,
+  value: unknown
+): unknown {
+  if (value === null || value === undefined) return null;
+  const bool = Boolean(value);
+  return column?.dataType === "boolean" ? bool : bool ? 1 : 0;
+}
+
+/** Column value -> canonical boolean; SQL NULL reads as `undefined`. */
+export function parseBooleanColumn(value: unknown): boolean | undefined {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return value !== 0;
+  if (typeof value === "string") return value === "true" || value === "1";
+  return Boolean(value);
+}

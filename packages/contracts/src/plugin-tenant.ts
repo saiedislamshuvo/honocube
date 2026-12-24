@@ -351,5 +351,11 @@ export function tenantScopeCondition<Column, Condition>(
 ): Condition | undefined {
   if (scope.mode === "system") return undefined;
   const own = ops.eq(column, scope.tenantId);
-  return scope.includeLegacyGlobal ? ops.or(own, ops.isNull(column)) : own;
+  // Legacy unstamped rows are NULL or '' (the empty-string sentinel
+  // tables with a NOT NULL tenant column use so a unique index can
+  // cover unstamped rows); tenantScopeMatches treats both as legacy,
+  // so the SQL predicate must too.
+  return scope.includeLegacyGlobal
+    ? ops.or(own, ops.isNull(column), ops.eq(column, ""))
+    : own;
 }

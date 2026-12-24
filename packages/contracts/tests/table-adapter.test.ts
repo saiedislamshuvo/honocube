@@ -121,3 +121,76 @@ describe("assertSqlIdentifier", () => {
     );
   });
 });
+
+import {
+  isNativeJsonColumn,
+  shapeJsonForColumn,
+  parseJsonColumn,
+  shapeTimestampForColumn,
+  parseTimestampColumn,
+  shapeBooleanForColumn,
+  parseBooleanColumn,
+} from "../src/table-adapter.js";
+
+describe("column shaping helpers (Phase 2)", () => {
+  const jsonb = { columnType: "PgJsonb", dataType: "json" };
+  const mysqlJson = { columnType: "MySqlJson", dataType: "json" };
+  const text = { columnType: "SQLiteText", dataType: "string" };
+  const pgTimestamptz = { columnType: "PgTimestampString", dataType: "string" };
+  const mysqlTimestamp = { columnType: "MySqlTimestamp", dataType: "date" };
+  const sqliteBoolean = { columnType: "SQLiteBoolean", dataType: "boolean" };
+  const integer = { columnType: "SQLiteInteger", dataType: "number" };
+
+  it("shapes JSON by column: native value vs JSON text, string payloads round-trip", () => {
+    expect(isNativeJsonColumn(jsonb)).toBe(true);
+    expect(isNativeJsonColumn(text)).toBe(false);
+    expect(shapeJsonForColumn(jsonb, { a: 1 })).toEqual({ a: 1 });
+    expect(shapeJsonForColumn(mysqlJson, ["x"])).toEqual(["x"]);
+    expect(shapeJsonForColumn(text, { a: 1 })).toBe('{"a":1}');
+    // A string payload is stored as a JSON string in text columns so
+    // it reads back as a string, never as a parsed document.
+    expect(shapeJsonForColumn(text, "plain")).toBe('"plain"');
+    expect(parseJsonColumn(shapeJsonForColumn(text, "plain"))).toBe("plain");
+    expect(shapeJsonForColumn(jsonb, null)).toBeNull();
+    expect(shapeJsonForColumn(text, undefined)).toBeNull();
+  });
+
+  it("parses JSON tolerantly: native, JSON text, legacy raw text, NULL", () => {
+    expect(parseJsonColumn({ a: 1 })).toEqual({ a: 1 });
+    expect(parseJsonColumn('{"a":1}')).toEqual({ a: 1 });
+    // Rows written by older adapters stored raw strings in JSON columns.
+    expect(parseJsonColumn("raw legacy")).toBe("raw legacy");
+    expect(parseJsonColumn(null)).toBeUndefined();
+    expect(parseJsonColumn(undefined)).toBeUndefined();
+  });
+
+  it("shapes timestamps: Date for date-mode columns, ISO text otherwise", () => {
+    const iso = "2026-12-24T10:00:00.000Z";
+    const shaped = shapeTimestampForColumn(mysqlTimestamp, iso);
+    expect(shaped).toBeInstanceOf(Date);
+    expect((shaped as Date).toISOString()).toBe(iso);
+    expect(shapeTimestampForColumn(pgTimestamptz, iso)).toBe(iso);
+    expect(shapeTimestampForColumn(text, new Date(iso))).toBe(iso);
+    expect(shapeTimestampForColumn(mysqlTimestamp, null)).toBeNull();
+    expect(shapeTimestampForColumn(text, "not-a-date")).toBe("not-a-date");
+  });
+
+  it("parses timestamps to canonical ISO from Date and pg string output", () => {
+    const iso = "2026-12-24T10:00:00.000Z";
+    expect(parseTimestampColumn(new Date(iso))).toBe(iso);
+    expect(parseTimestampColumn("2026-12-24 10:00:00+00")).toBe(iso);
+    expect(parseTimestampColumn(iso)).toBe(iso);
+    expect(parseTimestampColumn(null)).toBeUndefined();
+  });
+
+  it("shapes and parses booleans: boolean columns vs plain integers", () => {
+    expect(shapeBooleanForColumn(sqliteBoolean, true)).toBe(true);
+    expect(shapeBooleanForColumn(integer, true)).toBe(1);
+    expect(shapeBooleanForColumn(integer, false)).toBe(0);
+    expect(shapeBooleanForColumn(sqliteBoolean, null)).toBeNull();
+    expect(parseBooleanColumn(1)).toBe(true);
+    expect(parseBooleanColumn(0)).toBe(false);
+    expect(parseBooleanColumn("true")).toBe(true);
+    expect(parseBooleanColumn(null)).toBeUndefined();
+  });
+});

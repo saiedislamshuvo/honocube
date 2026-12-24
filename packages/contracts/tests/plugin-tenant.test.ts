@@ -117,8 +117,10 @@ describe("tenantScopeCondition (SQL predicate builder)", () => {
   };
   it("multi = strict eq, single = eq OR null, system = no predicate", () => {
     expect(tenantScopeCondition(tenantScope("a"), "tenant_id", ops)).toBe("eq(tenant_id,a)");
+    // Single mode also matches legacy unstamped rows: NULL or the
+    // empty-string sentinel NOT NULL tenant columns use.
     expect(tenantScopeCondition(singleTenantScope(), "tenant_id", ops)).toBe(
-      `or(eq(tenant_id,${SINGLE_TENANT_ID}),isNull(tenant_id))`
+      `or(eq(tenant_id,${SINGLE_TENANT_ID}),isNull(tenant_id),eq(tenant_id,))`
     );
     expect(tenantScopeCondition(SYSTEM_TENANT_SCOPE, "tenant_id", ops)).toBeUndefined();
   });
