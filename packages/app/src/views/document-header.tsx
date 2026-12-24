@@ -19,6 +19,8 @@ import {
 import {
   getCurrentWorkflowState,
   getStateMetadata,
+  recordIsTrashed,
+  useMethodPresentation,
   type Collection,
   type DocumentHeaderProps,
 } from "@honocube/core";
@@ -47,6 +49,10 @@ export function DocumentHeader<TCollection extends Collection<any>>({
   className = "",
 }: DocumentHeaderProps<TCollection>): React.JSX.Element {
   const rec = (record || {}) as Record<string, any>;
+  const createPresentation = useMethodPresentation(collection, "create");
+  const deletePresentation = useMethodPresentation(collection, "delete");
+  const restorePresentation = useMethodPresentation(collection, "restore");
+  const isTrashed = recordIsTrashed(collection, rec);
 
   // 1. Resolve Identifier (Naming series / Code / ID)
   let resolvedIdentifier: React.ReactNode = identifier;
@@ -198,6 +204,20 @@ export function DocumentHeader<TCollection extends Collection<any>>({
           />
         )}
 
+        {isTrashed && restorePresentation !== "hide" && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 text-xs font-medium"
+            data-testid="action-restore"
+            disabled={restorePresentation === "disable"}
+            onClick={() => handleAction("restore")}
+          >
+            <span>Restore</span>
+          </Button>
+        )}
+
         {extraActions}
         {actions}
 
@@ -223,14 +243,17 @@ export function DocumentHeader<TCollection extends Collection<any>>({
               <Printer className="mr-2 h-4 w-4 text-muted-foreground" />
               <span>Print PDF</span>
             </DropdownMenuItem>
-            <DropdownMenuItem
-              data-testid="action-duplicate"
-              onClick={() => handleAction("duplicate")}
-              className="cursor-pointer text-xs"
-            >
-              <Copy className="mr-2 h-4 w-4 text-muted-foreground" />
-              <span>Duplicate</span>
-            </DropdownMenuItem>
+            {createPresentation !== "hide" && (
+              <DropdownMenuItem
+                data-testid="action-duplicate"
+                disabled={createPresentation === "disable"}
+                onClick={() => handleAction("duplicate")}
+                className="cursor-pointer text-xs"
+              >
+                <Copy className="mr-2 h-4 w-4 text-muted-foreground" />
+                <span>Duplicate</span>
+              </DropdownMenuItem>
+            )}
 
             {collection.actions && collection.actions.length > 0 && (
               <>
@@ -258,15 +281,20 @@ export function DocumentHeader<TCollection extends Collection<any>>({
               </>
             )}
 
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              data-testid="action-delete"
-              onClick={() => handleAction("delete")}
-              className="cursor-pointer text-xs text-destructive focus:text-destructive"
-            >
-              <Trash2 className="mr-2 h-4 w-4 text-destructive" />
-              <span>Delete</span>
-            </DropdownMenuItem>
+            {deletePresentation !== "hide" && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  data-testid="action-delete"
+                  disabled={deletePresentation === "disable"}
+                  onClick={() => handleAction("delete")}
+                  className="cursor-pointer text-xs text-destructive focus:text-destructive"
+                >
+                  <Trash2 className="mr-2 h-4 w-4 text-destructive" />
+                  <span>Delete</span>
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

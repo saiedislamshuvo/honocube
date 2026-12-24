@@ -7,6 +7,11 @@ import {
 } from "@tanstack/react-table";
 import type { Collection, InferRecord } from "../types/collection.js";
 import { useCollectionQuery } from "../query/use-query.js";
+import { paginationMetaOf } from "../client/api-client.js";
+import { useBoundCollection, useResourceBinding } from "../query/use-resource.js";
+import { withMetadataValues } from "../metadata/runtime.js";
+import { useQuery } from "@tanstack/react-query";
+import { queryKeys } from "../query/keys.js";
 import { generateColumnsFromCollection } from "./columns.js";
 import { parseTableStateFromUrl, syncUrlState } from "./url-sync.js";
 import type {
@@ -17,12 +22,17 @@ import type {
 } from "./types.js";
 
 export function useCollectionList<TCollection extends Collection<any>>(
-  collection: TCollection,
+  inputCollection: TCollection,
   options: CollectionListOptions<TCollection> = {}
 ): CollectionListResult<TCollection> {
+  // Runtime metadata fields join the collection before columns are
+  // generated, so list columns include them like declared fields.
+  const bound = useBoundCollection(inputCollection);
+  const collection = bound.collection;
+  const binding = useResourceBinding(collection);
   const {
     initialPage = 1,
-    defaultLimit = 20,
+    defaultLimit = collection.pagination?.defaultLimit ?? 20,
     initialSort,
     initialSearch,
     initialFilters = {},
@@ -54,6 +64,9 @@ export function useCollectionList<TCollection extends Collection<any>>(
   );
   const [activeFilters, setFiltersInternal] = useState<Record<string, string>>(
     urlState.filters || initialFilters
+  );
+  const [trashed, setTrashedInternal] = useState<boolean>(
+    options.initialTrashed ?? false
   );
 
   const [rowSelection, setRowSelection] = useState<RowSelectionState>(
@@ -111,11 +124,16 @@ export function useCollectionList<TCollection extends Collection<any>>(
     return {
       page,
       limit,
-      sort: sortString,
+      // Wire shape is sort=<field>&order=asc|desc; the client also
+      // translates sort strings, but the list engine sends the real
+      // contract directly.
+      sort: sortField,
+      order: sortOrder,
       search: searchQuery || undefined,
       filters: Object.keys(activeFilters).length > 0 ? activeFilters : undefined,
+      trashed: trashed || undefined,
     };
-  }, [page, limit, sortString, searchQuery, activeFilters]);
+  }, [page, limit, sortField, sortOrder, searchQuery, activeFilters, trashed]);
 
   const queryResult = useCollectionQuery({
     collection,
@@ -123,16 +141,42 @@ export function useCollectionList<TCollection extends Collection<any>>(
   });
 
   const rawData = queryResult.data?.data;
-  const data: InferRecord<TCollection>[] = useMemo(() => {
+  const rawRows: InferRecord<TCollection>[] = useMemo(() => {
     if (Array.isArray(rawData)) return rawData as InferRecord<TCollection>[];
     return [];
   }, [rawData]);
 
-  const paginationMeta = queryResult.data?.meta?.pagination;
-  const total = paginationMeta?.total ?? data.length;
-  const totalPages = paginationMeta?.totalPages ?? (limit > 0 ? Math.ceil(total / limit) : 1);
-  const hasNext = paginationMeta?.hasNext ?? page < totalPages;
-  const hasPrev = paginationMeta?.hasPrevious ?? page > 1;
+  // Metadata values for this page, one bulk request (never per row).
+  const rowIds = useMemo(
+    () => rawRows.map((row: any) => row?.id).filter((id) => id !== undefined && id !== null),
+    [rawRows]
+  );
+  const metadataValuesQuery = useQuery({
+    queryKey: queryKeys.collection.metadataValuesMany(collection.name, rowIds),
+    queryFn: () => binding.metadataValuesMany(rowIds),
+    enabled: Boolean(collection.metadata) && bound.metadataDefinitions.length > 0 && rowIds.length > 0,
+  });
+  const data: InferRecord<TCollection>[] = useMemo(() => {
+    if (bound.metadataDefinitions.length === 0) return rawRows;
+    const valuesById = metadataValuesQuery.data ?? {};
+    return rawRows.map((row: any) =>
+      withMetadataValues(row, bound.metadataDefinitions, valuesById[String(row?.id)])
+    );
+  }, [rawRows, bound.metadataDefinitions, metadataValuesQuery.data]);
+
+  // Flat wire meta (meta.total/page/…), legacy nesting accepted.
+  const paginationMeta = paginationMetaOf(queryResult.data);
+  // Before the first response total is 0 (loading/empty rendering);
+  // a response without a total is the no-total mode (undefined).
+  const total = paginationMeta.total ?? (queryResult.data ? undefined : 0);
+  const totalPages =
+    paginationMeta.totalPages ??
+    (total !== undefined && limit > 0 ? Math.ceil(total / limit) : undefined);
+  const hasNext =
+    paginationMeta.hasNext ??
+    (totalPages !== undefined ? page < totalPages : data.length >= limit);
+  const hasPrev =
+    (paginationMeta as any).hasPrev ?? paginationMeta.hasPrevious ?? page > 1;
 
   // 5. TanStack Table Columns & Instance
   const columns = useMemo(
@@ -270,8 +314,18 @@ export function useCollectionList<TCollection extends Collection<any>>(
       totalPages,
       hasNext,
       hasPrev,
+      nextCursor: paginationMeta.nextCursor,
+      prevCursor: paginationMeta.prevCursor,
       setPage,
       setLimit,
+    },
+    trash: {
+      trashed,
+      setTrashed: (next: boolean) => {
+        setTrashedInternal(next);
+        setPageInternal(1);
+        setRowSelection({});
+      },
     },
     sorting: {
       sortField,

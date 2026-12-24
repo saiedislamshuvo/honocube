@@ -34,8 +34,8 @@ import {
 import {
   useApiClient,
   toHumanLabel,
-  canUseMethod,
-  collectionEndpoint,
+  useMethodPresentation,
+  createResourceBinding,
   systemFieldsOf,
   writePayload,
   type Collection,
@@ -98,7 +98,6 @@ export function ImportDialog<TCollection extends Collection<any>>({
     return rawKeys.map(String).filter((key) => !system.has(key));
   }, [collection]);
 
-  const endpoint = collectionEndpoint(collection);
 
   // 2. Reset State when closed
   const handleOpenChange = (nextOpen: boolean) => {
@@ -213,7 +212,10 @@ export function ImportDialog<TCollection extends Collection<any>>({
       if (apiClient) {
         // Send preview request (capped at 50 rows for snappy preview)
         const sampleRows = mappedRows.slice(0, Math.min(mappedRows.length, maxRowsPerRequest));
-        const res = await apiClient.post(`${endpoint}/import`, { rows: sampleRows, dryRun: true });
+        const res: any = await createResourceBinding(collection, apiClient).importRows(
+          sampleRows,
+          { dryRun: true }
+        );
         setPreviewResults(res?.results || res);
       } else {
         // Standalone simulated preview
@@ -251,7 +253,7 @@ export function ImportDialog<TCollection extends Collection<any>>({
         chunkSize: maxRowsPerRequest,
         onChunk: async (chunk) => {
           if (apiClient) {
-            const res = await apiClient.post(`${endpoint}/import`, { rows: chunk });
+            const res: any = await createResourceBinding(collection, apiClient).importRows(chunk);
             return res?.results || res;
           } else {
             return { creates: chunk, updates: [], errors: [] };
@@ -276,7 +278,8 @@ export function ImportDialog<TCollection extends Collection<any>>({
     }
   };
 
-  if (!open || !canUseMethod(collection, "import")) return null;
+  const importPresentation = useMethodPresentation(collection, "import");
+  if (!open || importPresentation === "hide") return null;
 
   // SSR Static Fallback for unit testing and server rendering environments
   if (typeof document === "undefined") {

@@ -12,6 +12,7 @@ import {
   deriveContractFromResource,
   deriveFieldsFromDrizzleTable,
   deriveFieldsFromResource,
+  derivePermissionsFromResource,
   getDrizzleTableName,
   isDrizzleTable,
   unwrapResourceConfig,
@@ -61,7 +62,7 @@ export function defineCollection(config: any): Collection<any> {
   if (anyConfig.resource) {
     const resource = unwrapResourceConfig(anyConfig.resource);
     defaultName = resource.name || getDrizzleTableName(resource.table);
-    derivedFields = deriveFieldsFromResource(resource, anyConfig.fields);
+    derivedFields = deriveFieldsFromResource(resource, anyConfig.fields, anyConfig.actor);
   }
   // 2. Derivation from Drizzle table (drizzleTable or table when isDrizzleTable is true)
   else if (anyConfig.drizzleTable || (anyConfig.table && isDrizzleTable(anyConfig.table))) {
@@ -129,8 +130,18 @@ export function defineCollection(config: any): Collection<any> {
   const label = anyConfig.label || toHumanLabel(name);
 
   // Distinguish TableViewConfig from Drizzle table instance
-  const tableViewConfig =
+  const derivedContractEarly = anyConfig.resource
+    ? deriveContractFromResource(anyConfig.resource)
+    : undefined;
+  const rawTableViewConfig =
     anyConfig.table && !isDrizzleTable(anyConfig.table) ? anyConfig.table : undefined;
+  const tableViewConfig =
+    rawTableViewConfig || derivedContractEarly?.defaultSort
+      ? {
+          ...(rawTableViewConfig ?? {}),
+          sort: rawTableViewConfig?.sort ?? derivedContractEarly?.defaultSort,
+        }
+      : undefined;
 
   const defaultView =
     anyConfig.defaultView || (tableViewConfig ? "table" : anyConfig.kanban ? "kanban" : "table");
@@ -149,17 +160,17 @@ export function defineCollection(config: any): Collection<any> {
   // Optional backend-definition import: derive the contract facts
   // (methods, metadata, workflow, kernel fields); explicit frontend
   // config always wins — the two declarations stay separate.
-  const derivedContract = anyConfig.resource
-    ? deriveContractFromResource(anyConfig.resource)
-    : undefined;
+  const derivedContract = derivedContractEarly;
 
   const versionControl =
     anyConfig.versionControl ?? derivedContract?.versionControl;
 
   const fieldKeys = Object.keys(derivedFields);
 
+  // The actor is derivation input (session data), not collection state.
+  const { actor: _actor, ...configRest } = anyConfig;
   const collection: Collection<any> = {
-    ...anyConfig,
+    ...configRest,
     name,
     endpoint,
     label,
@@ -169,7 +180,20 @@ export function defineCollection(config: any): Collection<any> {
     identifier,
     versionControl,
     methods: anyConfig.methods ?? derivedContract?.methods,
+    // Grants data layer: an explicit permissions mirror wins; with an
+    // actor, grants derive from the backend definition; with neither,
+    // no mirror is invented and the server authorizes.
+    permissions:
+      anyConfig.permissions ??
+      (anyConfig.resource && anyConfig.actor
+        ? derivePermissionsFromResource(anyConfig.resource, anyConfig.actor)
+        : undefined),
     metadata: anyConfig.metadata ?? derivedContract?.metadata,
+    search: anyConfig.search ?? derivedContract?.search,
+    filter: anyConfig.filter ?? derivedContract?.filter,
+    softDelete: anyConfig.softDelete ?? derivedContract?.softDelete,
+    aggregate: anyConfig.aggregate ?? derivedContract?.aggregate,
+    pagination: anyConfig.pagination ?? derivedContract?.pagination,
     workflow: anyConfig.workflow ?? derivedContract?.workflow,
     tenantField: anyConfig.tenantField ?? derivedContract?.tenantField,
     systemFields: Array.from(

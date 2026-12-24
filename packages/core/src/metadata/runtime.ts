@@ -35,14 +35,17 @@ export function injectMetadataIntoCollection<T extends Collection<any>>(
     return collection;
   }
 
+  const ordered = [...metadata].sort(
+    (a, b) => (a.position ?? 0) - (b.position ?? 0)
+  );
   const metadataFieldMap = new Map<string, MetadataFieldDefinition>();
-  for (const cf of metadata) {
+  for (const cf of ordered) {
     metadataFieldMap.set(cf.name, cf);
   }
 
   const baseGetFieldKeys = collection.getFieldKeys.bind(collection);
 
-  const customKeys = metadata.map((cf) => cf.name);
+  const customKeys = ordered.map((cf) => cf.name);
   const baseKeys = baseGetFieldKeys();
   const allKeys = Array.from(new Set([...baseKeys, ...customKeys]));
 
@@ -51,17 +54,13 @@ export function injectMetadataIntoCollection<T extends Collection<any>>(
     const cf = metadataFieldMap.get(name);
     if (!cf) return undefined;
 
-    let fieldType: string = cf.type;
-    if (cf.type === "textarea") {
-      fieldType = "text";
-    }
-
     const fieldConfig: any = {
-      type: fieldType,
+      type: cf.type,
       label: cf.label,
       placeholder: cf.placeholder,
       description: cf.description,
       required: cf.required,
+      ...(cf.defaultValue !== undefined ? { default: cf.defaultValue } : {}),
       ...(cf.options && cf.options.length > 0
         ? { options: cf.options.map((opt) => ({ label: opt, value: opt })) }
         : {}),
@@ -75,7 +74,7 @@ export function injectMetadataIntoCollection<T extends Collection<any>>(
   };
 
   const metadataConfig: Record<string, FieldConfig<any>> = {};
-  for (const cf of metadata) {
+  for (const cf of ordered) {
     const synthesized = getSynthesizedField(cf.name);
     if (synthesized) {
       metadataConfig[cf.name] = synthesized;
@@ -157,5 +156,31 @@ export function mergeMetadataWithRecord<T extends Record<string, any>>(
       ...existingNested,
       ...metadataFieldValues,
     },
+  };
+}
+
+/**
+ * Merges fetched metadata values into a record for display/editing:
+ * flat keys (form fields, table columns) plus the nested `metadata`
+ * object (the wire shape). Definition defaults fill absent values.
+ */
+export function withMetadataValues<T extends Record<string, any>>(
+  record: T,
+  definitions: MetadataFieldDefinition[],
+  values: Record<string, any> | undefined
+): T {
+  if (!record || typeof record !== "object" || definitions.length === 0) {
+    return record;
+  }
+  const effective = effectiveMetadataValues(definitions, {
+    ...(record.metadata && typeof record.metadata === "object"
+      ? record.metadata
+      : {}),
+    ...(values ?? {}),
+  });
+  return {
+    ...record,
+    ...effective,
+    metadata: { ...(record.metadata ?? {}), ...effective },
   };
 }

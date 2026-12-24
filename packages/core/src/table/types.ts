@@ -20,12 +20,21 @@ export interface TableUrlState {
 export interface CollectionListPagination {
   page: number;
   limit: number;
-  total: number;
-  totalPages: number;
+  /** Absent in no-total mode (`?total=false` / server `total: "never"`). */
+  total?: number;
+  totalPages?: number;
   hasNext: boolean;
   hasPrev: boolean;
+  nextCursor?: string | null;
+  prevCursor?: string | null;
   setPage: (page: number) => void;
   setLimit: (limit: number) => void;
+}
+
+export interface CollectionListTrash {
+  /** Trash view active: only soft-deleted rows (restore permission). */
+  trashed: boolean;
+  setTrashed: (trashed: boolean) => void;
 }
 
 export interface CollectionListSorting {
@@ -69,6 +78,8 @@ export interface CollectionListOptions<TCollection extends Collection<any>> {
   initialSort?: string;
   initialSearch?: string;
   initialFilters?: Record<string, string>;
+  /** Start in the trash view (only meaningful with `restore` mounted). */
+  initialTrashed?: boolean;
   syncUrl?: boolean;
   searchParams?: URLSearchParams | Record<string, string | string[] | undefined>;
   onUrlChange?: (newUrl: string) => void;
@@ -92,6 +103,7 @@ export interface CollectionListResult<TCollection extends Collection<any>> {
   sorting: CollectionListSorting;
   filters: CollectionListFilters;
   search: CollectionListSearch;
+  trash: CollectionListTrash;
   selection: CollectionListSelection<InferRecord<TCollection>>;
   visibility: CollectionListVisibility;
   refetch: () => Promise<unknown>;

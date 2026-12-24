@@ -279,3 +279,41 @@ describe("createMetadataPlugin — definition authorization split", () => {
     );
   });
 });
+
+describe("createMetadataPlugin — bulk values for list pages", () => {
+  it("GET /metadata/:resource?recordIds= returns effective values by id, bounded", async () => {
+    const { adapter } = await setup();
+    const app = createApp({
+      adapter,
+      plugins: [memoryPlugin({ seed: [warrantyDef] })],
+    });
+    const api = app.defineApi({});
+    const json = { headers: { "content-type": "application/json" } };
+    await api.request("/metadata/purchase_orders/7", {
+      method: "PUT", ...json,
+      body: JSON.stringify({ values: { warrantyMonths: 12 } }),
+    });
+    await api.request("/metadata/purchase_orders/8", {
+      method: "PUT", ...json,
+      body: JSON.stringify({ values: { warrantyMonths: 24 } }),
+    });
+
+    const res = await api.request("/metadata/purchase_orders?recordIds=7,8,9");
+    expect(res.status).toBe(200);
+    const body: any = await res.json();
+    expect(body.data).toEqual({
+      "7": { warrantyMonths: 12 },
+      "8": { warrantyMonths: 24 },
+      "9": {},
+    });
+
+    expect((await api.request("/metadata/purchase_orders")).status).toBe(400);
+    const many = Array.from({ length: 101 }, (_, i) => i + 1).join(",");
+    expect(
+      (await api.request(`/metadata/purchase_orders?recordIds=${many}`)).status
+    ).toBe(400);
+    expect(
+      (await api.request("/metadata/unknown_resource?recordIds=1")).status
+    ).toBe(404);
+  });
+});

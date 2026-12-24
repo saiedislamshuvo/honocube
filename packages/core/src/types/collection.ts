@@ -47,10 +47,67 @@ export type ResourceMethod =
 
 /**
  * Frontend permission mirror, per method. When a permissions config is
- * present at all, a method with no explicit `true` is hidden
- * (default-hide); the server still authorizes every request.
+ * present at all, a method with no explicit `true` is denied
+ * (default-hide, see PermissionPresentation); the server still
+ * authorizes every request — this is presentation, never enforcement.
  */
 export type CollectionPermissions = Partial<Record<ResourceMethod, boolean>>;
+
+/**
+ * How a denied (mounted but ungranted) method is presented:
+ * - `hide` (default): the control is not rendered.
+ * - `disable`: the control renders disabled, so the operation is
+ *   discoverable but not offered.
+ * - `show`: the control renders enabled and the server's 403 is the
+ *   answer (useful while wiring grants, or when grants are resolved
+ *   only server-side).
+ * An unmounted opt-in method is always hidden: there is no operation
+ * to present, whatever the presentation config says.
+ */
+export type PermissionPresentation = "hide" | "disable" | "show";
+
+/**
+ * The signed-in actor as the host app knows it, used to derive the
+ * frontend permission mirror from a backend resource definition
+ * (`derivePermissionsFromResource`, or `defineCollection({ resource,
+ * actor })`). Roles/permissions come from the host's session — the
+ * frontend config stays a separate declaration and no endpoint is
+ * consulted (there is no metadata/grants endpoint by design).
+ */
+export interface PermissionActor {
+  roles?: string[];
+  /** Permission names the actor holds (backend `permissions` values). */
+  permissions?: string[] | Record<string, boolean>;
+  /** Host-evaluated permission check, when names alone are not enough. */
+  can?: (permission: string, method: ResourceMethod) => boolean;
+  /**
+   * Host-evaluated answer for a resource `authorize` callback, which
+   * the frontend cannot run itself. Without it, an authorize-gated
+   * method derives as denied (unknown is not granted; default-hide).
+   */
+  authorize?: (method: ResourceMethod) => boolean;
+}
+
+/** Backend `search` mirror: `false` means the server has no search. */
+export type CollectionSearchConfig = false | { fields?: string[] };
+
+/** Backend `filter.allow` mirror for list filter controls. */
+export interface CollectionFilterConfig {
+  allow?: string[];
+}
+
+/** Aggregate display config; only rendered when `aggregate` is mounted. */
+export interface CollectionAggregateConfig {
+  metrics?: string[];
+  groupBy?: string;
+}
+
+/** Backend pagination mirror (defaults the list engine starts from). */
+export interface CollectionPaginationConfig {
+  type?: "offset" | "cursor" | "both";
+  defaultLimit?: number;
+  maxLimit?: number;
+}
 
 export interface PresentationConfig {
   create?: PresentationMode;
@@ -97,6 +154,8 @@ export interface BulkAction {
   name: string;
   label: string;
   icon?: string;
+  /** Denied-but-discoverable presentation (`disable`). */
+  disabled?: boolean;
   execute: (ctx: { selectedIds: (string | number)[]; api?: any }) => Promise<void> | void;
 }
 
@@ -133,8 +192,31 @@ export interface CollectionConfig<
   methods?: ResourceMethod[];
   /** Permission mirror; present config means default-hide (see above). */
   permissions?: CollectionPermissions;
+  /**
+   * Presentation for denied methods: one value for all, or per method.
+   * Defaults to `hide`. An app-level default
+   * (`defineApp({ permissions: { presentation } })`) applies when the
+   * collection does not declare one.
+   */
+  permissionPresentation?:
+    | PermissionPresentation
+    | Partial<Record<ResourceMethod, PermissionPresentation>>;
   /** Backend `metadata: true` mirror: values ride as nested `metadata`. */
   metadata?: boolean;
+  /** Metadata plugin routes base. Defaults to `/metadata`. */
+  metadataEndpoint?: string;
+  /** Audit plugin routes base. Defaults to `/audit-logs`. */
+  auditEndpoint?: string;
+  /** Backend `search` mirror; `false` hides search (server cannot). */
+  search?: CollectionSearchConfig;
+  /** Backend `filter.allow` mirror. */
+  filter?: CollectionFilterConfig;
+  /** Soft-delete stamp field; enables trash/restore presentation. */
+  softDelete?: string;
+  /** Aggregate summary config; rendered only when mounted + granted. */
+  aggregate?: CollectionAggregateConfig;
+  /** Backend pagination mirror. */
+  pagination?: CollectionPaginationConfig;
   /**
    * Kernel-managed fields that are never client-writable (hidden fields,
    * soft-delete stamp, timestamps, tenant field, naming series, …).
@@ -177,7 +259,19 @@ export interface BaseDerivedCollectionConfig<
   workflow?: WorkflowConfig<any>;
   methods?: ResourceMethod[];
   permissions?: CollectionPermissions;
+  permissionPresentation?:
+    | PermissionPresentation
+    | Partial<Record<ResourceMethod, PermissionPresentation>>;
+  /** Actor used to derive `permissions` from the resource definition. */
+  actor?: PermissionActor;
   metadata?: boolean;
+  metadataEndpoint?: string;
+  auditEndpoint?: string;
+  search?: CollectionSearchConfig;
+  filter?: CollectionFilterConfig;
+  softDelete?: string;
+  aggregate?: CollectionAggregateConfig;
+  pagination?: CollectionPaginationConfig;
   systemFields?: string[];
   tenantField?: string;
   sidePanel?: SidePanelConfig;

@@ -42,6 +42,7 @@ export {
   fromResource,
   fromDrizzleTable,
   deriveContractFromResource,
+  derivePermissionsFromResource,
   deriveFieldsFromResource,
   deriveFieldsFromDrizzleTable,
   deriveFieldsFromZod,
@@ -62,13 +63,24 @@ export {
   collectionEndpoint,
   hasMethod,
   canUseMethod,
+  methodPresentation,
+  assertMethodMounted,
+  recordIsTrashed,
+  searchEnabled,
   systemFieldsOf,
   writePayload,
 } from "./core/contract.js";
 export type { WritePayloadOptions } from "./core/contract.js";
 
 // Client & Network
-export { createApiClient } from "./client/api-client.js";
+export { createApiClient, paginationMetaOf } from "./client/api-client.js";
+export { createResourceBinding } from "./core/binding.js";
+export type {
+  ResourceBinding,
+  ListParams,
+  AggregateParams,
+  WriteOptions,
+} from "./core/binding.js";
 export { ApiClientError } from "./client/errors.js";
 export type {
   ApiClient,
@@ -92,7 +104,20 @@ export type {
   UseCollectionQueryOptions,
 } from "./query/use-query.js";
 export { useCollectionMutation } from "./query/use-mutation.js";
-export type { UseCollectionMutationResult } from "./query/use-mutation.js";
+export type {
+  UseCollectionMutationResult,
+  UpdateMutationVariables,
+  RemoveMutationVariables,
+  TransitionMutationVariables,
+} from "./query/use-mutation.js";
+export {
+  useResourceBinding,
+  useMethodPresentation,
+  useBoundCollection,
+  useCollectionAggregate,
+  useAuditTrail,
+} from "./query/use-resource.js";
+export type { BoundCollection } from "./query/use-resource.js";
 
 // Headless Table & List Engine
 export { useCollectionList } from "./table/use-collection-list.js";
@@ -108,6 +133,7 @@ export type {
   CollectionListPagination,
   CollectionListResult,
   CollectionListSearch,
+  CollectionListTrash,
   CollectionListSelection,
   CollectionListSorting,
   CollectionListVisibility,
@@ -306,6 +332,12 @@ export type {
   CollectionIdentifier,
   ResourceMethod,
   CollectionPermissions,
+  PermissionPresentation,
+  PermissionActor,
+  CollectionSearchConfig,
+  CollectionFilterConfig,
+  CollectionAggregateConfig,
+  CollectionPaginationConfig,
 } from "./types/collection.js";
 
 export type {
@@ -461,6 +493,7 @@ export {
   injectMetadataIntoCollection,
   extractMetadata,
   mergeMetadataWithRecord,
+  withMetadataValues,
 } from "./metadata/runtime.js";
 
 export type {

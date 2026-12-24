@@ -10,6 +10,10 @@ import { evaluateFieldCapability } from "./capabilities.js";
 import { validateField, validateRecord } from "./validation.js";
 import { createChildCollectionHelper } from "./child.js";
 import { useCollectionWorkflow } from "../workflow/use-workflow.js";
+import { useBoundCollection, useResourceBinding } from "../query/use-resource.js";
+import { withMetadataValues } from "../metadata/runtime.js";
+import { useQuery } from "@tanstack/react-query";
+import { queryKeys } from "../query/keys.js";
 import { extractConflictDetails } from "../concurrency/etag.js";
 import { systemFieldsOf } from "../core/contract.js";
 import type { RevisionConflict, ConflictResolutionAction } from "../concurrency/types.js";
@@ -22,9 +26,13 @@ import type {
 } from "./types.js";
 
 export function useCollectionForm<TCollection extends Collection<any>>(
-  collection: TCollection,
+  inputCollection: TCollection,
   options: CollectionFormOptions<TCollection> = {}
 ): CollectionFormReturn<TCollection> {
+  // Runtime metadata fields bind into the form like declared fields.
+  const bound = useBoundCollection(inputCollection);
+  const collection = bound.collection;
+  const binding = useResourceBinding(collection);
   const {
     id,
     initialValues,
@@ -56,12 +64,33 @@ export function useCollectionForm<TCollection extends Collection<any>>(
   const query = useCollectionQuery({
     collection,
     id: isEdit ? (id as string | number) : "__honocube_disabled_query__",
+    // Trashed records open too when restore is mounted (the server
+    // ignores the flag without restore permission, so live records
+    // are unaffected).
+    params: { trashed: true },
     queryOptions: {
       enabled: Boolean(isEdit && autoFetch),
     },
   });
 
-  const serverRecord = isEdit ? (query.data?.data as InferRecord<TCollection> | undefined) : undefined;
+  const metadataValuesQuery = useQuery({
+    queryKey: queryKeys.collection.metadataValues(collection.name, id ?? ""),
+    queryFn: () => binding.metadataValues(id as string | number),
+    enabled: Boolean(
+      collection.metadata && isEdit && autoFetch && id !== undefined && id !== ""
+    ),
+  });
+
+  const rawServerRecord = isEdit ? (query.data?.data as InferRecord<TCollection> | undefined) : undefined;
+  const serverRecord = useMemo(() => {
+    if (!rawServerRecord) return undefined;
+    if (bound.metadataDefinitions.length === 0) return rawServerRecord;
+    return withMetadataValues(
+      rawServerRecord as Record<string, any>,
+      bound.metadataDefinitions,
+      metadataValuesQuery.data
+    ) as InferRecord<TCollection>;
+  }, [rawServerRecord, bound.metadataDefinitions, metadataValuesQuery.data]);
 
   // 2. Initial Values Resolution (incorporates pre-fetched server record for SSR hydration)
   const defaultValues = useMemo(() => {
@@ -125,20 +154,38 @@ export function useCollectionForm<TCollection extends Collection<any>>(
     }
   }, [initialValues, versionField]);
 
-  // Reset form when server record arrives for the specific ID
-  const lastLoadedIdRef = useRef<string | number | undefined>(undefined);
+  // Reset form when server record arrives for the specific ID, and
+  // again when metadata definitions/values land afterwards — but never
+  // over edits the user already made.
+  const lastLoadedKeyRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (serverRecord && lastLoadedIdRef.current !== id) {
-      lastLoadedIdRef.current = id;
-      const combined = evaluateComputedFields(
-        collection.fields,
-        { ...serverRecord, ...initialValues },
-        parentRecord
-      );
-      form.reset(combined);
-      setErrors({});
+    if (!serverRecord) return;
+    const loadKey = `${String(id)}:${bound.metadataDefinitions.length}:${
+      metadataValuesQuery.data ? "values" : "pending"
+    }`;
+    if (lastLoadedKeyRef.current === loadKey) return;
+    const firstLoad = lastLoadedKeyRef.current === undefined;
+    if (!firstLoad && form.state.isDirty) return;
+    lastLoadedKeyRef.current = loadKey;
+    const combined = evaluateComputedFields(
+      collection.fields,
+      { ...serverRecord, ...initialValues },
+      parentRecord
+    );
+    form.reset(combined);
+    setErrors({});
+  }, [serverRecord, id, collection.fields, initialValues, parentRecord, form, setErrors, bound.metadataDefinitions.length, metadataValuesQuery.data]);
+
+  // Create mode: metadata defaults arrive with the definitions.
+  const definitionsAppliedRef = useRef(false);
+  useEffect(() => {
+    if (isEdit || definitionsAppliedRef.current) return;
+    if (bound.metadataDefinitions.length === 0) return;
+    definitionsAppliedRef.current = true;
+    if (!form.state.isDirty) {
+      form.reset(getDefaultFormValues(collection, initialValues, parentRecord));
     }
-  }, [serverRecord, id, collection.fields, initialValues, parentRecord, form, setErrors]);
+  }, [isEdit, bound.metadataDefinitions.length, collection, initialValues, parentRecord, form]);
 
   // Reactive subscription for hook consumers
   useStore(form.store, (state) => state.values);
@@ -467,6 +514,8 @@ export function useCollectionForm<TCollection extends Collection<any>>(
   );
 
   return {
+    collection,
+    metadataDefinitions: bound.metadataDefinitions,
     form,
     get values() {
       return form.state.values;
@@ -480,7 +529,10 @@ export function useCollectionForm<TCollection extends Collection<any>>(
     get isSubmitting() {
       return form.state.isSubmitting || internalSubmitting;
     },
-    isLoading: Boolean(isEdit && autoFetch && query.isLoading),
+    isLoading: Boolean(
+      (isEdit && autoFetch && query.isLoading) ||
+        (collection.metadata && bound.isLoading && !rawServerRecord)
+    ),
     get isValid() {
       return Object.keys(errorsRef.current).length === 0;
     },

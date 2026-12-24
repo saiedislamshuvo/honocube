@@ -89,7 +89,10 @@ describe("createApiClient", () => {
     const parsedUrl = new URL(capturedUrl);
     expect(parsedUrl.searchParams.get("page")).toBe("2");
     expect(parsedUrl.searchParams.get("limit")).toBe("25");
-    expect(parsedUrl.searchParams.get("sort")).toBe("-createdAt");
+    // Backend contract is sort=<field>&order=desc; "-createdAt" is a
+    // frontend sort string and must never reach the wire as a column.
+    expect(parsedUrl.searchParams.get("sort")).toBe("createdAt");
+    expect(parsedUrl.searchParams.get("order")).toBe("desc");
     expect(parsedUrl.searchParams.get("q")).toBe("Acme Corp");
     expect(parsedUrl.searchParams.get("status")).toBe("paid");
     expect(parsedUrl.searchParams.get("category")).toBe("hardware");
@@ -157,5 +160,20 @@ describe("createApiClient", () => {
 
     const resDel = await del("/api/items/1");
     expect(resDel.data).toEqual({ id: 99 });
+  });
+  it("treats plugin { data, total } responses as envelopes, not payloads", async () => {
+    const mockFetch = vi.fn().mockImplementation(async () => {
+      return new Response(JSON.stringify({ data: [{ id: 1 }], total: 1 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    const client = createApiClient({
+      apiBaseUrl: "https://api.example.com",
+      fetch: mockFetch as any,
+    });
+    const res: any = await client.get("/metadata/definitions", { resource: "posts" });
+    expect(res.data).toEqual([{ id: 1 }]);
+    expect(res.total).toBe(1);
   });
 });

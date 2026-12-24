@@ -24,8 +24,8 @@ describe("frontend config contract (separate from the backend definition)", () =
   it("mirrors mounted methods and default-hides ungranted ones", () => {
     expect(canUseMethod(posts, "list")).toBe(true);
     expect(canUseMethod(posts, "create")).toBe(true);
-    // Mounted on the backend, but no UI and no permission grant:
-    expect(canUseMethod(posts, "aggregate")).toBe(false);
+    // Mounted and granted: the table shows the aggregate summary.
+    expect(canUseMethod(posts, "aggregate")).toBe(true);
     // Not mounted at all:
     expect(canUseMethod(posts, "import")).toBe(false);
   });

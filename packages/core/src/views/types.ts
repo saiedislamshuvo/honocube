@@ -1066,6 +1066,8 @@ export interface WebhookDeliveriesViewProps {
 
 export interface AuditTrailViewProps {
   entries?: AuditEntry[];
+  /** Collection to fetch the trail for when `entries` is not supplied. */
+  collection?: Collection<any>;
   resource?: string;
   recordId?: string | number;
   onClearAudit?: () => void;

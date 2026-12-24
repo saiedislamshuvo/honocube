@@ -3,6 +3,9 @@ import { Loader2 } from "lucide-react";
 import { cn } from "@honocube/ui";
 import {
   useCollectionQuery,
+  useBoundCollection,
+  useApiClient,
+  createResourceBinding,
   type Collection,
   type CollectionDetailPageProps,
 } from "@honocube/core";
@@ -15,15 +18,26 @@ import { SidePanel } from "../views/side-panel.js";
  * and collaboration SidePanel.
  */
 export function CollectionDetailPage<TCollection extends Collection<any>>({
-  collection,
+  collection: inputCollection,
   recordId,
   onNavigate,
   onRecordSaved,
   className = "",
 }: CollectionDetailPageProps<TCollection>): React.JSX.Element {
-  const { data: response, isLoading, error } = useCollectionQuery({
+  const bound = useBoundCollection(inputCollection);
+  const collection = bound.collection;
+  let apiClient: any = null;
+  try {
+    apiClient = useApiClient();
+  } catch {
+    // Standalone rendering without a provider.
+  }
+  const { data: response, isLoading, error, refetch } = useCollectionQuery({
     collection,
     id: recordId,
+    // Trashed records open for restore when permitted; the server
+    // ignores the flag otherwise.
+    params: { trashed: true },
   });
   const record = response?.data;
 
@@ -72,11 +86,18 @@ export function CollectionDetailPage<TCollection extends Collection<any>>({
         collection={collection}
         record={currentRecord}
         onBack={() => handleNavigate(`/${collection.name}`)}
-        onAction={(action) => {
+        onAction={async (action) => {
           if (action === "duplicate") {
             handleNavigate(`/${collection.name}/new?duplicate=${recordId}`);
+          } else if (action === "delete" && apiClient) {
+            await createResourceBinding(collection, apiClient).remove(recordId);
+            handleNavigate(`/${collection.name}`);
+          } else if (action === "restore" && apiClient) {
+            await createResourceBinding(collection, apiClient).restore(recordId);
+            await refetch();
           }
         }}
+        onTransitionSuccess={() => refetch()}
       />
 
       {/* 2. Main Edit Form and Side Panel */}

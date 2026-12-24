@@ -151,6 +151,14 @@ export interface CollectionFormOptions<TCollection extends Collection<any>> {
 
 export interface CollectionFormReturn<TCollection extends Collection<any>> {
   /**
+   * The bound collection: declared fields plus runtime metadata
+   * fields when the collection mirrors `metadata: true`. Render from
+   * this, not the input collection, so metadata fields appear.
+   */
+  collection: TCollection;
+  /** Runtime metadata definitions bound into the form (may be []). */
+  metadataDefinitions: import("../metadata/runtime.js").MetadataFieldDefinition[];
+  /**
    * Underlying TanStack Form instance.
    */
   form: FormApi<InferRecord<TCollection>>;

@@ -10,10 +10,17 @@ export function generateColumnsFromCollection<TCollection extends Collection<any
     return customColumns;
   }
 
-  const columnKeys: string[] =
+  const explicit =
     collection.table?.columns && collection.table.columns.length > 0
       ? collection.table.columns
-      : (collection.getFieldKeys() as string[]);
+      : undefined;
+  // Default columns skip fields the server strips (visible: false);
+  // an explicit column list is the developer's choice and stands.
+  const columnKeys: string[] =
+    explicit ??
+    (collection.getFieldKeys() as string[]).filter(
+      (key) => collection.getField(key)?.visible !== false
+    );
 
   return columnKeys.map((key) => {
     const field = collection.getField(key);
@@ -21,7 +28,10 @@ export function generateColumnsFromCollection<TCollection extends Collection<any
 
     const colDef: ColumnDef<InferRecord<TCollection>, any> = {
       id: key,
-      accessorKey: key,
+      // Metadata values may arrive nested (`record.metadata[key]`)
+      // before the binding merges them flat; resolve either shape.
+      accessorFn: (row: any) =>
+        row?.[key] !== undefined ? row[key] : row?.metadata?.[key],
       header: label,
       cell: ({ getValue }) => {
         const val = getValue();

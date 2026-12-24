@@ -16,6 +16,7 @@ import {
 } from "@honocube/ui";
 import {
   useCollectionForm,
+  useMethodPresentation,
   type Collection,
   type FormTab,
   type FormSection,
@@ -29,7 +30,7 @@ import { RevisionConflictDialog } from "./revision-conflict-dialog.js";
 import { useUnsavedChangesGuard } from "../navigation/navigation-guard.js";
 
 export function FormView<TCollection extends Collection<any>>({
-  collection,
+  collection: inputCollection,
   id,
   initialValues,
   mode,
@@ -52,7 +53,7 @@ export function FormView<TCollection extends Collection<any>>({
   revisionConflictDialog = true,
 }: FormViewProps<TCollection>): React.JSX.Element {
   // 1. Initialize Headless Collection Form Engine
-  const formReturn = useCollectionForm(collection, {
+  const formReturn = useCollectionForm(inputCollection, {
     id,
     initialValues,
     mode,
@@ -80,8 +81,15 @@ export function FormView<TCollection extends Collection<any>>({
     resolveConflict,
   } = formReturn;
 
+  // Render from the bound collection so runtime metadata fields appear.
+  const collection = formReturn.collection;
+  const writePresentation = useMethodPresentation(
+    collection,
+    resolvedMode === "create" ? "create" : "update"
+  );
   const isLocked = Boolean(workflow?.isLocked);
-  const isFormDisabled = isLocked || resolvedMode === "view";
+  const isFormDisabled =
+    isLocked || resolvedMode === "view" || writePresentation !== "show";
 
   // Navigation guard against accidental route exit or tab closure when form has uncommitted changes
   const { renderDialog } = useUnsavedChangesGuard({
@@ -113,7 +121,7 @@ export function FormView<TCollection extends Collection<any>>({
   // Helper to render either a standard field or an embedded child table
   const renderFieldOrChild = (fieldKey: string) => {
     const field = collection.getField(fieldKey);
-    if (!field) return null;
+    if (!field || field.visible === false) return null;
 
     if (field.type === "collection") {
       return (
@@ -149,6 +157,22 @@ export function FormView<TCollection extends Collection<any>>({
 
   const formTabs = collection.form?.tabs;
   const formSections = collection.form?.sections;
+  // Runtime metadata fields not placed by an explicit layout still
+  // render, in their own section after the declared layout.
+  const layoutFieldKeys = new Set<string>();
+  for (const tab of formTabs || []) {
+    for (const f of tab.fields || []) layoutFieldKeys.add(String(f));
+    for (const sec of tab.sections || [])
+      for (const f of sec.fields) layoutFieldKeys.add(String(f));
+  }
+  for (const sec of formSections || [])
+    for (const f of sec.fields) layoutFieldKeys.add(String(f));
+  const unplacedMetadataKeys =
+    formTabs?.length || formSections?.length
+      ? formReturn.metadataDefinitions
+          .map((def) => def.name)
+          .filter((key) => !layoutFieldKeys.has(key))
+      : [];
 
   return (
     <form
@@ -266,6 +290,18 @@ export function FormView<TCollection extends Collection<any>>({
               {collection.getFieldKeys().map((k: any) => renderFieldOrChild(String(k)))}
             </div>
           )}
+          {unplacedMetadataKeys.length > 0 && (
+            <Card data-testid="metadata-fields-section">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">Additional fields</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {unplacedMetadataKeys.map((k) => renderFieldOrChild(k))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
         </div>
       )}
 
@@ -273,10 +309,13 @@ export function FormView<TCollection extends Collection<any>>({
       {showFooter && !isLoading && (
         <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t">
           <div className="flex items-center gap-2">
-            {resolvedMode !== "view" && (
+            {resolvedMode !== "view" && writePresentation !== "hide" && (
               <Button
                 type="submit"
-                disabled={isSubmitting || isLocked}
+                data-testid="form-submit"
+                disabled={
+                  isSubmitting || isLocked || writePresentation === "disable"
+                }
                 className="gap-2"
               >
                 {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}

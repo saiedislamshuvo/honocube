@@ -24,6 +24,7 @@ export interface PaginationMeta {
   totalPages?: number;
   hasNext?: boolean;
   hasPrevious?: boolean;
+  hasPrev?: boolean;
   nextCursor?: string;
   prevCursor?: string;
   [key: string]: unknown;
@@ -32,10 +33,26 @@ export interface PaginationMeta {
 export interface ApiResponse<T = unknown> {
   success: boolean;
   data: T;
-  meta?: {
+  /**
+   * List meta is flat on the wire (`meta.total`, `meta.page`,
+   * `meta.nextCursor`, …); `meta.pagination` is accepted as a legacy
+   * nesting. Read it through `paginationMetaOf`, never by guessing.
+   */
+  meta?: PaginationMeta & {
     pagination?: PaginationMeta;
     [key: string]: unknown;
   };
+  [key: string]: unknown;
+}
+
+/** Normalizes list pagination meta from either wire shape. */
+export function paginationMetaOf(
+  response: ApiResponse<unknown> | undefined | null
+): PaginationMeta {
+  const meta = response?.meta;
+  if (!meta) return {};
+  const { pagination, ...flat } = meta;
+  return { ...flat, ...(pagination ?? {}) };
 }
 
 export interface ApiClientOptions {
@@ -61,6 +78,7 @@ export interface ApiClient {
   get: <T = unknown>(path: string, params?: QueryParams, init?: Omit<RequestOptions, "params" | "method">) => Promise<ApiResponse<T>>;
   post: <T = unknown>(path: string, body?: unknown, init?: Omit<RequestOptions, "body" | "method">) => Promise<ApiResponse<T>>;
   patch: <T = unknown>(path: string, body?: unknown, init?: Omit<RequestOptions, "body" | "method">) => Promise<ApiResponse<T>>;
+  put: <T = unknown>(path: string, body?: unknown, init?: Omit<RequestOptions, "body" | "method">) => Promise<ApiResponse<T>>;
   delete: <T = unknown>(path: string, init?: Omit<RequestOptions, "method">) => Promise<ApiResponse<T>>;
 }
 
@@ -125,17 +143,40 @@ export function createApiClient(options: ApiClientOptions | AppInstance | AppCon
     const url = new URL(base + normalizedPath);
 
     if (params) {
-      for (const [key, value] of Object.entries(params)) {
+      // The backend list contract is `sort=<field>&order=asc|desc`.
+      // Frontend sort strings ("-field", "field:desc") are translated
+      // here, once, so no caller can send a sort the server misreads
+      // as a column name. An explicit `order` wins over the string.
+      const entries = Object.entries(params);
+      const explicitOrder = params.order;
+      for (const [key, value] of entries) {
         if (value === undefined || value === null) continue;
 
         if (key === "filters" && typeof value === "object" && !Array.isArray(value)) {
           for (const [fKey, fVal] of Object.entries(value as Record<string, unknown>)) {
-            if (fVal !== undefined && fVal !== null) {
+            if (fVal !== undefined && fVal !== null && fVal !== "") {
               url.searchParams.set(fKey, String(fVal));
             }
           }
         } else if (key === "search" || key === "q") {
-          url.searchParams.set("q", String(value));
+          if (String(value) !== "") url.searchParams.set("q", String(value));
+        } else if (key === "sort") {
+          const raw = String(value);
+          let field = raw;
+          let order: string | undefined;
+          if (raw.startsWith("-")) {
+            field = raw.slice(1);
+            order = "desc";
+          } else if (raw.includes(":")) {
+            const [f, o] = raw.split(":");
+            field = f ?? raw;
+            order = o?.toLowerCase() === "desc" ? "desc" : "asc";
+          }
+          if (field) url.searchParams.set("sort", field);
+          const resolvedOrder = explicitOrder ?? order;
+          if (resolvedOrder) url.searchParams.set("order", String(resolvedOrder));
+        } else if (key === "order") {
+          if (!params.sort) url.searchParams.set("order", String(value));
         } else if (Array.isArray(value)) {
           url.searchParams.set(key, value.join(","));
         } else {
@@ -195,6 +236,18 @@ export function createApiClient(options: ApiClientOptions | AppInstance | AppCon
       return responseData as ApiResponse<T>;
     }
 
+    // Plugin routes (metadata, audit) answer `{ data, total }`
+    // without the kernel `success` flag; that is still an envelope,
+    // not a payload to wrap again.
+    if (
+      responseData &&
+      typeof responseData === "object" &&
+      !Array.isArray(responseData) &&
+      "data" in responseData
+    ) {
+      return { success: true, ...responseData } as ApiResponse<T>;
+    }
+
     return {
       success: true,
       data: responseData as T,
@@ -213,6 +266,10 @@ export function createApiClient(options: ApiClientOptions | AppInstance | AppCon
     return request<T>(path, { ...init, method: "PATCH", body });
   };
 
+  const put = <T = unknown>(path: string, body?: unknown, init?: Omit<RequestOptions, "body" | "method">): Promise<ApiResponse<T>> => {
+    return request<T>(path, { ...init, method: "PUT", body });
+  };
+
   const deleteFn = <T = unknown>(path: string, init?: Omit<RequestOptions, "method">): Promise<ApiResponse<T>> => {
     return request<T>(path, { ...init, method: "DELETE" });
   };
@@ -227,6 +284,7 @@ export function createApiClient(options: ApiClientOptions | AppInstance | AppCon
     get,
     post,
     patch,
+    put,
     delete: deleteFn,
   };
 }
