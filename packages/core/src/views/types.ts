@@ -224,6 +224,9 @@ export interface FormViewProps<TCollection extends Collection<any>> {
    * Defaults to true.
    */
   revisionConflictDialog?: boolean;
+
+  /** Host-registered renderers for plugin field types, keyed by field.type. */
+  fieldRenderers?: FieldRenderers;
 }
 
 export interface FloatingSaveBarProps {
@@ -314,7 +317,29 @@ export interface FormPageProps<TCollection extends Collection<any>>
   onBack?: () => void;
 }
 
+/**
+ * Props handed to a host-registered field renderer. Plugin field types
+ * (media/image pickers, barcode/QR, charts) are opt-in: the generic
+ * form knows no plugin, the host registers renderers by field type,
+ * e.g. `{ ...mediaFieldRenderers }` from "@honocube/media/ui".
+ * Unregistered plugin field types fall back to a plain text input that
+ * preserves the stored value — never a fake picker.
+ */
+export interface FieldRendererProps {
+  name: string;
+  field: FieldConfig<any>;
+  value: any;
+  onChange: (value: any) => void;
+  disabled?: boolean;
+  values?: Record<string, any>;
+  hasError?: boolean;
+}
+export type FieldRenderer = React.ComponentType<FieldRendererProps>;
+export type FieldRenderers = Record<string, FieldRenderer>;
+
 export interface FormFieldProps {
+  /** Host-registered renderers for plugin field types, keyed by field.type. */
+  fieldRenderers?: FieldRenderers;
   /**
    * Field key name.
    */

@@ -5,7 +5,7 @@
   "dependencies": {
     "@honocube/contracts": "*"
   },
-  "description": "Background jobs for HonoCube \u2014 defineJob/enqueue over a pluggable QueueAdapter (Cloudflare Queues + in-memory reference adapters).",
+  "description": "Background jobs for HonoCube — defineJob/enqueue over a pluggable QueueAdapter (Cloudflare Queues + in-memory reference adapters).",
   "devDependencies": {
     "@repo/eslint-config": "*",
     "@repo/typescript-config": "*",

@@ -48,6 +48,11 @@ secret must never ship in a browser bundle.
   ancestor `QueryClientProvider` to share a cache) +
   `WorkspaceShell` + `WorkspacePage` behind a tiny pathname
   router.
+- `src/AuditPage.tsx` — an **opt-in plugin screen**: `AuditTrailView`
+  + `createAuditClient` imported from `@honocube/audit/ui` (the
+  owning plugin package), wired to `GET /audit-logs`, rendered at
+  `/audit`. `@honocube/app` itself depends on no plugin; each plugin
+  ships screens behind its own `./ui` subpath.
 - `src/styles.css` — imports the shipped
   `@honocube/app/styles.css` design tokens. This monorepo example
   has **no Tailwind dependency** (it would churn the workspace

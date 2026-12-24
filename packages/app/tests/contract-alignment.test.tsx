@@ -4,7 +4,6 @@ import { renderToString } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { defineCollection, defineApp, AppProvider, createApiClient } from "@honocube/core";
 import { WorkflowActionBar } from "../src/views/workflow-action-bar.js";
-import { ImportButton } from "../src/views/import-button.js";
 import { CollectionMultiView } from "../src/views/multi-view.js";
 import { ViewSwitcher } from "../src/views/view-switcher.js";
 
@@ -53,13 +52,6 @@ describe("frontend contract alignment (app)", () => {
     const collection = makeCollection(["list", "detail", "create", "update", "delete", "transition"]);
     const record = { id: 1, title: "A", status: "draft", allowedActions: [] as string[] };
     expect(render(<WorkflowActionBar collection={collection} record={record} />, collection)).not.toContain("Approve");
-  });
-
-  it("import button hidden unless import method declared and permitted", () => {
-    const plain = makeCollection(undefined);
-    expect(render(<ImportButton collection={plain} />, plain)).not.toContain("Import");
-    const withImport = makeCollection(["list", "detail", "create", "update", "delete", "import"]);
-    expect(render(<ImportButton collection={withImport} />, withImport)).toContain("Import");
   });
 
   it("removed view vocabulary is not offered or rendered as table-in-disguise", () => {

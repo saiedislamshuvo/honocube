@@ -21,8 +21,8 @@ the workspace packages; expect breaking changes before release.
 | **Kernel** | `@honocube/api` | Resources, CRUD, relations, query/search, validation, OCC, naming series, workflow state machines, tenancy/RBAC hooks, event bus + outbox seam. **Zero schema, zero vendors** — everything external is a port. |
 | **Admin (headless)** | `@honocube/core` | Collection/form/table state machines, routing, theme-slot contracts. Never imports api runtime (locked by test). |
 | **Admin (UI)** | `@honocube/ui` | Unopinionated shadcn/Radix primitives. |
-| | `@honocube/ui-extras` | Charts, barcode/QR, scanner hardware widgets (eventually Recharts/qrcode — P3). |
-| | `@honocube/app` | The turnkey admin: shell, views, field kit. |
+| | `@honocube/ui-extras` | Opt-in charts, barcode/QR fields + scanner widgets, analytics cards. Not imported by core/app. |
+| | `@honocube/app` | Generic workspace shell + collection views. Depends only on core/ui — no plugin, chart, or domain-pack hard dependency; not a turnkey app. |
 | **Plugin packages** | `@honocube/audit` | Activity log (`AuditLogStore`) |
 | | `@honocube/webhooks` | Outbox + delivery pipeline + endpoint registry |
 | | `@honocube/metadata` | Per-resource metadata (`metadata: true`): typed definitions + per-record values in `<resource>_metadatas` tables |
@@ -52,6 +52,25 @@ createApp({
   ],
 });
 ```
+
+**One package per plugin, UI behind a subpath.** Plugin screens live in
+the owning plugin package — `@honocube/audit/ui`, `@honocube/webhooks/ui`,
+`@honocube/automation/ui`, `@honocube/notifications/ui`,
+`@honocube/email/ui`, `@honocube/domains/ui`, `@honocube/media/ui`,
+`@honocube/metadata/ui`, `@honocube/import/ui` — never in `@honocube/app`,
+and there are no separate `*-ui` packages. The API entry stays
+server-only (no React); the `./ui` subpath is a separate import with
+optional peers (`react`, `@honocube/core`, `@honocube/ui`,
+`lucide-react`), so importing a plugin never pulls UI and importing its
+screens is the explicit opt-in. Each `./ui` entry also ships a data
+client (`createAuditClient`, `createWebhooksClient`, …) wired to the
+plugin's real routes; screens stay controlled and take those functions
+as callbacks. Jobs has no admin screen (a later add-on if needed), and
+chart/gantt-type views are plugin territory (`@honocube/ui-extras`),
+not core/app. Plugin field types (image/media, barcode/QR) render in
+generic forms only when the host registers renderers
+(`mediaFieldRenderers`, `scannerFieldRenderers`); unregistered types
+fall back to a plain input preserving the stored value.
 
 Third-party plugins use the same contract — see [Writing plugins](./writing-plugins.md). Plugins declare `apiVersion: 1`, their capabilities and route prefixes; composition rejects duplicates, collisions and version mismatches at startup.
 
