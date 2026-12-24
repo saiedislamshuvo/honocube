@@ -30,6 +30,8 @@ import { createClient } from "@libsql/client";
  *   packages, explicitly described as planned in
  *   guides/theme-contract.md (RFC 0001 §3). Remove from this list
  *   when they ship (the package map will then cover them).
+ * - @honocube/custom-fields: removed package, named only in the
+ *   metadata guide's migration note (folded into @honocube/metadata).
  */
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "../../../..");
@@ -37,6 +39,7 @@ const repoRoot = resolve(here, "../../../..");
 const BARE_MENTION_ALLOWLIST = new Set([
   "@honocube/theme-shadcn",
   "@honocube/theme-dense",
+  "@honocube/custom-fields",
 ]);
 
 function walk(dir: string, extensions: string[]): string[] {

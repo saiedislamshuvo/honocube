@@ -11,7 +11,10 @@ import {
 } from "../../src/index.js";
 import { createAutomationPlugin } from "../../../automation/src/plugin.js";
 import { createMetadataPlugin } from "../../../metadata/src/plugin.js";
-import { createMemoryMetadataFieldDefStore } from "../../../metadata/src/store.js";
+import {
+  createMemoryMetadataDefinitionStore,
+  createMemoryMetadataValueStore,
+} from "../../../metadata/src/store.js";
 import { createEmailPlugin } from "../../../email/src/plugin.js";
 import { createMemoryEmailTemplateStore } from "../../../email/src/store.js";
 import { createMediaPlugin } from "../../../media/src/plugin.js";
@@ -198,9 +201,9 @@ describe("fail-fast defaults (P0.6)", () => {
     // Automation stores are explicit/required (Phase 3).
     expect(() => createAutomationPlugin({ runtime: "workers" } as any))
       .toThrow(/ruleStore and runStore are required/);
-    // Metadata store is explicit/required (Phase 2).
+    // Metadata stores are explicit/required (definitions + per-resource values).
     expect(() => createMetadataPlugin({ runtime: "workers" } as any))
-      .toThrow(/store is required/);
+      .toThrow(/definitions store is required/);
     // Email store is explicit/required (Phase 3).
     expect(() => createEmailPlugin({ runtime: "workers" } as any))
       .toThrow(/store is required/);
@@ -227,7 +230,8 @@ describe("fail-fast defaults (P0.6)", () => {
     try {
       createMetadataPlugin({
         runtime: "workers",
-        store: createMemoryMetadataFieldDefStore(),
+        definitions: createMemoryMetadataDefinitionStore(),
+        values: { posts: createMemoryMetadataValueStore("posts") },
       } as any);
       // Audit requires an explicit store; memory is explicit, so warn-only.
       createAuditPlugin({
@@ -236,7 +240,7 @@ describe("fail-fast defaults (P0.6)", () => {
         public: true,
       } as any);
       const text = warn.mock.calls.flat().join("\n");
-      expect(text).toMatch(/HONOCUBE_MEMORY_STORE_METADATA_STORE/);
+      expect(text).toMatch(/HONOCUBE_MEMORY_STORE_METADATA_DEFINITIONS/);
       expect(text).toMatch(/HONOCUBE_MEMORY_STORE_AUDIT_STORE/);
     } finally {
       warn.mockRestore();

@@ -35,6 +35,37 @@ keeps installing as one train.
   retry/backoff, non-retryable errors, dead-letter reasons and
   idempotency-key dedupe semantics are documented in the guide.
 
+### Metadata (`@honocube/metadata`) — custom-fields folded in
+
+- **One thing named metadata (clean break, pre-stable).**
+  `@honocube/custom-fields` is removed; `@honocube/metadata` replaces
+  it with no compatibility shim. Contracts rename accordingly
+  (`MetadataFieldDefinition` with `resource` instead of `collection`,
+  `validateMetadataValues`/`validateMetadataDefinition`, typed
+  `MetadataValidationError`); core/app/cli/docs follow. See the
+  metadata guide's migration note for the full mapping.
+- **Opt-in per resource.** `metadata: true` on a resource config
+  (default off) plus explicit stores on `createMetadataPlugin`:
+  one definitions store and one value store per enabled resource.
+  Enabling without the plugin or without that resource's value store
+  fails app assembly — no implicit in-memory default (memory stores
+  are explicit, tagged, and guarded like sibling plugins).
+- **Developer-owned tables via gist, per dialect.** Shared
+  `metadata_definitions` plus each resource's own
+  `<resource>_metadatas` values table (developer names it, e.g.
+  `purchase_order_metadatas`): one row per (record, tenant) holding a
+  JSON values object, validated against typed definitions at write
+  time. Values are not core reporting data. Schema factories,
+  shipped SQL, and docs gists are generated from one source;
+  column-mapping adapters cover existing tables. SQLite live-tested,
+  PostgreSQL/D1 where scratch drivers exist, MySQL
+  SQL-generation (simulated, labelled).
+- **Surface.** `/metadata/definitions*` CRUD, `/metadata/validate`,
+  `/metadata/:resource/:recordId` value get/set/patch/delete, a
+  standalone `createMetadataService` for code registration, and
+  write-seam validation of a payload `metadata` object. Tenant-scoped
+  and fail-closed throughout; UI unbound; auth untouched.
+
 ### Examples and deploy guides
 
 - **Deployable API starters** in `examples/`: `api-workers`

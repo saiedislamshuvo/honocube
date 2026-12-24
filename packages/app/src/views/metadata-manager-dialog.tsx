@@ -182,11 +182,11 @@ export function MetadataManagerDialog({
             )}
           </div>
 
-          {/* Add New Custom Field Form */}
+          {/* Add New Metadata Field Form */}
           <div className="rounded-md border p-3 bg-muted/15 flex flex-col gap-3">
             <span className="font-semibold text-foreground flex items-center gap-1.5">
               <Plus className="h-3.5 w-3.5 text-primary" />
-              <span>Add New Custom Field</span>
+              <span>Add New Metadata Field</span>
             </span>
 
             <div className="grid grid-cols-2 gap-2.5">

@@ -1,6 +1,8 @@
 # @honocube/metadata
 
-Runtime metadata field definitions for HonoCube — port-first, opt-in.
+Per-resource metadata for HonoCube — typed field definitions plus
+per-record values in the resource's own `<resource>_metadatas` table.
+Port-first, opt-in per resource (`metadata: true`).
 
 Part of the [Honocube](https://github.com/saiedislamshuvo/honocube)
 monorepo — a headless resource framework (kernel/builder) on Hono +
@@ -19,29 +21,74 @@ npm install @honocube/metadata
 
 ```typescript
 import { createMetadataPlugin } from "@honocube/metadata";
-import { createDrizzleMetadataFieldDefStore } from "@honocube/metadata/drizzle";
-import { declareMetadataFieldTable } from "@honocube/metadata/schema/postgres";
+import {
+  createDrizzleMetadataDefinitionStore,
+  createDrizzleMetadataValueStore,
+} from "@honocube/metadata/drizzle";
+import {
+  declareMetadataDefinitionTable,
+  declareMetadataTable,
+} from "@honocube/metadata/schema/postgres";
 
 const app = createApp({
   adapter,
   plugins: [
     createMetadataPlugin({
       authorize: (c, ctx) => !!ctx?.user?.isAdmin,
-      // A store is required — no implicit in-memory default.
-      // createMemoryMetadataFieldDefStore() is the explicit dev/test
-      // choice; this Drizzle store is the durable wiring.
-      store: createDrizzleMetadataFieldDefStore({ db, table: declareMetadataFieldTable() }),
+      // Explicit stores — no implicit in-memory default. The memory
+      // stores are the explicit dev/test choice.
+      definitions: createDrizzleMetadataDefinitionStore({
+        db,
+        table: declareMetadataDefinitionTable(),
+      }),
+      values: {
+        purchase_orders: createDrizzleMetadataValueStore({
+          db,
+          table: declareMetadataTable("purchase_order_metadatas"),
+          resource: "purchase_orders",
+        }),
+      },
     }),
   ],
 });
+
+// On the resource: metadata: true (assembly fails without the store).
 ```
+
+## Table shape
+
+Two developer-owned tables (copy the per-dialect gist from the
+[feature-tables guide](https://honocube.com/docs/guides/feature-tables)
+into your migration — Honocube never creates them):
+
+- `metadata_definitions` — typed field definitions scoped by
+  resource + tenant, one per `(resource, name, tenant)`.
+- `<resource>_metadatas` (you name it, e.g.
+  `purchase_order_metadatas`) — one row per `(record, tenant)`
+  holding a JSON `values` object. One JSON row per record, not EAV:
+  values are read/written/validated as a whole and are **not core
+  reporting data** — anything needing filtering, joins, or reporting
+  belongs in a real column on the resource table. Per-resource tables
+  migrate/drop with their resource, and the table itself is the
+  resource scope.
 
 ## Notes
 
-- Definitions and write validation are tenant-scoped; single-tenant deployments opt in with `tenancy: { mode: "single" }`.
-- Table: copy the per-dialect gist (Drizzle definition + SQL, side by side) from the [feature-tables guide](https://honocube.com/docs/guides/feature-tables) into your schema/migration — Honocube never creates it. `declareMetadataFieldTable` from `@honocube/metadata/schema/<dialect>` declares the same table in code; an existing table with different property names works via `columns: { tenantId: "orgId" }`.
-- One definition per (collection, name, tenant) — enforced by a unique index; unstamped definitions use the `''` tenant sentinel so the index covers them. Check your table if you ran older shipped pg/mysql SQL (sqlite-derived, MySQL `TEXT PRIMARY KEY`): backfill `tenant_id = ''` where NULL, make it NOT NULL, and add the unique index.
-- `definitions` seed into the provided store at boot (same id re-registers), so code-defined definitions overwrite same-id rows on restart.
+- Definitions and values are tenant-scoped and fail closed;
+  single-tenant deployments opt in with `tenancy: { mode: "single" }`.
+  Unstamped rows use the `''` tenant sentinel so unique indexes cover
+  them.
+- Routes: `/metadata/definitions*`, `/metadata/validate`,
+  `/metadata/:resource/:recordId` (GET/PUT/PATCH/DELETE values).
+  A `metadata` object in a `metadata: true` resource's payload is
+  validated on write; persisting it is explicit via routes/service.
+- Existing tables with different property names work via
+  `columns: { recordId: "poId", tenantId: "orgId", values: "payload" }`.
+- `seed` definitions register into the store at boot (same id
+  re-registers), so code-defined definitions overwrite same-id rows
+  on restart.
+- This package replaces `@honocube/custom-fields` (clean break,
+  pre-stable) — see the metadata guide's migration note.
 
 Docs: [honocube.com](https://honocube.com) ·
 [`apps/docs`](https://github.com/saiedislamshuvo/honocube/tree/main/apps/docs)

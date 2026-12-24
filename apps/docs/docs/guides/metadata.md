@@ -1,0 +1,220 @@
+---
+title: Metadata
+---
+
+# Metadata
+
+`@honocube/metadata` gives a resource typed, tenant-scoped extra
+fields without changing the resource's own table: a developer enables
+it per resource, field definitions describe the shape, and each
+record's values live in that resource's own `<resource>_metadatas`
+table. It is the one thing formerly called "custom fields" — see the
+[migration note](#migration-from-custom-fields).
+
+Rules that shape the design:
+
+- **Opt-in per resource.** `metadata: true` on the resource config,
+  default off. Enabling it without the plugin — or without an explicit
+  value store for that resource — fails app assembly loudly. There is
+  no implicit in-memory store.
+- **The developer owns the tables.** Copy the per-dialect gist from
+  the [feature-tables guide](./feature-tables.md) into your schema
+  and run your migration. Honocube never creates a table (no runtime
+  DDL).
+- **Definitions in code or via routes, same for all tenants.**
+  Definition and value rows are tenant-scoped and fail closed: an
+  unresolved tenant is a 403, another tenant's definition or values
+  read as absent. Auth stays whatever you already run (Better Auth
+  or any `AuthPort`); the plugin only takes an `authorize` hook.
+- **Values are not core reporting data.** They are one JSON object
+  per record, validated at write time. If a value needs filtering,
+  joining, aggregating, or reporting, put it in a real column on the
+  resource table instead.
+
+## Enable it for a resource
+
+Two tables per dialect: the shared definitions table
+(`metadata_definitions`) and one values table per enabled resource,
+named by you after the resource — `purchase_order_metadatas` for a
+`purchase_orders` resource (plural `metadatas`). The shipped
+`schema/<dialect>.sql` and the feature-tables gists show both; rename
+the example values table in your copy.
+
+```ts
+import { createApp } from "@honocube/api";
+import { createMetadataPlugin } from "@honocube/metadata";
+import {
+  createDrizzleMetadataDefinitionStore,
+  createDrizzleMetadataValueStore,
+} from "@honocube/metadata/drizzle";
+import {
+  declareMetadataDefinitionTable,
+  declareMetadataTable,
+} from "@honocube/metadata/schema/postgres";
+
+const app = createApp({
+  adapter,
+  plugins: [
+    createMetadataPlugin({
+      authorize: (c, ctx) => !!ctx?.user?.isAdmin,
+      // Explicit stores — no implicit in-memory default. The memory
+      // stores (createMemoryMetadataDefinitionStore /
+      // createMemoryMetadataValueStore) are the dev/test choice.
+      definitions: createDrizzleMetadataDefinitionStore({
+        db,
+        table: declareMetadataDefinitionTable(),
+      }),
+      values: {
+        purchase_orders: createDrizzleMetadataValueStore({
+          db,
+          table: declareMetadataTable("purchase_order_metadatas"),
+          resource: "purchase_orders",
+        }),
+      },
+    }),
+  ],
+});
+
+const purchaseOrders = app.defineResource({
+  name: "purchase_orders",
+  table: purchaseOrdersTable,
+  metadata: true, // assembly fails if the value store above is missing
+  validator: purchaseOrderValidator,
+});
+```
+
+SQLite/D1 and MySQL are the same wiring with
+`@honocube/metadata/schema/sqlite` or `.../schema/mysql` and the
+matching gist SQL. MySQL support is SQL-generation verified in this
+repo (labelled simulated in tests — no live MySQL harness); SQLite is
+live-tested, PostgreSQL/D1 run where their scratch drivers are
+installed.
+
+## Definitions
+
+A definition is `{ id, resource, name, label, type, options?,
+defaultValue?, placeholder?, description?, required?, position?,
+tenantId? }` with `type` one of `text`, `number`, `date`, `boolean`,
+`select`, `textarea`. Definitions are validated before storage: name
+must be an identifier, `select` requires unique non-empty `options`,
+and a `defaultValue` must satisfy its own type. Seed them in code
+with `seed: [...]` (same id re-registers at boot), manage them over
+the routes, or use the service directly:
+
+```ts
+import { createMetadataService } from "@honocube/metadata";
+import { tenantScope } from "@honocube/contracts";
+
+const metadata = createMetadataService({ definitions, values });
+await metadata.defineField(tenantScope(tenantId), {
+  id: "warranty-months",
+  resource: "purchase_orders",
+  name: "warrantyMonths",
+  label: "Warranty Months",
+  type: "number",
+  required: true,
+});
+await metadata.setValues(tenantScope(tenantId), "purchase_orders", orderId, {
+  warrantyMonths: 24,
+});
+const { values } = await metadata.getValues(
+  tenantScope(tenantId),
+  "purchase_orders",
+  orderId
+);
+```
+
+## Routes
+
+All routes run the plugin `authorize` hook (fail-closed: no hook and
+no explicit `public: true` means 403) and resolve the tenant from
+request context — never from the body or query.
+
+| Route | What |
+|---|---|
+| `GET /metadata/definitions?resource=` | List definitions |
+| `POST /metadata/definitions` | Create a definition (422 on invalid) |
+| `GET /metadata/definitions/:id` | One definition (404 cross-tenant) |
+| `PUT /metadata/definitions/:id` | Update a definition |
+| `DELETE /metadata/definitions/:id` | Delete a definition |
+| `POST /metadata/validate` | Preview `{ resource, values }` validation |
+| `GET /metadata/:resource/:recordId` | Effective values (stored over defaults) |
+| `PUT /metadata/:resource/:recordId` | Replace values (`{ values }`, validated whole) |
+| `PATCH /metadata/:resource/:recordId` | Merge values (`null` removes a key) |
+| `DELETE /metadata/:resource/:recordId` | Delete the values row |
+
+A resource with no registered value store answers 404
+`METADATA_NOT_ENABLED`; invalid values answer 422
+`METADATA_VALIDATION` with per-field `errors`. Metadata is served
+only through these routes/service — it is never projected into
+resource list/detail responses, so it cannot leak past the resource's
+own permissions; your `authorize` hook decides who may read/write it.
+
+## Payload validation
+
+On a `metadata: true` resource, a `metadata` object in a
+create/update payload is validated against the writing tenant's
+definitions through the kernel write seam: required fields bite on
+create (even with no `metadata` object), supplied keys are checked on
+update, unknown keys are rejected. Persisting payload metadata is
+deliberately not implicit — after the record exists, write its values
+through the routes or service so the record id and tenant are
+explicit.
+
+## Table shape: why one JSON row per record
+
+The values table is `id`, `record_id`, `tenant_id`, `values` (JSON),
+`created_at`, `updated_at`, unique on `(record_id, tenant_id)`. One
+row per record with a JSON values object — not EAV (one row per
+field) — because metadata values are read and written as a whole,
+validated as a whole against the definitions, and explicitly not
+core reporting data: EAV would buy per-field querying that metadata
+must not promise, at the cost of joins and per-type value columns on
+every read. The table is per-resource (not one shared values table)
+so each resource's metadata can be migrated, indexed, backed up, or
+dropped with the resource, and a value store can never read another
+resource's rows — the table is the resource scope. `record_id` is
+text so numeric and UUID record ids both work.
+
+## Existing tables and column mapping
+
+Already have tables with different property names? Map canonical
+fields onto your table instead of implementing the port:
+
+```ts
+const values = createDrizzleMetadataValueStore({
+  db,
+  table: poMeta, // your table: poId, orgId, payload, ...
+  resource: "purchase_orders",
+  columns: { recordId: "poId", tenantId: "orgId", values: "payload" },
+});
+```
+
+The same `columns`/`transforms` mapping works on the definition
+store (`name`, `required`, `tenantId`, ...). JSON fields shape by the
+declared column (native `jsonb`/`json`, JSON text otherwise);
+`defaultValue` is JSON-encoded so its type round-trips. Unstamped
+rows use the `''` tenant sentinel so the unique indexes cover them.
+
+## Migration from custom-fields
+
+Clean break, pre-stable — there is no compatibility shim:
+
+- Package `@honocube/custom-fields` → `@honocube/metadata`;
+  `createCustomFieldsPlugin` → `createMetadataPlugin` with
+  `definitions` + per-resource `values` stores instead of one
+  `store`; seed via `seed:` instead of `definitions:`.
+- Contracts: `CustomFieldDefinition` → `MetadataFieldDefinition`
+  with `collection` renamed to `resource`; `validateCustomFields` →
+  `validateMetadataValues` (plus `validateMetadataDefinition`);
+  the sync `CustomFieldsStore` type is gone — stores live in
+  `@honocube/metadata`.
+- Tables: `custom_fields` → `metadata_definitions` (`collection`
+  column → `resource`), plus a new per-resource
+  `<resource>_metadatas` values table — values previously had no
+  table of their own. Copy the new gists and migrate; definitions
+  rows carry over with the column rename.
+- Routes: `/custom-fields*` → `/metadata/definitions*` and
+  `/metadata/:resource/:recordId`; core/app helpers renamed
+  (`injectMetadataIntoCollection`, `extractMetadata`,
+  `mergeMetadataWithRecord`, nested values under `record.metadata`).

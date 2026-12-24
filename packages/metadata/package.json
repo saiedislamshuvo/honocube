@@ -1,7 +1,7 @@
 {
   "name": "@honocube/metadata",
   "version": "0.1.0",
-  "description": "Runtime metadata field definitions for HonoCube — port-first, opt-in.",
+  "description": "Per-resource metadata for HonoCube — typed field definitions and per-record values, port-first, opt-in per resource.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
@@ -60,7 +60,6 @@
   "keywords": [
     "honocube",
     "metadata",
-    "activity-log",
     "headless"
   ],
   "publishConfig": {
