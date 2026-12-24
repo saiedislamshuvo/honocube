@@ -42,7 +42,8 @@ describe("createCurrencyPlugin — manager, rates, routes (Issue #250)", () => {
     const app = createApp({
       adapter: {} as any,
       plugins: [
-        createCurrencyPlugin({ public: true, scope: "global", exchangeRates: [{ from: "EUR", to: "USD", rate: 1.1, updatedAt: new Date().toISOString() }],
+        createCurrencyPlugin({ public: true, scope: "global",
+          manager: createCurrencyManager({ exchangeRates: [{ from: "EUR", to: "USD", rate: 1.1, updatedAt: new Date().toISOString() }] }),
           authorize: async () => true,
         }),
       ],
@@ -69,7 +70,7 @@ describe("createCurrencyPlugin — manager, rates, routes (Issue #250)", () => {
 
     const denyApp = createApp({
       adapter: {} as any,
-      plugins: [createCurrencyPlugin({ public: true, scope: "global", authorize: async () => false })],
+      plugins: [createCurrencyPlugin({ public: true, scope: "global", authorize: async () => false, manager: createCurrencyManager() })],
     });
     expect((await denyApp.defineApi({}).request("/currencies")).status).toBe(403);
   });

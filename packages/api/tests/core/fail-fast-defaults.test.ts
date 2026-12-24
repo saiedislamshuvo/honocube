@@ -214,8 +214,9 @@ describe("fail-fast defaults (P0.6)", () => {
     // memory default exists to refuse under workers.
     expect(() => createWebhookPlugin({ runtime: "workers" } as any))
       .toThrow(/endpointStore is required/);
+    // Currency manager/stores are explicit/required (Phase 3).
     expect(() => createCurrencyPlugin({ scope: "global", runtime: "workers" } as any))
-      .toThrow(/HONOCUBE_MEMORY_STORE_CURRENCY_MANAGER/);
+      .toThrow(/manager, or both store and rateStore, is required/);
     // Domains store/manager is explicit/required (Phase 3).
     expect(() => createDomainsPlugin({ runtime: "workers" } as any))
       .toThrow(/store or manager is required/);

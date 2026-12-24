@@ -1,81 +1,233 @@
+/**
+ * Drizzle-backed currency stores (optional — import from
+ * `@honocube/currency/drizzle`).
+ *
+ * Bring your own tables: copy the per-dialect gists from the
+ * feature-tables guide into your schema/migration (or declare them
+ * with the shipped `./schema/*` factories), then pass `{ db, table }`.
+ * Existing tables with different JS property names work via the
+ * `columns` mapping; differing storage shapes via `transforms`.
+ * Honocube never creates the tables. Currencies/rates are GLOBAL
+ * platform data (see store.ts) — no tenant scope, by design.
+ *
+ * Rates are exact decimals on PostgreSQL/MySQL
+ * (`numeric`/`decimal(20, 10)`, stored as decimal text) and `real`
+ * on SQLite/D1; the port boundary stays `number` and the adapter
+ * converts per declared column. Upserts use
+ * `ON CONFLICT DO UPDATE` on SQLite/PostgreSQL and
+ * `ON DUPLICATE KEY UPDATE` on MySQL (feature-detected on the
+ * insert builder; safe here because the only unique key is the
+ * primary key). Single-base is enforced by a partial unique index
+ * on PostgreSQL/SQLite and by the transactional `setBaseCurrency`
+ * everywhere (MySQL has no partial indexes).
+ */
+
 import { eq, and } from "drizzle-orm";
-import type { CurrencyDefinition, ExchangeRate } from "@honocube/contracts";
+import type {
+  CurrencyDefinition,
+  ExchangeRate,
+  TableAdapterOptions,
+} from "@honocube/contracts";
+import {
+  createColumnMapper,
+  shapeBooleanForColumn,
+  parseBooleanColumn,
+  shapeDecimalForColumn,
+  parseDecimalColumn,
+  shapeTimestampForColumn,
+  parseTimestampColumn,
+} from "@honocube/contracts";
 import type { CurrencyStore, ExchangeRateStore } from "./store.js";
 
-export function createDrizzleCurrencyStore(options: { db: any; table: any }): CurrencyStore {
-  const { db, table } = options;
-  const toRow = (c: CurrencyDefinition) => ({
-    code: c.code.toUpperCase(), name: c.name, symbol: c.symbol, decimals: c.decimals,
-    symbolPosition: c.symbolPosition ?? null, thousandsSeparator: c.thousandsSeparator ?? null,
-    decimalSeparator: c.decimalSeparator ?? null, enabled: c.enabled !== false, isBase: Boolean(c.isBase),
+/** Canonical currency fields the adapter maps onto your table. */
+export type CurrencyField =
+  | "code" | "name" | "symbol" | "decimals" | "symbolPosition"
+  | "thousandsSeparator" | "decimalSeparator" | "enabled" | "isBase";
+
+export const CURRENCY_FIELDS: readonly CurrencyField[] = [
+  "code", "name", "symbol", "decimals", "symbolPosition",
+  "thousandsSeparator", "decimalSeparator", "enabled", "isBase",
+];
+
+export type DrizzleCurrencyStoreOptions<TDb = any, TTable = any> =
+  TableAdapterOptions<TDb, TTable, CurrencyField>;
+
+/** Canonical exchange-rate fields the adapter maps onto your table. */
+export type ExchangeRateField =
+  | "from" | "to" | "rate" | "inverseRate" | "source" | "updatedAt";
+
+export const EXCHANGE_RATE_FIELDS: readonly ExchangeRateField[] = [
+  "from", "to", "rate", "inverseRate", "source", "updatedAt",
+];
+
+export type DrizzleExchangeRateStoreOptions<TDb = any, TTable = any> =
+  TableAdapterOptions<TDb, TTable, ExchangeRateField>;
+
+/** Insert-or-update by primary key, shaped per dialect builder. */
+async function upsertByKey(
+  db: any,
+  table: any,
+  values: Record<string, unknown>,
+  target: any
+): Promise<void> {
+  const insert = db.insert(table).values(values);
+  if (typeof insert.onDuplicateKeyUpdate === "function") {
+    await insert.onDuplicateKeyUpdate({ set: values });
+  } else {
+    await insert.onConflictDoUpdate({ target, set: values });
+  }
+}
+
+export function createDrizzleCurrencyStore<TDb = any, TTable = any>(
+  options: DrizzleCurrencyStoreOptions<TDb, TTable>
+): CurrencyStore {
+  const { db, table } = options as { db: any; table: any };
+  const mapper = createColumnMapper<CurrencyField>({
+    table,
+    fields: CURRENCY_FIELDS,
+    columns: options.columns,
+    transforms: options.transforms,
+    owner: "currency store",
   });
-  const fromRow = (r: any): CurrencyDefinition => ({
-    code: r.code, name: r.name, symbol: r.symbol, decimals: Number(r.decimals),
-    symbolPosition: r.symbolPosition ?? undefined, thousandsSeparator: r.thousandsSeparator ?? undefined,
-    decimalSeparator: r.decimalSeparator ?? undefined, enabled: Boolean(r.enabled), isBase: Boolean(r.isBase),
-  });
+  const col = (field: CurrencyField) => mapper.column(field) as any;
+
+  const toValues = (c: CurrencyDefinition) =>
+    mapper.toDbValues({
+      code: c.code.toUpperCase(),
+      name: c.name,
+      symbol: c.symbol,
+      decimals: c.decimals,
+      symbolPosition: c.symbolPosition ?? null,
+      thousandsSeparator: c.thousandsSeparator ?? null,
+      decimalSeparator: c.decimalSeparator ?? null,
+      enabled: shapeBooleanForColumn(col("enabled"), c.enabled !== false),
+      isBase: shapeBooleanForColumn(col("isBase"), Boolean(c.isBase)),
+    });
+  const fromRow = (row: any): CurrencyDefinition => {
+    const r = mapper.fromDbRow(row);
+    return {
+      code: r.code as string,
+      name: r.name as string,
+      symbol: r.symbol as string,
+      decimals: Number(r.decimals),
+      symbolPosition: (r.symbolPosition as string | null) ?? undefined,
+      thousandsSeparator: (r.thousandsSeparator as string | null) ?? undefined,
+      decimalSeparator: (r.decimalSeparator as string | null) ?? undefined,
+      enabled: parseBooleanColumn(r.enabled) ?? false,
+      isBase: parseBooleanColumn(r.isBase) ?? false,
+    } as CurrencyDefinition;
+  };
   const store: CurrencyStore = {
     async list() { return (await db.select().from(table)).map(fromRow); },
     async get(code) {
-      const [r] = await db.select().from(table).where(eq(table.code, code.toUpperCase())).limit(1);
-      return r ? fromRow(r) : undefined;
+      const [row] = await db.select().from(table).where(eq(col("code"), code.toUpperCase())).limit(1);
+      return row ? fromRow(row) : undefined;
     },
     async upsert(currency) {
       const item = { ...currency, code: currency.code.toUpperCase() };
-      await db.insert(table).values(toRow(item)).onConflictDoUpdate({ target: table.code, set: toRow(item) });
+      await upsertByKey(db, table, toValues(item), col("code"));
       return item;
     },
     async delete(code) {
       if (!(await store.get(code))) return false;
-      await db.delete(table).where(eq(table.code, code.toUpperCase()));
+      await db.delete(table).where(eq(col("code"), code.toUpperCase()));
       return true;
     },
     async getBaseCurrency() {
       // is_base predicate + LIMIT 1 in SQL (perf B), not list-and-find.
-      const [r] = await db
-        .select({ code: table.code })
+      const [row] = await db
+        .select({ code: col("code") })
         .from(table)
-        .where(eq(table.isBase, true))
+        .where(eq(col("isBase"), shapeBooleanForColumn(col("isBase"), true)))
         .limit(1);
-      return r?.code;
+      return row?.code;
     },
     async setBaseCurrency(code) {
       const upper = code.toUpperCase();
       const next = await store.get(upper);
       if (!next) throw new Error(`Currency ${upper} is not registered.`);
-      await db.transaction(async (tx: any) => {
-        // All writes use the active transaction, never the original db client.
-        await tx.update(table).set({ isBase: false }).where(eq(table.isBase, true));
-        await tx.update(table).set({ isBase: true }).where(eq(table.code, upper));
+      const demote = mapper.toDbValues({
+        isBase: shapeBooleanForColumn(col("isBase"), false),
       });
+      const promote = mapper.toDbValues({
+        isBase: shapeBooleanForColumn(col("isBase"), true),
+      });
+      const isBaseTrue = eq(col("isBase"), shapeBooleanForColumn(col("isBase"), true));
+      // Demote-then-promote, atomically, so the partial unique index
+      // holds at every statement boundary. D1 rejects SQL BEGIN —
+      // its atomic unit is db.batch (libsql batches transactionally
+      // too); other dialects use a real transaction. Feature-detected
+      // on the db object, never dialect-sniffed.
+      if (typeof db.batch === "function") {
+        await db.batch([
+          db.update(table).set(demote).where(isBaseTrue),
+          db.update(table).set(promote).where(eq(col("code"), upper)),
+        ]);
+      } else {
+        await db.transaction(async (tx: any) => {
+          // All writes use the active transaction, never the
+          // original db client.
+          await tx.update(table).set(demote).where(isBaseTrue);
+          await tx.update(table).set(promote).where(eq(col("code"), upper));
+        });
+      }
     },
   };
   return store;
 }
 
-export function createDrizzleExchangeRateStore(options: { db: any; table: any }): ExchangeRateStore {
-  const { db, table } = options;
-  const toRow = (r: ExchangeRate) => ({
-    from: r.from.toUpperCase(), to: r.to.toUpperCase(), rate: r.rate,
-    inverseRate: r.inverseRate ?? (r.rate > 0 ? 1 / r.rate : null), source: r.source ?? null, updatedAt: r.updatedAt,
+export function createDrizzleExchangeRateStore<TDb = any, TTable = any>(
+  options: DrizzleExchangeRateStoreOptions<TDb, TTable>
+): ExchangeRateStore {
+  const { db, table } = options as { db: any; table: any };
+  const mapper = createColumnMapper<ExchangeRateField>({
+    table,
+    fields: EXCHANGE_RATE_FIELDS,
+    columns: options.columns,
+    transforms: options.transforms,
+    owner: "exchange rate store",
   });
+  const col = (field: ExchangeRateField) => mapper.column(field) as any;
+
+  const toValues = (r: ExchangeRate) =>
+    mapper.toDbValues({
+      from: r.from.toUpperCase(),
+      to: r.to.toUpperCase(),
+      rate: shapeDecimalForColumn(col("rate"), r.rate),
+      inverseRate: shapeDecimalForColumn(
+        col("inverseRate"),
+        r.inverseRate ?? (r.rate > 0 ? 1 / r.rate : null)
+      ),
+      source: r.source ?? null,
+      updatedAt: shapeTimestampForColumn(col("updatedAt"), r.updatedAt),
+    });
+  const fromRow = (row: any): ExchangeRate => {
+    const r = mapper.fromDbRow(row);
+    return {
+      from: r.from as string,
+      to: r.to as string,
+      rate: parseDecimalColumn(r.rate) as number,
+      inverseRate: parseDecimalColumn(r.inverseRate),
+      source: (r.source as string | null) ?? undefined,
+      updatedAt: parseTimestampColumn(r.updatedAt) as string,
+    };
+  };
   const store: ExchangeRateStore = {
     async list() {
-      return (await db.select().from(table)).map((r: any) => ({
-        from: r.from, to: r.to, rate: Number(r.rate),
-        inverseRate: r.inverseRate == null ? undefined : Number(r.inverseRate),
-        source: r.source ?? undefined, updatedAt: r.updatedAt,
-      }));
+      return (await db.select().from(table)).map(fromRow);
     },
     async upsert(rate) {
-      await db.insert(table).values(toRow(rate)).onConflictDoUpdate({ target: [table.from, table.to], set: toRow(rate) });
+      await upsertByKey(db, table, toValues(rate), [col("from"), col("to")]);
       return rate;
     },
     async delete(from, to) {
       // Rate lookup by (from,to) in SQL (perf B) — the composite PK
       // serves it; no full rate-table transfer to check existence.
-      const pair = and(eq(table.from, from.toUpperCase()), eq(table.to, to.toUpperCase()));
-      const [existing] = await db.select({ from: table.from }).from(table).where(pair).limit(1);
+      const pair = and(
+        eq(col("from"), from.toUpperCase()),
+        eq(col("to"), to.toUpperCase())
+      );
+      const [existing] = await db.select({ from: col("from") }).from(table).where(pair).limit(1);
       if (!existing) return false;
       await db.delete(table).where(pair);
       return true;

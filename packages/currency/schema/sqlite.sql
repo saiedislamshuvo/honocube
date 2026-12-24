@@ -1,21 +1,24 @@
--- SQLite drizzle-kit-compatible pairs from src/schema/sqlite.ts.
-CREATE TABLE IF NOT EXISTS currencies (
-  code TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  symbol TEXT NOT NULL,
-  decimals INTEGER NOT NULL DEFAULT 2,
-  symbol_position TEXT,
-  thousands_separator TEXT,
-  decimal_separator TEXT,
-  enabled INTEGER NOT NULL DEFAULT true,
-  is_base INTEGER
+-- Generated from @honocube/currency/schema/sqlite (declareCurrencyTable / declareExchangeRateTable)
+-- by scripts/generate-table-gists.mjs — do not edit by hand.
+-- Copy into your migration; Honocube never creates these tables.
+CREATE TABLE "currencies" (
+  "code" text PRIMARY KEY,
+  "name" text NOT NULL,
+  "symbol" text NOT NULL,
+  "decimals" integer NOT NULL DEFAULT 2,
+  "symbol_position" text NULL,
+  "thousands_separator" text NULL,
+  "decimal_separator" text NULL,
+  "enabled" integer NOT NULL DEFAULT true,
+  "is_base" integer NULL
 );
-CREATE TABLE IF NOT EXISTS exchange_rates (
-  from_code TEXT NOT NULL,
-  to_code TEXT NOT NULL,
-  rate REAL NOT NULL,
-  inverse_rate REAL,
-  source TEXT,
-  updated_at TEXT NOT NULL,
-  PRIMARY KEY (from_code, to_code)
+CREATE UNIQUE INDEX "currencies_base_unique" ON "currencies" ("is_base") WHERE "is_base" = 1;
+CREATE TABLE "exchange_rates" (
+  "from_code" text NOT NULL,
+  "to_code" text NOT NULL,
+  "rate" real NOT NULL,
+  "inverse_rate" real NULL,
+  "source" text NULL,
+  "updated_at" text NOT NULL,
+  PRIMARY KEY ("from_code", "to_code")
 );

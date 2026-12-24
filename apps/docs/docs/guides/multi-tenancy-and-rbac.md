@@ -258,6 +258,8 @@ acknowledgement up front and a platform-admin gate on writes:
 ```typescript
 createCurrencyPlugin({
   scope: "global", // required — omitting it throws at startup
+  store: currencyStore, // Drizzle stores (or an explicit manager)
+  rateStore: exchangeRateStore,
   authorize: (c, ctx, { action }) =>
     action === "read" ? !!ctx?.user : !!ctx?.user?.isPlatformAdmin,
 })

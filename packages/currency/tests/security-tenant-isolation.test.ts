@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createApp } from "@honocube/api";
 import { createCurrencyPlugin } from "../src/plugin.js";
+import { createCurrencyManager } from "../src/base-manager.js";
 
 /**
  * C4 for currency: data is platform-global, so there is no tenant
@@ -28,9 +29,11 @@ describe("C4 currency global scope", () => {
       plugins: [
         createCurrencyPlugin({
           scope: "global",
-          exchangeRates: [
-            { from: "EUR", to: "USD", rate: 1.1, updatedAt: new Date().toISOString() },
-          ],
+          manager: createCurrencyManager({
+            exchangeRates: [
+              { from: "EUR", to: "USD", rate: 1.1, updatedAt: new Date().toISOString() },
+            ],
+          }),
           // Recommended pattern: reads for tenant users, writes only
           // for platform admins (no kernel platform-admin concept).
           authorize: async (_c: any, appContext: any, { action }: any) =>

@@ -10,7 +10,7 @@ import {
   createMemoryDeliveryStore,
   createMemoryWebhookEndpointStore,
 } from "../../../webhooks/src/index.js";
-import { createCurrencyPlugin } from "../../../currency/src/index.js";
+import { createCurrencyPlugin, createCurrencyManager } from "../../../currency/src/index.js";
 
 /**
  * Phase 2 (epic #384): fail-closed access defaults.
@@ -146,7 +146,7 @@ describe("fail-closed access defaults", () => {
           outboxStore: createMemoryOutboxStore(),
           deliveryStore: createMemoryDeliveryStore(),
         }),
-        createCurrencyPlugin({ scope: "global" }),
+        createCurrencyPlugin({ scope: "global", manager: createCurrencyManager() }),
       ],
     });
     const api = app.defineApi({

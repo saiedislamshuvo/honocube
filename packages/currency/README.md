@@ -19,6 +19,14 @@ npm install @honocube/currency
 
 ```typescript
 import { createCurrencyPlugin } from "@honocube/currency";
+import {
+  createDrizzleCurrencyStore,
+  createDrizzleExchangeRateStore,
+} from "@honocube/currency/drizzle";
+import {
+  declareCurrencyTable,
+  declareExchangeRateTable,
+} from "@honocube/currency/schema/postgres";
 
 const app = createApp({
   adapter,
@@ -27,10 +35,12 @@ const app = createApp({
       // Required: currencies/rates/base are platform-GLOBAL data
       // shared by every tenant. Omitting scope throws at startup.
       scope: "global",
+      // Both stores are required (or an explicit manager —
+      // createCurrencyManager() is the in-memory dev/test choice).
+      store: createDrizzleCurrencyStore({ db, table: declareCurrencyTable() }),
+      rateStore: createDrizzleExchangeRateStore({ db, table: declareExchangeRateTable() }),
       authorize: (c, ctx, { action }) =>
         action === "read" ? !!ctx?.user : !!ctx?.user?.isPlatformAdmin,
-      // store / rateStore: Drizzle stores from "@honocube/currency/drizzle"
-      // for persistence beyond one process.
     }),
   ],
 });
@@ -40,7 +50,8 @@ const app = createApp({
 
 - There is no per-tenant currency scope: gate `write` actions with a platform-admin check, as above.
 - Rates are real data you supply (`exchangeRates`, `setRate`, or a `rateProvider` + `refreshRates()`) — Honocube ships none and never fabricates a rate.
-- Schema DDL: `honocube generate currency` (sqlite), or `declareCurrencyTable` / `declareExchangeRateTable`.
+- Tables: copy the per-dialect gists (Drizzle definitions + SQL, side by side) from the [feature-tables guide](https://honocube.com/docs/guides/feature-tables) into your schema/migration — Honocube never creates them. The `declareCurrencyTable` / `declareExchangeRateTable` factories from `@honocube/currency/schema/<dialect>` declare the same tables in code; existing tables with different property names work via `columns: { isBase: "base" }`.
+- Rates are exact `numeric`/`decimal(20, 10)` on PostgreSQL/MySQL (`real` on SQLite/D1, which has no decimal type); the port boundary stays `number`. One base currency is enforced by a partial unique index on PostgreSQL/SQLite — **check your table** if you ran older shipped SQL: clear duplicate `is_base` rows, then add the index from the gist. MySQL has no partial indexes; there the transactional `setBaseCurrency` is the guard.
 
 Docs: [honocube.com](https://honocube.com) ·
 [`apps/docs`](https://github.com/saiedislamshuvo/honocube/tree/main/apps/docs)
