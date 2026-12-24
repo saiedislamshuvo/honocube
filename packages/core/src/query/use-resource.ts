@@ -1,5 +1,10 @@
 import { useContext, useMemo } from "react";
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientContext,
+  useQuery,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import type {
   Collection,
   PermissionPresentation,
@@ -18,6 +23,15 @@ import {
 import type { AuditEntry } from "../audit/index.js";
 import { AppContext, useApiClient } from "./provider.js";
 import { queryKeys } from "./keys.js";
+
+// Standalone rendering (no provider at all) must not crash: hooks
+// below run disabled against a throwaway client when no
+// QueryClientProvider ancestor exists. AppProvider always supplies
+// a real one, so this only covers provider-less rendering.
+const standaloneQueryClient = new QueryClient();
+function useSafeQueryClient(): QueryClient {
+  return useContext(QueryClientContext) ?? standaloneQueryClient;
+}
 
 /** The binding for a collection against the provider's API client. */
 export function useResourceBinding<TCollection extends Collection<any>>(
@@ -74,12 +88,16 @@ export function useBoundCollection<TCollection extends Collection<any>>(
   );
   const enabled =
     Boolean(collection.metadata) && options.enabled !== false && binding !== null;
-  const query = useQuery({
-    queryKey: queryKeys.collection.metadataDefinitions(collection.name),
-    queryFn: () => binding!.metadataDefinitions(),
-    enabled,
-    staleTime: 60_000,
-  });
+  const queryClient = useSafeQueryClient();
+  const query = useQuery(
+    {
+      queryKey: queryKeys.collection.metadataDefinitions(collection.name),
+      queryFn: () => binding!.metadataDefinitions(),
+      enabled,
+      staleTime: 60_000,
+    },
+    queryClient
+  );
   const definitions = useMemo(
     () => (enabled && query.data ? query.data : []),
     [enabled, query.data]
@@ -118,17 +136,21 @@ export function useCollectionAggregate<TCollection extends Collection<any>>(
   // Granted, or denied-but-shown (server answers); hide/disable and
   // unmounted never query.
   const enabled = options.enabled !== false && presentation === "show" && binding !== null;
-  return useQuery({
-    queryKey: queryKeys.collection.aggregate(
-      collection.name,
-      params as Record<string, unknown>
-    ),
-    queryFn: async () => {
-      const response = await binding!.aggregate(params);
-      return Array.isArray(response.data) ? response.data : [];
+  const queryClient = useSafeQueryClient();
+  return useQuery(
+    {
+      queryKey: queryKeys.collection.aggregate(
+        collection.name,
+        params as Record<string, unknown>
+      ),
+      queryFn: async () => {
+        const response = await binding!.aggregate(params);
+        return Array.isArray(response.data) ? response.data : [];
+      },
+      enabled,
     },
-    enabled,
-  });
+    queryClient
+  );
 }
 
 /**
@@ -146,14 +168,18 @@ export function useAuditTrail<TCollection extends Collection<any>>(
     () => (context ? createResourceBinding(collection, context.client) : null),
     [collection, context]
   );
-  return useQuery({
-    queryKey: queryKeys.collection.audit(collection.name, recordId),
-    queryFn: () => binding!.auditTrail(recordId as string | number, options),
-    enabled:
-      binding !== null &&
-      options.enabled !== false &&
-      recordId !== undefined &&
-      recordId !== null &&
-      recordId !== "",
-  });
+  const queryClient = useSafeQueryClient();
+  return useQuery(
+    {
+      queryKey: queryKeys.collection.audit(collection.name, recordId),
+      queryFn: () => binding!.auditTrail(recordId as string | number, options),
+      enabled:
+        binding !== null &&
+        options.enabled !== false &&
+        recordId !== undefined &&
+        recordId !== null &&
+        recordId !== "",
+    },
+    queryClient
+  );
 }
