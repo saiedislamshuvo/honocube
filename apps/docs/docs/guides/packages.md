@@ -8,7 +8,7 @@ Honocube is a **kernel with an orbit** (RFC 0002). This page is the map — what
 
 | Layer | Package | What it is |
 |---|---|---|
-| **Shared contracts** | `@honocube/contracts` | Types, ports (`AuthPort`, `EmailPort`, `FxRatePort`, `DnsProviderPort`, `QueuePort`, `TransportPort`), pure helpers. **Zero dependencies, zero state.** The one definition site. |
+| **Shared contracts** | `@honocube/contracts` | Types, ports (`AuthPort`, `EmailPort`, `FxRatePort`, `DnsProviderPort`, `TransportPort`), pure helpers. **Zero dependencies, zero state.** The one definition site. |
 | **Kernel** | `@honocube/api` | Resources, CRUD, relations, query/search, validation, OCC, naming series, workflow state machines, tenancy/RBAC hooks, event bus + outbox seam. **Zero schema, zero vendors** — everything external is a port. |
 | **Admin (headless)** | `@honocube/core` | Collection/form/table state machines, routing, theme-slot contracts. Never imports api runtime (locked by test). |
 | **Admin (UI)** | `@honocube/ui` | Unopinionated shadcn/Radix primitives. |

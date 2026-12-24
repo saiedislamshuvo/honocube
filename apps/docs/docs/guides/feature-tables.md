@@ -89,6 +89,26 @@ CREATE INDEX "posts_search_vector_idx" ON "posts" USING GIN ("search_vector");
 ALTER TABLE `posts` ADD FULLTEXT INDEX `ft_posts_search` (`title`, `body`);
 ```
 
+## Vendor-only: cache, rate limiting, jobs
+
+Three concerns deliberately have **no shipped SQL adapter and no
+table** — they are vendor-port-only, like auth:
+
+- **Cache** (`AppCache` port): back it with Redis, Cloudflare KV, or
+  another TTL store. A SQL cache table would be slower than the
+  database it fronts and adds write load to your primary.
+- **Rate limiting** (`RateLimitStore` port): back it with Redis/KV
+  (atomic increments are the point); `createRedisRateLimiter` ships
+  for Redis-shaped clients. The in-memory store is an explicit
+  single-node choice and is refused on multi-instance/workers
+  deployments.
+- **Background jobs**: there is no Honocube queue and no queue port.
+  Call your queue directly (Cloudflare Queues, BullMQ, PgBoss, …)
+  from hooks, or consume the transactional outbox
+  (`OutboxStore` in `@honocube/contracts`, reference adapter in
+  `@honocube/webhooks`) with your own dispatcher — that is the
+  durable, tenant-stamped seam jobs should hang off.
+
 ## Plugin tables
 
 Plugin table gists (audit, webhooks, custom-fields, notifications,
