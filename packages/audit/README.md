@@ -18,16 +18,19 @@ npm install @honocube/audit
 ## Usage
 
 ```typescript
-import { createAuditPlugin, createMemoryAuditLogStore } from "@honocube/audit";
+import { createAuditPlugin } from "@honocube/audit";
+import { createDrizzleAuditLogStore } from "@honocube/audit/drizzle";
+import { declareAuditTable } from "@honocube/audit/schema/postgres";
+
+const auditLogs = declareAuditTable(); // your table, in your schema
 
 const app = createApp({
   adapter,
   plugins: [
     createAuditPlugin({
-      // A store is required — there is no implicit default.
-      // Memory is for dev/tests; use the Drizzle store in production:
-      // createDrizzleAuditLogStore from "@honocube/audit/drizzle".
-      store: createMemoryAuditLogStore(),
+      // A store is required — there is no implicit default. Memory
+      // (createMemoryAuditLogStore) is an explicit dev/test choice.
+      store: createDrizzleAuditLogStore({ db, table: auditLogs }),
       authorize: (c, ctx) => !!ctx?.user?.isAdmin,
     }),
   ],
@@ -38,7 +41,7 @@ const app = createApp({
 
 - Routes are fail-closed: pass `authorize` (third argument carries `read|write|clear|send`) or, demo-only, `public: true`.
 - Entries are tenant-scoped; cross-tenant reads answer 404 and an unresolved tenant answers 403.
-- Schema DDL: `honocube generate audit --dialect sqlite|postgres|mysql`, or the `declareAuditTable` factory from `@honocube/audit/schema/<dialect>`.
+- Table: copy the per-dialect gist (Drizzle definition + SQL, side by side) from the [feature-tables guide](https://honocube.com/docs/guides/feature-tables) into your schema/migration — Honocube never creates it. The `declareAuditTable` factory from `@honocube/audit/schema/<dialect>` declares the same table in code; an existing table with different property names works via `columns: { tenantId: "orgId" }`. Check your table if you ran older shipped SQL: JSON fields are native `jsonb`/`json` values now, not JSON strings.
 
 Docs: [honocube.com](https://honocube.com) ·
 [`apps/docs`](https://github.com/saiedislamshuvo/honocube/tree/main/apps/docs)

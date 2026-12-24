@@ -1,6 +1,7 @@
 /**
  * SQLite / Cloudflare D1 table factory for the audit log.
- * The single column contract — `schema/sqlite.sql` is generated from this.
+ * The single column contract — `schema/sqlite.sql` and the docs gist are
+ * generated from this factory (scripts/generate-table-gists.mjs).
  */
 
 import { sqliteTable, text, index } from "drizzle-orm/sqlite-core";
