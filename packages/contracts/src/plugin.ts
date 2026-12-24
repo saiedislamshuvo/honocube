@@ -380,7 +380,7 @@ export interface Plugin<AppContext = unknown> {
   /**
    * Kernel write-validation seam: runs on create/update payloads before the
    * write. Returning `{ valid: false }` rejects the request with 422
-   * (e.g. @honocube/custom-fields validating runtime field definitions).
+   * (e.g. @honocube/metadata validating runtime field definitions).
    */
   validateWrite?(
     data: Record<string, unknown>,

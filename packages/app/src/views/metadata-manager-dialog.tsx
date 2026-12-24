@@ -16,23 +16,23 @@ import {
   Badge,
 } from "@honocube/ui";
 import type {
-  CustomFieldDefinition,
-  CustomFieldType,
-  CustomFieldsManagerDialogProps,
+  MetadataFieldDefinition,
+  MetadataFieldType,
+  MetadataManagerDialogProps,
 } from "@honocube/core";
 
-export function CustomFieldsManagerDialog({
+export function MetadataManagerDialog({
   open,
   onOpenChange,
   collectionName,
-  customFields = [],
+  metadata = [],
   onSaveField,
   onDeleteField,
   isLoading = false,
-}: CustomFieldsManagerDialogProps): React.JSX.Element | null {
+}: MetadataManagerDialogProps): React.JSX.Element | null {
   const [label, setLabel] = useState("");
   const [name, setName] = useState("");
-  const [type, setType] = useState<CustomFieldType>("text");
+  const [type, setType] = useState<MetadataFieldType>("text");
   const [optionsStr, setOptionsStr] = useState("");
   const [placeholder, setPlaceholder] = useState("");
   const [required, setRequired] = useState(false);
@@ -70,7 +70,7 @@ export function CustomFieldsManagerDialog({
             .filter(Boolean)
         : undefined;
 
-    const newField: CustomFieldDefinition = {
+    const newField: MetadataFieldDefinition = {
       id: `cf_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       collection: collectionName,
       name: name.trim(),
@@ -79,7 +79,7 @@ export function CustomFieldsManagerDialog({
       options,
       placeholder: placeholder.trim() || undefined,
       required,
-      position: customFields.length + 1,
+      position: metadata.length + 1,
     };
 
     await onSaveField(newField);
@@ -98,15 +98,15 @@ export function CustomFieldsManagerDialog({
   if (typeof document === "undefined") {
     if (!open) return null;
     return (
-      <div data-testid="custom-fields-manager-dialog" className="hidden">
-        <span>{`Manage Custom Fields for ${collectionName}`}</span>
+      <div data-testid="metadata-manager-dialog" className="hidden">
+        <span>{`Manage Metadata Fields for ${collectionName}`}</span>
       </div>
     );
   }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent data-testid="custom-fields-manager-dialog" className="sm:max-w-[620px] max-h-[85vh] overflow-y-auto">
+      <DialogContent data-testid="metadata-manager-dialog" className="sm:max-w-[620px] max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <div className="flex items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary/10 text-primary">
@@ -114,7 +114,7 @@ export function CustomFieldsManagerDialog({
             </div>
             <div>
               <DialogTitle className="text-base font-semibold">
-                Manage Custom Fields
+                Manage Metadata Fields
               </DialogTitle>
               <DialogDescription className="text-xs text-muted-foreground mt-0.5">
                 Define runtime business attributes for{" "}
@@ -125,21 +125,21 @@ export function CustomFieldsManagerDialog({
         </DialogHeader>
 
         <div className="flex flex-col gap-4 py-2 text-xs">
-          {/* Existing Custom Fields */}
+          {/* Existing Metadata Fields */}
           <div>
             <div className="flex items-center justify-between mb-2">
               <span className="font-semibold text-foreground">
-                Active Custom Fields ({customFields.length})
+                Active Metadata Fields ({metadata.length})
               </span>
             </div>
 
-            {customFields.length === 0 ? (
+            {metadata.length === 0 ? (
               <div className="rounded-md border border-dashed p-4 text-center text-muted-foreground">
-                No custom fields defined yet for this collection.
+                No metadata fields defined yet for this collection.
               </div>
             ) : (
               <div className="rounded-md border divide-y max-h-48 overflow-y-auto">
-                {customFields.map((cf) => (
+                {metadata.map((cf) => (
                   <div
                     key={cf.id}
                     className="flex items-center justify-between p-2.5 hover:bg-muted/30"
@@ -170,7 +170,7 @@ export function CustomFieldsManagerDialog({
                         type="button"
                         onClick={() => onDeleteField(cf.id)}
                         className="text-muted-foreground hover:text-destructive cursor-pointer p-1"
-                        title="Delete custom field"
+                        title="Delete metadata field"
                         data-testid={`delete-field-${cf.name}`}
                       >
                         <Trash2 className="h-4 w-4" />
@@ -229,7 +229,7 @@ export function CustomFieldsManagerDialog({
                 </label>
                 <select
                   value={type}
-                  onChange={(e) => setType(e.target.value as CustomFieldType)}
+                  onChange={(e) => setType(e.target.value as MetadataFieldType)}
                   className="w-full h-8 rounded-md border border-input bg-background px-2 text-xs"
                   data-testid="new-field-type"
                 >

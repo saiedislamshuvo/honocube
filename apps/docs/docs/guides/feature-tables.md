@@ -5,7 +5,7 @@ title: Feature Tables (Ports, Gists, Adapters)
 import KernelTableGists from './_kernel-table-gists.md';
 import AuditTableGists from './_audit-table-gists.md';
 import WebhooksTableGists from './_webhooks-table-gists.md';
-import CustomFieldsTableGists from './_custom-fields-table-gists.md';
+import MetadataTableGists from './_metadata-table-gists.md';
 import NotificationsTableGists from './_notifications-table-gists.md';
 import AutomationTableGists from './_automation-table-gists.md';
 import MediaTableGists from './_media-table-gists.md';
@@ -235,7 +235,7 @@ factories — recreate or alter those columns to the gist shape.
 
 <WebhooksTableGists />
 
-### Custom fields (`@honocube/custom-fields`)
+### Metadata fields (`@honocube/metadata`)
 
 One definition per (collection, name, tenant), enforced by the
 unique index in the gist; `tenant_id` is `NOT NULL` with `''` as the
@@ -245,7 +245,7 @@ backfill `tenant_id = ''` where NULL, make it NOT NULL, and add the
 unique index. `defaultValue` is JSON-encoded so its type
 round-trips (number `12`, string `"5"`, boolean, object).
 
-<CustomFieldsTableGists />
+<MetadataTableGists />
 
 ### Notifications (`@honocube/notifications`)
 

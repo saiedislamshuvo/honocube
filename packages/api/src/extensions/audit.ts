@@ -171,7 +171,7 @@ export function createAuditSeams(globalConfig: any, config: any) {
         resource: config.name,
         action,
         // Tenant the write belongs to (C4), so tenant-scoped validators
-        // (custom-fields) never apply another tenant's definitions.
+        // (metadata) never apply another tenant's definitions.
         tenantId: context?.tenantId ?? null,
         appContext: context?.appContext,
       });

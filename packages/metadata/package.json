@@ -1,7 +1,7 @@
 {
-  "name": "@honocube/custom-fields",
+  "name": "@honocube/metadata",
   "version": "0.1.0",
-  "description": "Runtime custom field definitions for HonoCube — port-first, opt-in.",
+  "description": "Runtime metadata field definitions for HonoCube — port-first, opt-in.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
@@ -51,7 +51,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/saiedislamshuvo/honocube.git",
-    "directory": "packages/custom-fields"
+    "directory": "packages/metadata"
   },
   "homepage": "https://honocube.com",
   "bugs": {
@@ -59,7 +59,7 @@
   },
   "keywords": [
     "honocube",
-    "custom-fields",
+    "metadata",
     "activity-log",
     "headless"
   ],

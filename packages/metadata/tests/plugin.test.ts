@@ -5,10 +5,10 @@ import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { createApp, createDrizzleAdapter } from "@honocube/api";
-import { createCustomFieldsPlugin } from "../src/plugin.js";
-import { createMemoryCustomFieldDefStore, type CustomFieldDefStore } from "../src/store.js";
-import { createDrizzleCustomFieldDefStore } from "../src/drizzle.js";
-import { declareCustomFieldTable } from "../src/schema/sqlite.js";
+import { createMetadataPlugin } from "../src/plugin.js";
+import { createMemoryMetadataFieldDefStore, type MetadataFieldDefStore } from "../src/store.js";
+import { createDrizzleMetadataFieldDefStore } from "../src/drizzle.js";
+import { declareMetadataFieldTable } from "../src/schema/sqlite.js";
 
 const posts = sqliteTable("posts", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -19,7 +19,7 @@ async function setup() {
   const client = createClient({ url: ":memory:" });
   const db = drizzle(client);
   await client.execute(`CREATE TABLE posts (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL)`);
-  await client.execute(`CREATE TABLE custom_fields (
+  await client.execute(`CREATE TABLE metadata_definitions (
     id TEXT PRIMARY KEY, collection TEXT NOT NULL, name TEXT NOT NULL,
     label TEXT NOT NULL, type TEXT NOT NULL, options TEXT, default_value TEXT,
     placeholder TEXT, description TEXT, required INTEGER, position INTEGER,
@@ -37,9 +37,9 @@ const warrantyDef = {
   required: true,
 };
 
-describe("createCustomFieldsPlugin — stores, routes, validation (Issue #240)", () => {
+describe("createMetadataPlugin — stores, routes, validation (Issue #240)", () => {
   it("mode 1+4: memory store CRUD and custom-port compatibility", async () => {
-    const store = createMemoryCustomFieldDefStore([warrantyDef]);
+    const store = createMemoryMetadataFieldDefStore([warrantyDef]);
     expect(store.list(SYSTEM_TENANT_SCOPE, "posts")).toHaveLength(1);
     const created = store.create({ ...warrantyDef, id: "cf2", name: "serial", label: "Serial", required: false });
     expect((created as any).id).toBe("cf2");
@@ -50,20 +50,20 @@ describe("createCustomFieldsPlugin — stores, routes, validation (Issue #240)",
     expect(store.list(SYSTEM_TENANT_SCOPE)).toHaveLength(0);
 
     // mode 4: any object with the port shape works
-    const custom: CustomFieldDefStore = createMemoryCustomFieldDefStore();
+    const custom: MetadataFieldDefStore = createMemoryMetadataFieldDefStore();
     expect(await custom.list(SYSTEM_TENANT_SCOPE)).toHaveLength(0);
   });
 
   it("mode 2+3: drizzle store over declared schema and a bring-your-own table", async () => {
     const { db, client } = await setup();
-    const store = createDrizzleCustomFieldDefStore({ db, table: declareCustomFieldTable() });
+    const store = createDrizzleMetadataFieldDefStore({ db, table: declareMetadataFieldTable() });
     await store.create(warrantyDef);
     expect(await store.list(SYSTEM_TENANT_SCOPE, "posts")).toHaveLength(1);
     expect(await store.get("cf1", SYSTEM_TENANT_SCOPE)).toBeDefined();
     await store.delete("cf1", SYSTEM_TENANT_SCOPE);
     expect(await store.list(SYSTEM_TENANT_SCOPE)).toHaveLength(0);
 
-    const byo = createDrizzleCustomFieldDefStore({ db, table: declareCustomFieldTable("custom_fields") });
+    const byo = createDrizzleMetadataFieldDefStore({ db, table: declareMetadataFieldTable("metadata_definitions") });
     await byo.create({ ...warrantyDef, id: "cf9" });
     expect(await byo.get("cf9", SYSTEM_TENANT_SCOPE)).toBeDefined();
     await client.close();
@@ -73,14 +73,14 @@ describe("createCustomFieldsPlugin — stores, routes, validation (Issue #240)",
     const { adapter } = await setup();
     const app = createApp({
       adapter,
-      plugins: [createCustomFieldsPlugin({ public: true, tenancy: { mode: "single" }, store: createMemoryCustomFieldDefStore(), definitions: [warrantyDef] })],
+      plugins: [createMetadataPlugin({ public: true, tenancy: { mode: "single" }, store: createMemoryMetadataFieldDefStore(), definitions: [warrantyDef] })],
     });
     const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       validator: z.object({ title: z.string(), warrantyMonths: z.number().optional() }),
     });
 
-    // create missing the required custom field → 422
+    // create missing the required metadata field → 422
     const bad = await postsResource.request("/", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -106,23 +106,23 @@ describe("createCustomFieldsPlugin — stores, routes, validation (Issue #240)",
     expect(patch.status).toBe(200);
   });
 
-  it("serves the /custom-fields admin routes and guards them", async () => {
+  it("serves the /metadata admin routes and guards them", async () => {
     const { adapter } = await setup();
     const app = createApp({
       adapter,
-      plugins: [createCustomFieldsPlugin({ public: true, tenancy: { mode: "single" }, store: createMemoryCustomFieldDefStore(), authorize: async () => true })],
+      plugins: [createMetadataPlugin({ public: true, tenancy: { mode: "single" }, store: createMemoryMetadataFieldDefStore(), authorize: async () => true })],
     });
     const api = app.defineApi({});
 
-    const create = await api.request("/custom-fields", {
+    const create = await api.request("/metadata", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(warrantyDef),
     });
     expect(create.status).toBe(201);
-    expect(((await (await api.request("/custom-fields")).json()) as any).data).toHaveLength(1);
-    expect((await api.request("/custom-fields/cf1")).status).toBe(200);
-    const validate = await api.request("/custom-fields/validate", {
+    expect(((await (await api.request("/metadata")).json()) as any).data).toHaveLength(1);
+    expect((await api.request("/metadata/cf1")).status).toBe(200);
+    const validate = await api.request("/metadata/validate", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ collection: "posts", values: {} }),
@@ -132,16 +132,16 @@ describe("createCustomFieldsPlugin — stores, routes, validation (Issue #240)",
 
     const denyApp = createApp({
       adapter,
-      plugins: [createCustomFieldsPlugin({ public: true, tenancy: { mode: "single" }, store: createMemoryCustomFieldDefStore(), authorize: async () => false })],
+      plugins: [createMetadataPlugin({ public: true, tenancy: { mode: "single" }, store: createMemoryMetadataFieldDefStore(), authorize: async () => false })],
     });
     const denyApi = denyApp.defineApi({});
-    expect((await denyApi.request("/custom-fields")).status).toBe(403);
+    expect((await denyApi.request("/metadata")).status).toBe(403);
   });
 
   it("registers nothing when no plugin is passed (Tier-1 boots clean)", async () => {
     const { adapter } = await setup();
     const app = createApp({ adapter });
     const api = app.defineApi({});
-    expect((await api.request("/custom-fields")).status).toBe(404);
+    expect((await api.request("/metadata")).status).toBe(404);
   });
 });

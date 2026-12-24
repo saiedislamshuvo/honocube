@@ -40,7 +40,7 @@ describe("kernel architecture boundaries (RFC 0002)", () => {
     for (const pkg of ["notifications", "automation", "media"]) {
       expect(readdirSync(join(repoRoot, pkg, "src/schema"))).toContain("sqlite.ts");
     }
-    for (const pkg of ["audit", "webhooks", "custom-fields"]) {
+    for (const pkg of ["audit", "webhooks", "metadata"]) {
       expect(readdirSync(join(repoRoot, pkg, "src"))).toContain("drizzle.ts");
     }
   });

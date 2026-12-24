@@ -24,7 +24,7 @@ yarn install
 |---|---|
 | `packages/api` | The published framework — `@honocube/api` |
 | `packages/contracts` | Shared types, ports and pure helpers (zero runtime deps) |
-| `packages/audit`, `webhooks`, `automation`, `notifications`, `email`, `media`, `custom-fields`, `currency`, `domains`, `import` | Opt-in plugin packages |
+| `packages/audit`, `webhooks`, `automation`, `notifications`, `email`, `media`, `metadata`, `currency`, `domains`, `import` | Opt-in plugin packages |
 | `packages/cli` | `honocube generate` schema-DDL CLI |
 | `packages/core`, `packages/app` | Headless admin data layer; turnkey admin UI |
 | `packages/ui`, `packages/ui-extras`, `packages/pack-erp` | UI primitives, extras, ERP domain pack |

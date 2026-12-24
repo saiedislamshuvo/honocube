@@ -1,6 +1,6 @@
 /**
- * Drizzle-backed CustomFieldDefStore (optional — import from
- * `@honocube/custom-fields/drizzle`).
+ * Drizzle-backed MetadataFieldDefStore (optional — import from
+ * `@honocube/metadata/drizzle`).
  *
  * Bring your own table: copy the per-dialect gist from the
  * feature-tables guide into your schema/migration (or declare it with
@@ -18,14 +18,14 @@
  *
  * Uniqueness: one definition per (collection, name, tenant), enforced
  * by the shipped unique index and pre-checked here for a clean
- * `CustomFieldDuplicateError`. Unstamped definitions are stored with
+ * `MetadataFieldDuplicateError`. Unstamped definitions are stored with
  * the `''` tenant sentinel (the column is NOT NULL) so the unique
  * index covers them too; they read back as `tenantId: undefined`.
  */
 
 import { eq, and, or, isNull } from "drizzle-orm";
 import type {
-  CustomFieldDefinition,
+  MetadataFieldDefinition,
   PluginTenantScope,
   TableAdapterOptions,
 } from "@honocube/contracts";
@@ -40,36 +40,36 @@ import {
   shapeBooleanForColumn,
   parseBooleanColumn,
 } from "@honocube/contracts";
-import type { CustomFieldDefStore } from "./store.js";
+import type { MetadataFieldDefStore } from "./store.js";
 import { assertNoDuplicateDefinition } from "./store.js";
 
 /** Canonical custom-field fields the adapter maps onto your table. */
-export type CustomFieldField =
+export type MetadataFieldField =
   | "id" | "collection" | "name" | "label" | "type" | "options"
   | "defaultValue" | "placeholder" | "description" | "required"
   | "position" | "tenantId";
 
-export const CUSTOM_FIELD_FIELDS: readonly CustomFieldField[] = [
+export const METADATA_FIELD_FIELDS: readonly MetadataFieldField[] = [
   "id", "collection", "name", "label", "type", "options",
   "defaultValue", "placeholder", "description", "required",
   "position", "tenantId",
 ];
 
-export type DrizzleCustomFieldDefStoreOptions<TDb = any, TTable = any> =
-  TableAdapterOptions<TDb, TTable, CustomFieldField>;
+export type DrizzleMetadataFieldDefStoreOptions<TDb = any, TTable = any> =
+  TableAdapterOptions<TDb, TTable, MetadataFieldField>;
 
-export function createDrizzleCustomFieldDefStore<TDb = any, TTable = any>(
-  options: DrizzleCustomFieldDefStoreOptions<TDb, TTable>
-): CustomFieldDefStore {
+export function createDrizzleMetadataFieldDefStore<TDb = any, TTable = any>(
+  options: DrizzleMetadataFieldDefStoreOptions<TDb, TTable>
+): MetadataFieldDefStore {
   const { db, table } = options as { db: any; table: any };
-  const mapper = createColumnMapper<CustomFieldField>({
+  const mapper = createColumnMapper<MetadataFieldField>({
     table,
-    fields: CUSTOM_FIELD_FIELDS,
+    fields: METADATA_FIELD_FIELDS,
     columns: options.columns,
     transforms: options.transforms,
-    owner: "custom field definition store",
+    owner: "metadata field definition store",
   });
-  const col = (field: CustomFieldField) => mapper.column(field) as any;
+  const col = (field: MetadataFieldField) => mapper.column(field) as any;
   const tenantCond = (scope: PluginTenantScope) =>
     tenantScopeCondition(scope, col("tenantId"), { eq, or, isNull });
   const andAll = (conds: any[]) => {
@@ -77,7 +77,7 @@ export function createDrizzleCustomFieldDefStore<TDb = any, TTable = any>(
     return present.length === 0 ? undefined : present.length === 1 ? present[0] : and(...present);
   };
 
-  const toValues = (d: CustomFieldDefinition) =>
+  const toValues = (d: MetadataFieldDefinition) =>
     mapper.toDbValues({
       id: d.id,
       collection: d.collection,
@@ -99,7 +99,7 @@ export function createDrizzleCustomFieldDefStore<TDb = any, TTable = any>(
       tenantId: d.tenantId ?? "",
     });
 
-  const fromRow = (row: any): CustomFieldDefinition => {
+  const fromRow = (row: any): MetadataFieldDefinition => {
     const r = mapper.fromDbRow(row);
     const tenantId = r.tenantId as string | null;
     return {
@@ -107,7 +107,7 @@ export function createDrizzleCustomFieldDefStore<TDb = any, TTable = any>(
       collection: r.collection as string,
       name: r.name as string,
       label: r.label as string,
-      type: r.type as CustomFieldDefinition["type"],
+      type: r.type as MetadataFieldDefinition["type"],
       options: parseJsonColumn(r.options),
       defaultValue: parseJsonColumn(r.defaultValue),
       placeholder: (r.placeholder as string | null) ?? undefined,
@@ -124,7 +124,7 @@ export function createDrizzleCustomFieldDefStore<TDb = any, TTable = any>(
   };
 
   /** Clean duplicate error; the unique index is the race backstop. */
-  const assertNoDuplicate = async (candidate: CustomFieldDefinition) => {
+  const assertNoDuplicate = async (candidate: MetadataFieldDefinition) => {
     const rows = await db
       .select()
       .from(table)
@@ -146,11 +146,11 @@ export function createDrizzleCustomFieldDefStore<TDb = any, TTable = any>(
       const cond = andAll(conds);
       if (cond) query = query.where(cond);
       const rows = await query;
-      let items = rows.map(fromRow).filter((d: CustomFieldDefinition) =>
+      let items = rows.map(fromRow).filter((d: MetadataFieldDefinition) =>
         tenantScopeMatches(scope, d.tenantId)
       );
-      if (collection) items = items.filter((d: CustomFieldDefinition) => d.collection === collection);
-      items.sort((a: CustomFieldDefinition, b: CustomFieldDefinition) => (a.position ?? 0) - (b.position ?? 0));
+      if (collection) items = items.filter((d: MetadataFieldDefinition) => d.collection === collection);
+      items.sort((a: MetadataFieldDefinition, b: MetadataFieldDefinition) => (a.position ?? 0) - (b.position ?? 0));
       return items;
     },
     async get(id, scope) {
@@ -163,7 +163,7 @@ export function createDrizzleCustomFieldDefStore<TDb = any, TTable = any>(
       return item && tenantScopeMatches(scope, item.tenantId) ? item : undefined;
     },
     async create(definition, scope) {
-      const item: CustomFieldDefinition = {
+      const item: MetadataFieldDefinition = {
         ...definition,
         id: definition.id || `cf_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       };

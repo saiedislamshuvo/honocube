@@ -1,12 +1,12 @@
 /**
- * SQLite / Cloudflare D1 table factory for runtime custom fields.
+ * SQLite / Cloudflare D1 table factory for runtime metadata fields.
  * The single column contract — `schema/sqlite.sql` and the docs gist are
  * generated from this factory (scripts/generate-table-gists.mjs).
  */
 
 import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
 
-export function declareCustomFieldTable(name = "custom_fields") {
+export function declareMetadataFieldTable(name = "metadata_definitions") {
   return sqliteTable(name, {
     id: text("id").primaryKey(),
     collection: text("collection").notNull(),
@@ -37,4 +37,4 @@ export function declareCustomFieldTable(name = "custom_fields") {
   ]);
 }
 
-export type CustomFieldTable = ReturnType<typeof declareCustomFieldTable>;
+export type MetadataFieldTable = ReturnType<typeof declareMetadataFieldTable>;

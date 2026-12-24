@@ -1,14 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { defineCollection, f } from "../src/index.js";
 import {
-  injectCustomFieldsIntoCollection,
-  extractCustomFields,
-  mergeCustomFieldsWithRecord,
-  type CustomFieldDefinition,
-} from "../src/custom-fields/runtime.js";
+  injectMetadataIntoCollection,
+  extractMetadata,
+  mergeMetadataWithRecord,
+  type MetadataFieldDefinition,
+} from "../src/metadata/runtime.js";
 import { generateColumnsFromCollection } from "../src/table/columns.js";
 
-describe("Runtime Custom Fields in Collections (Issue #141)", () => {
+describe("Runtime Metadata Fields in Collections (Issue #141)", () => {
   const baseCollection = defineCollection({
     name: "orders",
     label: "Orders",
@@ -18,7 +18,7 @@ describe("Runtime Custom Fields in Collections (Issue #141)", () => {
     },
   });
 
-  const customFields: CustomFieldDefinition[] = [
+  const metadata: MetadataFieldDefinition[] = [
     {
       id: "cf-serial",
       collection: "orders",
@@ -46,8 +46,8 @@ describe("Runtime Custom Fields in Collections (Issue #141)", () => {
     },
   ];
 
-  it("injects custom fields dynamically into a collection", () => {
-    const augmented = injectCustomFieldsIntoCollection(baseCollection, customFields);
+  it("injects metadata fields dynamically into a collection", () => {
+    const augmented = injectMetadataIntoCollection(baseCollection, metadata);
 
     const keys = augmented.getFieldKeys();
     expect(keys).toContain("orderNumber");
@@ -63,7 +63,7 @@ describe("Runtime Custom Fields in Collections (Issue #141)", () => {
     expect(serialField?.label).toBe("Device Serial Number");
     expect(serialField?.required).toBe(true);
     expect(serialField?.placeholder).toBe("e.g. SN-12345");
-    expect(serialField?.metadata?.isCustomField).toBe(true);
+    expect(serialField?.metadata?.isMetadataField).toBe(true);
 
     const tierField = augmented.getField("customerTier");
     expect(tierField?.type).toBe("select");
@@ -74,8 +74,8 @@ describe("Runtime Custom Fields in Collections (Issue #141)", () => {
     ]);
   });
 
-  it("generates table columns including runtime custom fields", () => {
-    const augmented = injectCustomFieldsIntoCollection(baseCollection, customFields);
+  it("generates table columns including runtime metadata fields", () => {
+    const augmented = injectMetadataIntoCollection(baseCollection, metadata);
     const columns = generateColumnsFromCollection(augmented);
 
     const colIds = columns.map((c) => c.id);
@@ -86,32 +86,32 @@ describe("Runtime Custom Fields in Collections (Issue #141)", () => {
     expect(colIds).toContain("customerTier");
   });
 
-  it("extracts and merges custom field values from records", () => {
+  it("extracts and merges metadata field values from records", () => {
     const recordNested = {
       id: "101",
       orderNumber: "ORD-99",
-      customFields: {
+      metadata: {
         serialNumber: "SN-8877",
         customerTier: "Gold",
       },
     };
 
-    const extracted = extractCustomFields(recordNested, customFields);
+    const extracted = extractMetadata(recordNested, metadata);
     expect(extracted.serialNumber).toBe("SN-8877");
     expect(extracted.customerTier).toBe("Gold");
     // Default value used when absent
     expect(extracted.warrantyMonths).toBe(12);
 
     // Merge in nested mode
-    const merged = mergeCustomFieldsWithRecord(
+    const merged = mergeMetadataWithRecord(
       { id: "102", orderNumber: "ORD-100" },
       { serialNumber: "SN-9999" },
       "nested"
     );
-    expect(merged.customFields?.serialNumber).toBe("SN-9999");
+    expect(merged.metadata?.serialNumber).toBe("SN-9999");
 
     // Merge in flat mode
-    const mergedFlat = mergeCustomFieldsWithRecord(
+    const mergedFlat = mergeMetadataWithRecord(
       { id: "103", orderNumber: "ORD-101" },
       { serialNumber: "SN-1111" },
       "flat"

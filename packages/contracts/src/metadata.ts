@@ -5,7 +5,7 @@
 
 import type { PluginTenantScope } from "./plugin-tenant.js";
 
-export type CustomFieldType =
+export type MetadataFieldType =
   | "text"
   | "number"
   | "date"
@@ -13,12 +13,12 @@ export type CustomFieldType =
   | "select"
   | "textarea";
 
-export interface CustomFieldDefinition {
+export interface MetadataFieldDefinition {
   id: string;
   collection: string; // Target collection name, e.g. "orders", "customers"
   name: string; // Machine identifier, e.g. "warrantyMonths", "serialNumber"
   label: string; // Human label, e.g. "Warranty Months"
-  type: CustomFieldType;
+  type: MetadataFieldType;
   options?: string[]; // Allowed options for "select" type
   defaultValue?: any;
   placeholder?: string;
@@ -28,27 +28,27 @@ export interface CustomFieldDefinition {
   tenantId?: string;
 }
 
-export interface CustomFieldsStore {
+export interface MetadataStore {
   // Every operation takes an explicit tenant scope (C4); a definition
   // owned by another tenant reads as absent and cannot be updated,
   // deleted, or applied to that tenant's writes.
-  list(scope: PluginTenantScope, collection?: string): CustomFieldDefinition[];
-  get(id: string, scope: PluginTenantScope): CustomFieldDefinition | undefined;
-  create(definition: CustomFieldDefinition, scope?: PluginTenantScope): CustomFieldDefinition;
+  list(scope: PluginTenantScope, collection?: string): MetadataFieldDefinition[];
+  get(id: string, scope: PluginTenantScope): MetadataFieldDefinition | undefined;
+  create(definition: MetadataFieldDefinition, scope?: PluginTenantScope): MetadataFieldDefinition;
   update(
     id: string,
-    updates: Partial<CustomFieldDefinition>,
+    updates: Partial<MetadataFieldDefinition>,
     scope: PluginTenantScope
-  ): CustomFieldDefinition | undefined;
+  ): MetadataFieldDefinition | undefined;
   delete(id: string, scope: PluginTenantScope): boolean;
   clear(scope: PluginTenantScope): void;
 }
 
 /**
- * Validates a map of custom field values against custom field definitions.
+ * Validates a map of metadata field values against metadata field definitions.
  */
-export function validateCustomFields(
-  definitions: CustomFieldDefinition[],
+export function validateMetadata(
+  definitions: MetadataFieldDefinition[],
   values: Record<string, any> = {}
 ): { valid: boolean; errors: Record<string, string> } {
   const errors: Record<string, string> = {};

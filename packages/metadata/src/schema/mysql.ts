@@ -1,12 +1,12 @@
 /**
- * MySQL table factory for runtime custom fields.
+ * MySQL table factory for runtime metadata fields.
  * The single column contract — `schema/mysql.sql` and the docs gist are
  * generated from this factory (scripts/generate-table-gists.mjs).
  */
 
 import { mysqlTable, varchar, text, json, int, boolean, index, uniqueIndex } from "drizzle-orm/mysql-core";
 
-export function declareCustomFieldTable(name = "custom_fields") {
+export function declareMetadataFieldTable(name = "metadata_definitions") {
   return mysqlTable(name, {
     id: varchar("id", { length: 64 }).primaryKey(),
     collection: varchar("collection", { length: 191 }).notNull(),
@@ -35,4 +35,4 @@ export function declareCustomFieldTable(name = "custom_fields") {
   ]);
 }
 
-export type CustomFieldTable = ReturnType<typeof declareCustomFieldTable>;
+export type MetadataFieldTable = ReturnType<typeof declareMetadataFieldTable>;

@@ -10,8 +10,8 @@ import {
   isMemoryStore,
 } from "../../src/index.js";
 import { createAutomationPlugin } from "../../../automation/src/plugin.js";
-import { createCustomFieldsPlugin } from "../../../custom-fields/src/plugin.js";
-import { createMemoryCustomFieldDefStore } from "../../../custom-fields/src/store.js";
+import { createMetadataPlugin } from "../../../metadata/src/plugin.js";
+import { createMemoryMetadataFieldDefStore } from "../../../metadata/src/store.js";
 import { createEmailPlugin } from "../../../email/src/plugin.js";
 import { createMemoryEmailTemplateStore } from "../../../email/src/store.js";
 import { createMediaPlugin } from "../../../media/src/plugin.js";
@@ -198,8 +198,8 @@ describe("fail-fast defaults (P0.6)", () => {
     // Automation stores are explicit/required (Phase 3).
     expect(() => createAutomationPlugin({ runtime: "workers" } as any))
       .toThrow(/ruleStore and runStore are required/);
-    // Custom-fields store is explicit/required (Phase 2).
-    expect(() => createCustomFieldsPlugin({ runtime: "workers" } as any))
+    // Metadata store is explicit/required (Phase 2).
+    expect(() => createMetadataPlugin({ runtime: "workers" } as any))
       .toThrow(/store is required/);
     // Email store is explicit/required (Phase 3).
     expect(() => createEmailPlugin({ runtime: "workers" } as any))
@@ -225,9 +225,9 @@ describe("fail-fast defaults (P0.6)", () => {
   it("explicit plugin memory store is allowed under workers with a warning; audit precedent holds", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      createCustomFieldsPlugin({
+      createMetadataPlugin({
         runtime: "workers",
-        store: createMemoryCustomFieldDefStore(),
+        store: createMemoryMetadataFieldDefStore(),
       } as any);
       // Audit requires an explicit store; memory is explicit, so warn-only.
       createAuditPlugin({
@@ -236,7 +236,7 @@ describe("fail-fast defaults (P0.6)", () => {
         public: true,
       } as any);
       const text = warn.mock.calls.flat().join("\n");
-      expect(text).toMatch(/HONOCUBE_MEMORY_STORE_CUSTOM_FIELDS_STORE/);
+      expect(text).toMatch(/HONOCUBE_MEMORY_STORE_METADATA_STORE/);
       expect(text).toMatch(/HONOCUBE_MEMORY_STORE_AUDIT_STORE/);
     } finally {
       warn.mockRestore();

@@ -1,7 +1,7 @@
--- Generated from @honocube/custom-fields/schema/sqlite (declareCustomFieldTable)
+-- Generated from @honocube/metadata/schema/sqlite (declareMetadataFieldTable)
 -- by scripts/generate-table-gists.mjs — do not edit by hand.
 -- Copy into your migration; Honocube never creates this table.
-CREATE TABLE "custom_fields" (
+CREATE TABLE "metadata_definitions" (
   "id" text PRIMARY KEY,
   "collection" text NOT NULL,
   "name" text NOT NULL,
@@ -15,5 +15,5 @@ CREATE TABLE "custom_fields" (
   "position" integer NULL,
   "tenant_id" text NOT NULL DEFAULT ''
 );
-CREATE INDEX "custom_fields_collection_tenant_idx" ON "custom_fields" ("collection", "tenant_id");
-CREATE UNIQUE INDEX "custom_fields_collection_name_tenant_unique" ON "custom_fields" ("collection", "name", "tenant_id");
+CREATE INDEX "metadata_definitions_collection_tenant_idx" ON "metadata_definitions" ("collection", "tenant_id");
+CREATE UNIQUE INDEX "metadata_definitions_collection_name_tenant_unique" ON "metadata_definitions" ("collection", "name", "tenant_id");

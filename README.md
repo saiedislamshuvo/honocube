@@ -19,13 +19,13 @@ This monorepo is managed by [Turborepo](https://turbo.build/) and [Yarn Workspac
 - **`packages/contracts`**: `@honocube/contracts` — dependency-free shared types, ports and pure helpers.
 - **`packages/api`**: The server framework (`@honocube/api`) — resources, CRUD, query/search, and the kernel ports. Framework code is organized into `config`, `auth`, `kernel`, `policy`, `tenancy`, `data`, `http`, `events`, `extensions`, `infra` and `testing` modules; `core/factory.ts` is a thin public entrypoint.
 - **Package schema contracts**: table factory implementations are grouped with each feature package; their exported paths and metadata should match their package before release.
-- **`packages/audit`, `webhooks`, `custom-fields`**: feature packages with SQLite/PostgreSQL/MySQL table factories and persistence ports. Available stores depend on the package; inspect the package README and source before choosing an adapter.
+- **`packages/audit`, `webhooks`, `metadata`**: feature packages with SQLite/PostgreSQL/MySQL table factories and persistence ports. Available stores depend on the package; inspect the package README and source before choosing an adapter.
 - **Other optional feature packages**: backend capabilities behind ports. Memory-backed adapters are not a claim of complete production persistence; verify `src/` per package for delivered stores/adapters and dialect support.
 - **`packages/core`**: `@honocube/core` — headless data layer, state machines, and theme contracts for the admin; contracts are shared, server API runtime is not imported.
 - **`packages/app`**: `@honocube/app` — turnkey admin/workspace UI built on core + ui.
 - **`packages/ui`**: `@honocube/ui` — shadcn/ui presentation primitives; `packages/ui-extras` adds charts/barcode/QR, `packages/pack-erp` is an ERP domain pack built on core + ui.
 - **`packages/cli`**: `@honocube/cli` — `honocube generate <plugin>` emits a plugin package's checked-in schema DDL into your migrations.
-- **Plugin packages**: `audit`, `webhooks`, `automation`, `notifications`, `email`, `media`, `custom-fields`, `currency`, `domains`, `import`, `jobs` — opt-in, port-first; each has its own README. Access is fail-closed and tenant-scoped by default (currency is explicitly platform-global; `jobs` mounts no routes/UI and owns no tables — jobs are registered in code, the same for all tenants, over a pluggable `QueueAdapter`).
+- **Plugin packages**: `audit`, `webhooks`, `automation`, `notifications`, `email`, `media`, `metadata`, `currency`, `domains`, `import`, `jobs` — opt-in, port-first; each has its own README. Access is fail-closed and tenant-scoped by default (currency is explicitly platform-global; `jobs` mounts no routes/UI and owns no tables — jobs are registered in code, the same for all tenants, over a pluggable `QueueAdapter`).
 - **`packages/eslint-config`**: Shared ESLint configurations.
 - **`packages/typescript-config`**: Shared TypeScript configurations.
 

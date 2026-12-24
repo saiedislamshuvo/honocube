@@ -74,7 +74,7 @@ open question in RFC 0002 §8 blocks Phase 1.
 | 1.6 | **Backup fabricates data** (hardcoded sizes, `Math.random()` checksum — `backup/manager.ts:190,205`) | **delete the feature** (implementation, routes, UI) per RFC 0002 §8.4; ops recipe documentation lands in Phase 6 |
 | 1.7 | **Automation stub actions** `webhook_post` / `create_record` return success without acting (`automation/engine.ts:169–193`) | implement via the outbox/resource APIs or remove the actions |
 | 1.8 | Simulated DNS verification, hard-coded FX rates | replace with port + clearly-invalid default (feature refuses to pretend) |
-| 1.9 | Unauthenticated admin routes: `/audit-logs` POST + `/audit-logs/clear`, `/notifications*`, `/custom-fields*`, `/automations*`, `/webhooks*` | every admin route passes the same `authorize` hook as `/backups*` |
+| 1.9 | Unauthenticated admin routes: `/audit-logs` POST + `/audit-logs/clear`, `/notifications*`, `/metadata*`, `/automations*`, `/webhooks*` | every admin route passes the same `authorize` hook as `/backups*` |
 | 1.10 | Impersonation stateless mode trusts client headers + superadmin fallback | disable stateless mode by default; full removal in Phase 4 |
 | 1.11 | `"HonoCube Enterprise Report"` PDF footer; warehouse-flavored defaults in generic widgets | generic defaults only (P4) |
 | 1.12 | Naming vs reality: "CSV and Excel import" (no xlsx), "WebSocket event bus" (SSE + in-memory) | rename commits/docs/exports to what is true (P6) |
@@ -88,7 +88,7 @@ all admin routes authorized; names match behavior; tests + typecheck green.
 | # | Task | Detail |
 |---|---|---|
 | 2.1 | Create `@honocube/contracts` | type-only package holding the 34 shared core↔api names (`WorkflowConfig`, `RealtimeEvent`, `ErrorEnvelope`, `PaginationMeta`, `ComputedFieldConfig`, `AuditFieldDiff`, …) plus all RFC 0002 §4.2 ports |
-| 2.2 | Break `core → api` runtime imports | today `core/src/{audit,automation,custom-fields/runtime,domains/types,notifications/rules,webhooks,views/types}` import `@honocube/api` while `core/package.json` declares no dependency on it. Re-export shims move to the owning package or become type-only imports from `@honocube/contracts` |
+| 2.2 | Break `core → api` runtime imports | today `core/src/{audit,automation,metadata/runtime,domains/types,notifications/rules,webhooks,views/types}` import `@honocube/api` while `core/package.json` declares no dependency on it. Re-export shims move to the owning package or become type-only imports from `@honocube/contracts` |
 | 2.3 | `@honocube/core` charter enforced | "pure headless data layer": no server runtime, no business logic (the email template engine and zip-ingest leave in Phase 3/5) |
 | 2.4 | Theme contract made real | per RFC 0001 §3: `@honocube/ui` stays primitives; document the theme-slot contract; `theme-dense` becomes a follow-up package or example |
 | 2.5 | Split UI specials | charts (1,015 ln) and barcode/QR encoders move out of `@honocube/ui` primitives into `@honocube/ui-extras` or delegate to Recharts/qrcode (P3) — decide once, implement in Phase 5 if not trivial |
@@ -120,7 +120,7 @@ One PR per package. Each extraction follows the same recipe:
 |---|---|---|---|
 | 3.1 | `@honocube/audit` | `AuditLogStore` | the activity log — the canonical example; keep the in-kernel `audit.store` seam |
 | 3.2 | `@honocube/webhooks` | `WebhookEndpointStore`, `DeliveryStore`, (internal) `OutboxStore` | built on the kernel's `outbox.sink` seam (RFC 0002 §3.4); single webhook system post-1.2; package named for the user-facing capability (RFC 0002 §8.3) |
-| 3.3 | `@honocube/custom-fields` | `CustomFieldDefStore` | validation hook stays callable from the kernel's create/update path via consumer config |
+| 3.3 | `@honocube/metadata` | `MetadataFieldDefStore` | validation hook stays callable from the kernel's create/update path via consumer config |
 | 3.4 | `@honocube/notifications` | `NotificationStore`, `NotificationRuleStore`, `ChannelSender` | `email|slack|telegram|sms` senders are adapters only |
 | 3.5 | `@honocube/automation` | `AutomationRuleStore`, `AutomationRunStore` | only after 1.7 made its actions real |
 | 3.6 | `@honocube/media` | `MediaAssetStore` (+ existing `AppStorage`) | zip ingest rewritten on fflate/jszip; moves out of `core` |

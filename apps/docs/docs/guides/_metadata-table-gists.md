@@ -1,13 +1,13 @@
 {/* Generated from the schema factories — do not edit by hand. Regenerate with the owning package's scripts/generate-table-gists.mjs. */}
 
-### custom_fields
+### metadata_definitions
 
-#### SQLite / Cloudflare D1 — `declareCustomFieldTable`
+#### SQLite / Cloudflare D1 — `declareMetadataFieldTable`
 
 ```ts
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
-export const customFields = sqliteTable("custom_fields", {
+export const metadata = sqliteTable("metadata_definitions", {
   id: text("id").primaryKey(),
   collection: text("collection").notNull(),
   name: text("name").notNull(),
@@ -21,13 +21,13 @@ export const customFields = sqliteTable("custom_fields", {
   position: integer("position"),
   tenantId: text("tenant_id").notNull().default(""),
 }, (t) => [
-  index("custom_fields_collection_tenant_idx").on(t.collection, t.tenantId),
-  uniqueIndex("custom_fields_collection_name_tenant_unique").on(t.collection, t.name, t.tenantId),
+  index("metadata_definitions_collection_tenant_idx").on(t.collection, t.tenantId),
+  uniqueIndex("metadata_definitions_collection_name_tenant_unique").on(t.collection, t.name, t.tenantId),
 ]);
 ```
 
 ```sql
-CREATE TABLE "custom_fields" (
+CREATE TABLE "metadata_definitions" (
   "id" text PRIMARY KEY,
   "collection" text NOT NULL,
   "name" text NOT NULL,
@@ -41,16 +41,16 @@ CREATE TABLE "custom_fields" (
   "position" integer NULL,
   "tenant_id" text NOT NULL DEFAULT ''
 );
-CREATE INDEX "custom_fields_collection_tenant_idx" ON "custom_fields" ("collection", "tenant_id");
-CREATE UNIQUE INDEX "custom_fields_collection_name_tenant_unique" ON "custom_fields" ("collection", "name", "tenant_id");
+CREATE INDEX "metadata_definitions_collection_tenant_idx" ON "metadata_definitions" ("collection", "tenant_id");
+CREATE UNIQUE INDEX "metadata_definitions_collection_name_tenant_unique" ON "metadata_definitions" ("collection", "name", "tenant_id");
 ```
 
-#### PostgreSQL — `declareCustomFieldTable`
+#### PostgreSQL — `declareMetadataFieldTable`
 
 ```ts
 import { boolean, index, integer, jsonb, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
 
-export const customFields = pgTable("custom_fields", {
+export const metadata = pgTable("metadata_definitions", {
   id: text("id").primaryKey(),
   collection: text("collection").notNull(),
   name: text("name").notNull(),
@@ -64,13 +64,13 @@ export const customFields = pgTable("custom_fields", {
   position: integer("position"),
   tenantId: text("tenant_id").notNull().default(""),
 }, (t) => [
-  index("custom_fields_collection_tenant_idx").on(t.collection, t.tenantId),
-  uniqueIndex("custom_fields_collection_name_tenant_unique").on(t.collection, t.name, t.tenantId),
+  index("metadata_definitions_collection_tenant_idx").on(t.collection, t.tenantId),
+  uniqueIndex("metadata_definitions_collection_name_tenant_unique").on(t.collection, t.name, t.tenantId),
 ]);
 ```
 
 ```sql
-CREATE TABLE "custom_fields" (
+CREATE TABLE "metadata_definitions" (
   "id" text PRIMARY KEY,
   "collection" text NOT NULL,
   "name" text NOT NULL,
@@ -84,16 +84,16 @@ CREATE TABLE "custom_fields" (
   "position" integer NULL,
   "tenant_id" text NOT NULL DEFAULT ''
 );
-CREATE INDEX "custom_fields_collection_tenant_idx" ON "custom_fields" ("collection", "tenant_id");
-CREATE UNIQUE INDEX "custom_fields_collection_name_tenant_unique" ON "custom_fields" ("collection", "name", "tenant_id");
+CREATE INDEX "metadata_definitions_collection_tenant_idx" ON "metadata_definitions" ("collection", "tenant_id");
+CREATE UNIQUE INDEX "metadata_definitions_collection_name_tenant_unique" ON "metadata_definitions" ("collection", "name", "tenant_id");
 ```
 
-#### MySQL — `declareCustomFieldTable`
+#### MySQL — `declareMetadataFieldTable`
 
 ```ts
 import { boolean, index, int, json, mysqlTable, text, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 
-export const customFields = mysqlTable("custom_fields", {
+export const metadata = mysqlTable("metadata_definitions", {
   id: varchar("id", { length: 64 }).primaryKey(),
   collection: varchar("collection", { length: 191 }).notNull(),
   name: varchar("name", { length: 191 }).notNull(),
@@ -107,13 +107,13 @@ export const customFields = mysqlTable("custom_fields", {
   position: int("position"),
   tenantId: varchar("tenant_id", { length: 64 }).notNull().default(""),
 }, (t) => [
-  index("custom_fields_collection_tenant_idx").on(t.collection, t.tenantId),
-  uniqueIndex("custom_fields_collection_name_tenant_unique").on(t.collection, t.name, t.tenantId),
+  index("metadata_definitions_collection_tenant_idx").on(t.collection, t.tenantId),
+  uniqueIndex("metadata_definitions_collection_name_tenant_unique").on(t.collection, t.name, t.tenantId),
 ]);
 ```
 
 ```sql
-CREATE TABLE `custom_fields` (
+CREATE TABLE `metadata_definitions` (
   `id` varchar(64) PRIMARY KEY,
   `collection` varchar(191) NOT NULL,
   `name` varchar(191) NOT NULL,
@@ -127,6 +127,6 @@ CREATE TABLE `custom_fields` (
   `position` int NULL,
   `tenant_id` varchar(64) NOT NULL DEFAULT ''
 );
-CREATE INDEX `custom_fields_collection_tenant_idx` ON `custom_fields` (`collection`, `tenant_id`);
-CREATE UNIQUE INDEX `custom_fields_collection_name_tenant_unique` ON `custom_fields` (`collection`, `name`, `tenant_id`);
+CREATE INDEX `metadata_definitions_collection_tenant_idx` ON `metadata_definitions` (`collection`, `tenant_id`);
+CREATE UNIQUE INDEX `metadata_definitions_collection_name_tenant_unique` ON `metadata_definitions` (`collection`, `name`, `tenant_id`);
 ```

@@ -16,7 +16,7 @@ Honocube is a **kernel with an orbit** (RFC 0002). This page is the map — what
 | | `@honocube/app` | The turnkey admin: shell, views, field kit. |
 | **Plugin packages** | `@honocube/audit` | Activity log (`AuditLogStore`) |
 | | `@honocube/webhooks` | Outbox + delivery pipeline + endpoint registry |
-| | `@honocube/custom-fields` | Runtime custom fields + write-validation seam |
+| | `@honocube/metadata` | Runtime metadata fields + write-validation seam |
 | | `@honocube/notifications` | Rules engine + channel adapters (`ChannelSender`) |
 | | `@honocube/automation` | Workflow automation (rules/runs ports, real actions) |
 | | `@honocube/media` | Media metadata + bulk ZIP ingest (fflate) |

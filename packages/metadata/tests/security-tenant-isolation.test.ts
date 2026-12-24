@@ -1,10 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { createApp } from "@honocube/api";
 import { tenantScope } from "@honocube/contracts";
-import { createCustomFieldsPlugin } from "../src/plugin.js";
-import { createMemoryCustomFieldDefStore } from "../src/store.js";
+import { createMetadataPlugin } from "../src/plugin.js";
+import { createMemoryMetadataFieldDefStore } from "../src/store.js";
 
-/** C4 matrix for custom fields, incl. tenant-scoped validateWrite. */
+/** C4 matrix for metadata fields, incl. tenant-scoped validateWrite. */
 const defB = {
   id: "cfB",
   collection: "posts",
@@ -16,8 +16,8 @@ const defB = {
 };
 
 function setup() {
-  const store = createMemoryCustomFieldDefStore([{ ...defB }]);
-  const plugin = createCustomFieldsPlugin({ authorize: async () => true, store });
+  const store = createMemoryMetadataFieldDefStore([{ ...defB }]);
+  const plugin = createMetadataPlugin({ authorize: async () => true, store });
   const app = createApp({
     adapter: {} as any,
     getContext: (c: any) => ({ tenantId: c.req.header("x-tenant") || undefined }),
@@ -33,35 +33,35 @@ function setup() {
   return { api, as, store, plugin };
 }
 
-describe("C4 custom-fields tenant isolation", () => {
+describe("C4 metadata tenant isolation", () => {
   it("A cannot list/read/update/delete B's definition; unresolved 403; id reuse 409", async () => {
     const { api, as, store } = setup();
-    const listA = await (await api.request("/custom-fields", as("tenant-a"))).json() as any;
+    const listA = await (await api.request("/metadata", as("tenant-a"))).json() as any;
     expect(listA.data).toHaveLength(0);
-    expect((await api.request("/custom-fields/cfB", as("tenant-a"))).status).toBe(404);
+    expect((await api.request("/metadata/cfB", as("tenant-a"))).status).toBe(404);
     expect(
-      (await api.request("/custom-fields/cfB", {
+      (await api.request("/metadata/cfB", {
         method: "PUT", ...as("tenant-a"),
         body: JSON.stringify({ label: "stolen", tenantId: "tenant-a" }),
       })).status
     ).toBe(404);
     expect(
-      (await api.request("/custom-fields/cfB", { method: "DELETE", ...as("tenant-a") })).status
+      (await api.request("/metadata/cfB", { method: "DELETE", ...as("tenant-a") })).status
     ).toBe(404);
     expect((await store.get("cfB", tenantScope("tenant-b")))?.label).toBe("Warranty (months)");
-    expect((await api.request("/custom-fields/cfB", as("tenant-b"))).status).toBe(200);
-    for (const path of ["/custom-fields", "/custom-fields/cfB"]) {
+    expect((await api.request("/metadata/cfB", as("tenant-b"))).status).toBe(200);
+    for (const path of ["/metadata", "/metadata/cfB"]) {
       expect((await api.request(path, as())).status).toBe(403);
     }
 
-    const conflict = await api.request("/custom-fields", {
+    const conflict = await api.request("/metadata", {
       method: "POST",
       ...as("tenant-a"),
       body: JSON.stringify({ ...defB, label: "clone" }),
     });
     expect(conflict.status).toBe(409);
 
-    const created = await api.request("/custom-fields", {
+    const created = await api.request("/metadata", {
       method: "POST",
       ...as("tenant-a"),
       body: JSON.stringify({ ...defB, id: "cfA", tenantId: "tenant-b" }),
@@ -97,7 +97,7 @@ describe("C4 custom-fields tenant isolation", () => {
 
   it("seeded definition without tenant fails at plugin boot in multi mode", () => {
     expect(() =>
-      createCustomFieldsPlugin({ public: true, store: createMemoryCustomFieldDefStore(), definitions: [{ ...defB, tenantId: undefined }] })
+      createMetadataPlugin({ public: true, store: createMemoryMetadataFieldDefStore(), definitions: [{ ...defB, tenantId: undefined }] })
     ).toThrow(/no tenantId/);
   });
 });

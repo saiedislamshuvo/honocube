@@ -2,13 +2,13 @@ import React from "react";
 import { describe, it, expect, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import {
-  CustomFieldsManagerDialog,
-  CustomFieldsFormSection,
+  MetadataManagerDialog,
+  MetadataFormSection,
 } from "../src/index.js";
-import type { CustomFieldDefinition } from "@honocube/core";
+import type { MetadataFieldDefinition } from "@honocube/core";
 
-describe("Custom Fields UI Components (Issue #141)", () => {
-  const mockCustomFields: CustomFieldDefinition[] = [
+describe("Metadata Fields UI Components (Issue #141)", () => {
+  const mockMetadata: MetadataFieldDefinition[] = [
     {
       id: "cf-1",
       collection: "orders",
@@ -43,25 +43,25 @@ describe("Custom Fields UI Components (Issue #141)", () => {
     },
   ];
 
-  it("renders CustomFieldsManagerDialog safely in SSR when open", () => {
+  it("renders MetadataManagerDialog safely in SSR when open", () => {
     const html = renderToString(
-      <CustomFieldsManagerDialog
+      <MetadataManagerDialog
         open={true}
         onOpenChange={vi.fn()}
         collectionName="orders"
-        customFields={mockCustomFields}
+        metadata={mockMetadata}
         onSaveField={vi.fn()}
         onDeleteField={vi.fn()}
       />
     );
 
-    expect(html).toContain("data-testid=\"custom-fields-manager-dialog\"");
-    expect(html).toContain("Manage Custom Fields for orders");
+    expect(html).toContain("data-testid=\"metadata-manager-dialog\"");
+    expect(html).toContain("Manage Metadata Fields for orders");
   });
 
-  it("renders nothing when CustomFieldsManagerDialog is closed", () => {
+  it("renders nothing when MetadataManagerDialog is closed", () => {
     const html = renderToString(
-      <CustomFieldsManagerDialog
+      <MetadataManagerDialog
         open={false}
         onOpenChange={vi.fn()}
         collectionName="orders"
@@ -71,10 +71,10 @@ describe("Custom Fields UI Components (Issue #141)", () => {
     expect(html).toBe("");
   });
 
-  it("renders CustomFieldsFormSection with varied input types and error messages", () => {
+  it("renders MetadataFormSection with varied input types and error messages", () => {
     const html = renderToString(
-      <CustomFieldsFormSection
-        customFields={mockCustomFields}
+      <MetadataFormSection
+        metadata={mockMetadata}
         values={{
           serialNumber: "SN-9988",
           warrantyPeriod: 3,
@@ -88,7 +88,7 @@ describe("Custom Fields UI Components (Issue #141)", () => {
       />
     );
 
-    expect(html).toContain("data-testid=\"custom-fields-form-section\"");
+    expect(html).toContain("data-testid=\"metadata-form-section\"");
     expect(html).toContain("Serial Number");
     expect(html).toContain("Warranty (Years)");
     expect(html).toContain("Rush Delivery");
@@ -97,10 +97,10 @@ describe("Custom Fields UI Components (Issue #141)", () => {
     expect(html).toContain("SN-9988");
   });
 
-  it("renders null when customFields list is empty in CustomFieldsFormSection", () => {
+  it("renders null when metadata list is empty in MetadataFormSection", () => {
     const html = renderToString(
-      <CustomFieldsFormSection
-        customFields={[]}
+      <MetadataFormSection
+        metadata={[]}
         values={{}}
         onChange={vi.fn()}
       />

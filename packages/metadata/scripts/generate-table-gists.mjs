@@ -7,8 +7,8 @@
  * tables use — so factory, shipped `.sql` and docs gist cannot
  * disagree. Dev-time only; the package has no runtime kernel dep.
  *
- *   build @honocube/api and @honocube/custom-fields first (dist must be current)
- *   node packages/custom-fields/scripts/generate-table-gists.mjs [--check]
+ *   build @honocube/api and @honocube/metadata first (dist must be current)
+ *   node packages/metadata/scripts/generate-table-gists.mjs [--check]
  *
  * The test suite enforces the same invariant from source, so a stale
  * file fails tests even if nobody runs this script.
@@ -20,21 +20,21 @@ import {
   deriveTableGist,
   renderTableGistsMarkdown,
 } from "../../api/dist/schema/gists.js";
-import { declareCustomFieldTable as declareSqlite } from "../dist/schema/sqlite.js";
-import { declareCustomFieldTable as declarePostgres } from "../dist/schema/postgres.js";
-import { declareCustomFieldTable as declareMysql } from "../dist/schema/mysql.js";
+import { declareMetadataFieldTable as declareSqlite } from "../dist/schema/sqlite.js";
+import { declareMetadataFieldTable as declarePostgres } from "../dist/schema/postgres.js";
+import { declareMetadataFieldTable as declareMysql } from "../dist/schema/mysql.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = resolve(here, "..");
 
 const gists = [
-  deriveTableGist("custom-fields", "sqlite", "declareCustomFieldTable", declareSqlite()),
-  deriveTableGist("custom-fields", "postgresql", "declareCustomFieldTable", declarePostgres()),
-  deriveTableGist("custom-fields", "mysql", "declareCustomFieldTable", declareMysql()),
+  deriveTableGist("metadata", "sqlite", "declareMetadataFieldTable", declareSqlite()),
+  deriveTableGist("metadata", "postgresql", "declareMetadataFieldTable", declarePostgres()),
+  deriveTableGist("metadata", "mysql", "declareMetadataFieldTable", declareMysql()),
 ];
 
 const sqlFile = (dialect, label) =>
-  `-- Generated from @honocube/custom-fields/schema/${label} (declareCustomFieldTable)\n` +
+  `-- Generated from @honocube/metadata/schema/${label} (declareMetadataFieldTable)\n` +
   `-- by scripts/generate-table-gists.mjs — do not edit by hand.\n` +
   `-- Copy into your migration; Honocube never creates this table.\n` +
   gists
@@ -48,7 +48,7 @@ const outputs = new Map([
   [resolve(pkg, "schema/postgres.sql"), sqlFile("postgresql", "postgres")],
   [resolve(pkg, "schema/mysql.sql"), sqlFile("mysql", "mysql")],
   [
-    resolve(pkg, "../../apps/docs/docs/guides/_custom-fields-table-gists.md"),
+    resolve(pkg, "../../apps/docs/docs/guides/_metadata-table-gists.md"),
     renderTableGistsMarkdown(gists),
   ],
 ]);

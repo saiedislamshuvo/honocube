@@ -17,18 +17,18 @@ import {
   dialectLabel,
   type DialectHarness,
 } from "../../api/tests/fixtures/dialect-harness.js";
-import { createDrizzleCustomFieldDefStore } from "../src/drizzle.js";
+import { createDrizzleMetadataFieldDefStore } from "../src/drizzle.js";
 import {
-  createMemoryCustomFieldDefStore,
-  CustomFieldDuplicateError,
+  createMemoryMetadataFieldDefStore,
+  MetadataFieldDuplicateError,
 } from "../src/store.js";
-import { createCustomFieldsPlugin } from "../src/plugin.js";
-import { declareCustomFieldTable as declareSqlite } from "../src/schema/sqlite.js";
-import { declareCustomFieldTable as declarePostgres } from "../src/schema/postgres.js";
-import { declareCustomFieldTable as declareMysql } from "../src/schema/mysql.js";
+import { createMetadataPlugin } from "../src/plugin.js";
+import { declareMetadataFieldTable as declareSqlite } from "../src/schema/sqlite.js";
+import { declareMetadataFieldTable as declarePostgres } from "../src/schema/postgres.js";
+import { declareMetadataFieldTable as declareMysql } from "../src/schema/mysql.js";
 
 /**
- * Table-ports Phase 2 dialect matrix for custom-fields.
+ * Table-ports Phase 2 dialect matrix for metadata.
  * Tiers, labelled honestly: sqlite live, postgresql live via pglite,
  * d1 live via miniflare (optional scratch drivers, skipped by name
  * when absent), mysql SIMULATED/SQL-generation only (mysql-proxy
@@ -36,9 +36,9 @@ import { declareCustomFieldTable as declareMysql } from "../src/schema/mysql.js"
  */
 const here = dirname(fileURLToPath(import.meta.url));
 const gists = [
-  deriveTableGist("custom-fields", "sqlite", "declareCustomFieldTable", declareSqlite()),
-  deriveTableGist("custom-fields", "postgresql", "declareCustomFieldTable", declarePostgres()),
-  deriveTableGist("custom-fields", "mysql", "declareCustomFieldTable", declareMysql()),
+  deriveTableGist("metadata", "sqlite", "declareMetadataFieldTable", declareSqlite()),
+  deriveTableGist("metadata", "postgresql", "declareMetadataFieldTable", declarePostgres()),
+  deriveTableGist("metadata", "mysql", "declareMetadataFieldTable", declareMysql()),
 ];
 const gistSql = (dialect: string) =>
   gists.filter((g) => g.dialect === dialect).map((g) => g.sql).join("\n");
@@ -55,7 +55,7 @@ describe("custom-field table gists", () => {
       expect(file).toContain("do not edit by hand");
     }
     const partial = readFileSync(
-      resolve(here, "../../../apps/docs/docs/guides/_custom-fields-table-gists.md"),
+      resolve(here, "../../../apps/docs/docs/guides/_metadata-table-gists.md"),
       "utf8"
     );
     expect(partial).toBe(renderTableGistsMarkdown(gists));
@@ -63,7 +63,7 @@ describe("custom-field table gists", () => {
 
   it("unique (collection, name, tenant) + sentinel in every dialect (mysql SIMULATED shape)", () => {
     for (const dialect of ["sqlite", "postgresql", "mysql"]) {
-      expect(gistSql(dialect)).toContain("custom_fields_collection_name_tenant_unique");
+      expect(gistSql(dialect)).toContain("metadata_definitions_collection_name_tenant_unique");
       expect(gistSql(dialect)).toMatch(/UNIQUE INDEX/);
     }
     expect(gistSql("mysql")).not.toMatch(/text\s+PRIMARY KEY/i);
@@ -73,11 +73,11 @@ describe("custom-field table gists", () => {
   });
 
   it("plugin store is explicit: missing store fails at construction", () => {
-    expect(() => createCustomFieldsPlugin({} as any)).toThrow(/store is required/);
+    expect(() => createMetadataPlugin({} as any)).toThrow(/store is required/);
   });
 
   it("memory store enforces the same uniqueness as the unique index", () => {
-    const store = createMemoryCustomFieldDefStore();
+    const store = createMemoryMetadataFieldDefStore();
     const def = {
       id: "cf1",
       collection: "posts",
@@ -88,18 +88,18 @@ describe("custom-field table gists", () => {
     };
     store.create(def);
     // Same (collection, name, tenant), different id: duplicate.
-    expect(() => store.create({ ...def, id: "cf2" })).toThrow(CustomFieldDuplicateError);
+    expect(() => store.create({ ...def, id: "cf2" })).toThrow(MetadataFieldDuplicateError);
     // Same name under another tenant is a different definition.
     store.create({ ...def, id: "cf3", tenantId: "tenant-b" });
     // Unstamped definitions form one bucket.
     store.create({ ...def, id: "cf4", tenantId: undefined });
     expect(() => store.create({ ...def, id: "cf5", tenantId: undefined })).toThrow(
-      CustomFieldDuplicateError
+      MetadataFieldDuplicateError
     );
     // Renaming onto a duplicate via update is rejected too.
     store.create({ ...def, id: "cf6", name: "serial" });
     expect(() => store.update("cf6", { name: "warrantyMonths" }, tenantScope("tenant-a"))).toThrow(
-      CustomFieldDuplicateError
+      MetadataFieldDuplicateError
     );
   });
 });
@@ -121,7 +121,7 @@ for (const dialect of ["sqlite", "postgresql", "d1"] as const) {
       harnesses.push(harness);
       await harness.execSql(gistSql(gistDialect));
       const table = dialect === "postgresql" ? declarePostgres() : declareSqlite();
-      const store = createDrizzleCustomFieldDefStore({ db: harness.db, table });
+      const store = createDrizzleMetadataFieldDefStore({ db: harness.db, table });
 
       await store.create({
         id: "cf1",
@@ -184,7 +184,7 @@ for (const dialect of ["sqlite", "postgresql", "d1"] as const) {
           type: "number",
           tenantId: "tenant-a",
         })
-      ).rejects.toThrow(CustomFieldDuplicateError);
+      ).rejects.toThrow(MetadataFieldDuplicateError);
       // ...including in the unstamped bucket...
       await expect(
         store.create({
@@ -194,7 +194,7 @@ for (const dialect of ["sqlite", "postgresql", "d1"] as const) {
           label: "Clone",
           type: "boolean",
         })
-      ).rejects.toThrow(CustomFieldDuplicateError);
+      ).rejects.toThrow(MetadataFieldDuplicateError);
       // ...while the same name under another tenant is fine.
       await store.create({
         id: "cfB",
@@ -247,7 +247,7 @@ describe("custom-field store — renamed columns via mapping (sqlite live)", () 
       position: integer("position"),
       orgId: text("org_id").notNull().default(""),
     });
-    const store = createDrizzleCustomFieldDefStore({
+    const store = createDrizzleMetadataFieldDefStore({
       db: harness!.db,
       table,
       columns: { name: "fieldName", required: "isRequired", tenantId: "orgId" },
@@ -281,7 +281,7 @@ describe("custom-field store — mysql (SIMULATED, SQL-generation only)", () => 
       }
       return { rows: [{ insertId: 0, affectedRows: 1 }] };
     });
-    const store = createDrizzleCustomFieldDefStore({ db, table: declareMysql() });
+    const store = createDrizzleMetadataFieldDefStore({ db, table: declareMysql() });
     await store.create({
       id: "cf1",
       collection: "posts",
@@ -293,7 +293,7 @@ describe("custom-field store — mysql (SIMULATED, SQL-generation only)", () => 
       required: true,
     });
     const insert = seen.find((s) => s.sql.startsWith("insert"))!;
-    expect(insert.sql).toContain("`custom_fields`");
+    expect(insert.sql).toContain("`metadata_definitions`");
     expect(insert.params).toContain(JSON.stringify(["a", "b"]));
     expect(insert.params).not.toContain(JSON.stringify(JSON.stringify(["a", "b"])));
     // Unstamped tenant written as '' sentinel, never NULL.

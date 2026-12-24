@@ -277,7 +277,7 @@ explicitly.
 
 Several concerns can run on process-local state: the rate-limit store,
 idempotency storage, and the realtime event bus — plus plugin stores
-(automation, custom-fields, email, media, notifications, webhooks,
+(automation, metadata, email, media, notifications, webhooks,
 currency, domains) when you explicitly choose a memory store;
 table-owning plugins require an explicit store, never an implicit
 default. That is correct on one long-lived process and

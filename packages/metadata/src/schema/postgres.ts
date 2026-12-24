@@ -1,12 +1,12 @@
 /**
- * PostgreSQL table factory for runtime custom fields.
+ * PostgreSQL table factory for runtime metadata fields.
  * The single column contract — `schema/postgres.sql` and the docs gist are
  * generated from this factory (scripts/generate-table-gists.mjs).
  */
 
 import { pgTable, text, integer, jsonb, boolean, index, uniqueIndex } from "drizzle-orm/pg-core";
 
-export function declareCustomFieldTable(name = "custom_fields") {
+export function declareMetadataFieldTable(name = "metadata_definitions") {
   return pgTable(name, {
     id: text("id").primaryKey(),
     collection: text("collection").notNull(),
@@ -35,4 +35,4 @@ export function declareCustomFieldTable(name = "custom_fields") {
   ]);
 }
 
-export type CustomFieldTable = ReturnType<typeof declareCustomFieldTable>;
+export type MetadataFieldTable = ReturnType<typeof declareMetadataFieldTable>;

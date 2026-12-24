@@ -219,7 +219,7 @@ The kernel ships no outbox table config — only the sink callback.
 |---|---|---|---|
 | `@honocube/audit` | `api/src/audit`, `api` factory audit routes, `core/src/audit` re-export | `AuditLogStore` | activity/audit trail — the canonical "must not be core" example |
 | `@honocube/webhooks` | `api/src/utils/webhooks.ts`, `api/src/webhooks/`, `core/src/webhooks` re-exports | `WebhookEndpointStore`, `DeliveryStore`, (internal) `OutboxStore` | one webhook system only (dedupe first); named for the user-facing capability — the kernel seam keeps its pattern name `outbox.sink` and the docs say "implements the transactional outbox" |
-| `@honocube/custom-fields` | `api/src/custom-fields`, `core/src/custom-fields` | `CustomFieldDefStore` | runtime field defs |
+| `@honocube/metadata` | `api/src/metadata`, `core/src/metadata` | `MetadataFieldDefStore` | runtime field defs |
 | `@honocube/notifications` | `api/src/notifications`, `core/src/notifications` | `NotificationStore`, `NotificationRuleStore`, `ChannelSender` ports | email/slack/telegram/sms senders are adapters, not built-ins |
 | `@honocube/automation` | `api/src/automation`, `core/src/automation` | `AutomationRuleStore`, `AutomationRunStore` | low-code rules product; stub actions (`webhook_post`, `create_record`) must become real or be removed first (P6) |
 | `@honocube/media` | factory upload paths, `core/src/media/zip-ingest.ts`, app media library | `MediaAssetStore` + `AppStorage` | ZIP via fflate/jszip (P3), not hand-rolled |
@@ -291,7 +291,7 @@ kernel for the same structural reason.
     └────────────────────┬─────────────────────┘
                          │ explicit mount, port-first, generated schema
      @honocube/audit · webhooks · notifications · automation
-     custom-fields · media · import · currency · domains · email
+     metadata · media · import · currency · domains · email
                          │
      Auth = Better Auth (adapter recipe) — not honocube code
                          │

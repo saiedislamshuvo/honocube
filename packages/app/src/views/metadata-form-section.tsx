@@ -1,22 +1,22 @@
 import * as React from "react";
 import { Input, Textarea, Switch } from "@honocube/ui";
-import type { CustomFieldsFormSectionProps } from "@honocube/core";
+import type { MetadataFormSectionProps } from "@honocube/core";
 
-export function CustomFieldsFormSection({
-  customFields = [],
+export function MetadataFormSection({
+  metadata = [],
   values = {},
   onChange,
   errors = {},
   disabled = false,
   className = "",
-}: CustomFieldsFormSectionProps): React.JSX.Element | null {
-  if (customFields.length === 0) {
+}: MetadataFormSectionProps): React.JSX.Element | null {
+  if (metadata.length === 0) {
     return null;
   }
 
   return (
     <div
-      data-testid="custom-fields-form-section"
+      data-testid="metadata-form-section"
       className={`rounded-lg border bg-card p-4 flex flex-col gap-3 ${className}`}
     >
       <div className="border-b pb-2">
@@ -24,12 +24,12 @@ export function CustomFieldsFormSection({
           Custom Attributes
         </h4>
         <p className="text-[11px] text-muted-foreground mt-0.5">
-          User-defined custom fields for this record.
+          User-defined metadata fields for this record.
         </p>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-        {customFields.map((cf) => {
+        {metadata.map((cf) => {
           const val = values[cf.name] !== undefined ? values[cf.name] : (cf.defaultValue ?? "");
           const error = errors[cf.name];
 

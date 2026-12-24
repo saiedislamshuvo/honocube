@@ -236,7 +236,7 @@ is trusted with them. `hidden` fields can never be opted back in.
 ## Plugin tenancy
 
 Plugin packages (webhooks, audit, automation, notifications, email,
-media, custom-fields, domains) isolate their objects by tenant the
+media, metadata, domains) isolate their objects by tenant the
 same way: cross-tenant by-id access answers 404, an unresolved tenant
 answers 403 — never an all-tenants fallback — and server-generated
 ids cannot collide across tenants.
