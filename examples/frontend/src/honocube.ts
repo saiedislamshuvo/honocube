@@ -23,13 +23,24 @@ export const posts = defineCollection({
   // `/posts`, not the `/api/<name>` default.
   endpoint: "/posts",
   // Mirror of the backend `methods` declaration, so the UI never
-  // offers an operation the server did not mount. `aggregate` is
-  // mounted but has no UI here.
+  // offers an operation the server did not mount.
   methods: ["list", "detail", "create", "update", "delete", "aggregate"],
   // Permission mirror: a present config default-hides every method
-  // it does not explicitly grant (aggregate stays hidden). This is
-  // presentation only — the server still authorizes every request.
-  permissions: { list: true, detail: true, create: true, update: true, delete: true },
+  // it does not explicitly grant. Denied presentation is
+  // configurable (`permissionPresentation: "disable" | "show"`,
+  // per method or app-wide); hide is the default. Presentation
+  // only — the server still authorizes every request.
+  permissions: {
+    list: true,
+    detail: true,
+    create: true,
+    update: true,
+    delete: true,
+    aggregate: true,
+  },
+  // Aggregate is mounted and granted, so the table shows a generic
+  // metric summary (no charts in core; those are a plugin concern).
+  aggregate: { metrics: ["count"] },
   // Kernel-managed: stripped from write payloads, read-only in forms.
   systemFields: ["id", "version"],
   versionControl: { field: "version" },

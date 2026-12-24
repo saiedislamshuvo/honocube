@@ -218,6 +218,88 @@ from the usual animate plugin for your Tailwind version
 (`tw-animate-css` for v4, `tailwindcss-animate` for v3). Without
 it overlays still work, they just do not animate.
 
+## Binding: list, form, detail against the real contract
+
+The views bind to the backend contract, not to guesses:
+
+- **List** sends `sort=<field>&order=asc|desc`, `q` for search
+  (the search box only renders when the backend resource configures
+  `search.fields` — derived as `search: false` otherwise), filters
+  only for allowlisted fields, and reads the flat pagination meta
+  (`meta.total/page/limit/totalPages/hasNext`, cursors; a no-total
+  response renders without invented totals).
+- **Workflow** buttons render from the server-computed
+  `allowedActions`, on detail **and** on list rows. The frontend
+  never guesses which transitions a caller may run.
+- **Opt-in operations appear only when mounted.** Trash/restore,
+  aggregate summary, batch delete/transition/update, and import
+  render only when the collection mirror declares those methods;
+  calling an unmounted operation through the binding throws before
+  any request. The headless binding is
+  `createResourceBinding(collection, client)` /
+  `useResourceBinding(collection)` with `list`, `detail`, `create`,
+  `update`, `remove`, `restore`, `transition`, `batchCreate`,
+  `batchUpdate`, `batchDelete`, `batchTransition`, `aggregate`,
+  `importRows`, `auditTrail`, and the metadata operations below.
+- **Runtime metadata fields** (`metadata: true` on the resource)
+  bind automatically: definitions are fetched once, form/detail
+  render them like declared fields (an "Additional fields" section
+  appears under explicit layouts that do not place them), list
+  values arrive in one bulk request per page, and writes nest
+  under `metadata` on the wire. Endpoint bases default to
+  `/metadata` and `/audit-logs` and are configurable per collection
+  (`metadataEndpoint`, `auditEndpoint`).
+- **Audit** activity in the detail side panel and `AuditTrailView`
+  fetches the record's real trail from the audit plugin when not
+  controlled by props. Comments/attachments have no backend
+  contract yet and stay controlled/local.
+
+## Permissions: grants in, presentation out
+
+Permissions are a data layer with a configurable presentation.
+Grants come from an explicit frontend mirror (`permissions: { … }`)
+or are derived from the backend definition plus the host-known
+actor:
+
+```ts
+export const posts = defineCollection({
+  resource: postsResource, // declares roles/permissions per method
+  endpoint: "/posts",
+  actor: { roles: session.roles, permissions: session.permissions },
+});
+```
+
+Derivation mirrors the server check: every present gate
+(`roles`, per-method `permissions`, `authorize`) must pass, a
+method with no covering policy is denied unless the resource is
+`public`, and an `authorize` predicate the frontend cannot
+evaluate derives **denied** unless the host supplies
+`actor.authorize(method)`. Unknown is never granted. Field-level
+rules derive too: `hidden`/read-denied fields do not render,
+write-denied fields are read-only, and explicit frontend field
+config still wins.
+
+Denied operations are **hidden by default**. Customize per
+collection or app-wide when discoverability matters more:
+
+```ts
+defineCollection({
+  // …
+  permissionPresentation: { delete: "disable", aggregate: "show" },
+});
+
+defineApp({
+  // …
+  permissions: { presentation: "disable" }, // app-wide default
+});
+```
+
+`disable` renders the control disabled; `show` renders it enabled
+and lets the server answer (403 surfaces as an error). Unmounted
+opt-in methods are always hidden regardless of presentation.
+Presentation never grants access — the server authorizes every
+request exactly as before.
+
 ## Run the reference
 
 ```bash
