@@ -216,8 +216,9 @@ describe("fail-fast defaults (P0.6)", () => {
       .toThrow(/endpointStore is required/);
     expect(() => createCurrencyPlugin({ scope: "global", runtime: "workers" } as any))
       .toThrow(/HONOCUBE_MEMORY_STORE_CURRENCY_MANAGER/);
+    // Domains store/manager is explicit/required (Phase 3).
     expect(() => createDomainsPlugin({ runtime: "workers" } as any))
-      .toThrow(/HONOCUBE_MEMORY_STORE_DOMAINS_MANAGER/);
+      .toThrow(/store or manager is required/);
   });
 
   it("explicit plugin memory store is allowed under workers with a warning; audit precedent holds", () => {

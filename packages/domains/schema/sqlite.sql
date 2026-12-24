@@ -1,20 +1,20 @@
-CREATE TABLE IF NOT EXISTS tenant_domains (
-  id TEXT PRIMARY KEY,
-  domain TEXT NOT NULL UNIQUE,
-  tenant_id TEXT NOT NULL,
-  type TEXT NOT NULL,
-  status TEXT NOT NULL,
-  is_primary INTEGER NOT NULL DEFAULT false,
-  verification_token TEXT NOT NULL,
-  dns_records TEXT NOT NULL,
-  ssl_status TEXT NOT NULL,
-  verified_at TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  error TEXT
+-- Generated from @honocube/domains/schema/sqlite (declareTenantDomainTable)
+-- by scripts/generate-table-gists.mjs — do not edit by hand.
+-- Copy into your migration; Honocube never creates these tables.
+CREATE TABLE "tenant_domains" (
+  "id" text PRIMARY KEY,
+  "domain" text NOT NULL,
+  "tenant_id" text NOT NULL,
+  "type" text NOT NULL,
+  "status" text NOT NULL,
+  "is_primary" integer NOT NULL DEFAULT false,
+  "verification_token" text NOT NULL,
+  "dns_records" text NOT NULL,
+  "ssl_status" text NOT NULL,
+  "verified_at" text NULL,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL,
+  "error" text NULL
 );
-CREATE INDEX IF NOT EXISTS tenant_domains_tenant_idx ON tenant_domains (tenant_id);
--- Race-safe uniqueness of the normalized domain across all tenants (C1).
--- On a legacy table without the UNIQUE constraint, dedupe duplicate
--- domain rows first or this index creation will fail.
-CREATE UNIQUE INDEX IF NOT EXISTS tenant_domains_domain_unique ON tenant_domains (domain);
+CREATE UNIQUE INDEX "tenant_domains_domain_unique" ON "tenant_domains" ("domain");
+CREATE INDEX "tenant_domains_tenant_idx" ON "tenant_domains" ("tenant_id");

@@ -15,7 +15,13 @@ export interface PersistentDomainManager extends Omit<DomainManager, "registerDo
   hydrate(): Promise<void>;
 }
 
-/** Hydrated registry. Sync host resolution reads this awaited state snapshot. */
+/**
+ * Hydrated registry. Sync host resolution reads this awaited state
+ * snapshot: mappings written by another instance are NOT visible
+ * until `hydrate()` re-reads the store (hydration staleness is the
+ * documented tradeoff for sync resolution). Call `hydrate()` on a
+ * schedule / after external writes, or run a single writer.
+ */
 export async function createPersistentDomainManager(
   options: PersistentDomainManagerOptions,
 ): Promise<PersistentDomainManager> {

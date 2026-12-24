@@ -57,8 +57,11 @@ describe("createDomainsPlugin — manager, honest DNS, routes (Issue #252)", () 
       // Tenant scope resolves from context, never query/body (phase 2).
       getContext: () => ({ tenantId: "t9" }),
       plugins: [
-        createDomainsPlugin({ public: true, rootDomain: "honocube.app",
-          verifyDns: async () => ({ verified: true }),
+        createDomainsPlugin({ public: true,
+          manager: createDomainManager({
+            rootDomain: "honocube.app",
+            verifyDns: async () => ({ verified: true }),
+          }),
           authorize: async () => true,
         }),
       ],
@@ -80,7 +83,7 @@ describe("createDomainsPlugin — manager, honest DNS, routes (Issue #252)", () 
 
     const denyApp = createApp({
       adapter: {} as any,
-      plugins: [createDomainsPlugin({ public: true, authorize: async () => false })],
+      plugins: [createDomainsPlugin({ public: true, authorize: async () => false, manager: createDomainManager() })],
     });
     expect((await denyApp.defineApi({}).request("/domains")).status).toBe(403);
   });

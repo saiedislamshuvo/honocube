@@ -19,17 +19,21 @@ npm install @honocube/domains
 
 ```typescript
 import { createDomainsPlugin } from "@honocube/domains";
+import { createDrizzleTenantDomainStore } from "@honocube/domains/drizzle";
+import { declareTenantDomainTable } from "@honocube/domains/schema/postgres";
 
 const app = createApp({
   adapter,
-  runtime: "node-single",
   // Host-based routing: pass the domains manager as the tenancy port.
   // tenancy: { domains: domainManager, trustProxy: false },
   plugins: [
     createDomainsPlugin({
+      // A store (or manager) is required — no implicit default.
+      // createDomainManager() via `manager` is the explicit
+      // in-memory dev/test choice.
+      store: createDrizzleTenantDomainStore({ db, table: declareTenantDomainTable() }),
+      rootDomain: "honocube.app",
       authorize: (c, ctx) => !!ctx?.user?.isAdmin,
-      // store: createDrizzleTenantDomainStore from
-      // "@honocube/domains/drizzle" for persistence.
     }),
   ],
 });
@@ -40,7 +44,8 @@ const app = createApp({
 - A domain belongs to exactly one tenant: registering an existing (normalized) domain answers 409, and the type (subdomain vs custom) is derived server-side — clients cannot force activation.
 - Custom domains stay `pending` until DNS ownership is proven with the verification token, which is shown only to the owning tenant at creation.
 - Host-based tenant selection still requires authenticated membership; `x-forwarded-host` is honoured only with `trustProxy: true` behind a header-overwriting proxy.
-- Schema DDL: `honocube generate domains` (sqlite), or `declareTenantDomainTable`.
+- Table: copy the per-dialect gist (Drizzle definition + SQL, side by side) from the [feature-tables guide](https://honocube.com/docs/guides/feature-tables) into your schema/migration — Honocube never creates it. The `declareTenantDomainTable` factory from `@honocube/domains/schema/<dialect>` declares the same table in code; an existing table with different property names works via `columns: { tenantId: "orgId" }`. The unique index on the normalized `domain` is the race-safe conflict backstop — dedupe existing rows before adding it.
+- The store port is trusted/operator-level (no tenant scope — host resolution needs the full registry); tenant enforcement lives in the manager and routes. Never expose a store to tenant code. The persistent manager resolves hosts from a hydrated snapshot: other instances' writes appear after `hydrate()`.
 
 Docs: [honocube.com](https://honocube.com) ·
 [`apps/docs`](https://github.com/saiedislamshuvo/honocube/tree/main/apps/docs)

@@ -1,3 +1,8 @@
+/**
+ * SQLite / Cloudflare D1 table factory for tenant domain mappings.
+ * The single column contract — `schema/sqlite.sql` and the docs gist
+ * are generated from this factory (scripts/generate-table-gists.mjs).
+ */
 import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export function declareTenantDomainTable(name = "tenant_domains") {
@@ -24,3 +29,5 @@ export function declareTenantDomainTable(name = "tenant_domains") {
     index(`${name}_tenant_idx`).on(table.tenantId),
   ]);
 }
+
+export type TenantDomainTable = ReturnType<typeof declareTenantDomainTable>;
