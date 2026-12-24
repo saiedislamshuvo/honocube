@@ -27,10 +27,10 @@ CREATE TABLE "honocube_idempotency" (
   "key" text PRIMARY KEY,
   "fingerprint" text NOT NULL,
   "status" text NOT NULL,
-  "claim_token" text,
-  "response_status" integer,
-  "response_headers" text,
-  "response_body" text,
+  "claim_token" text NULL,
+  "response_status" integer NULL,
+  "response_headers" text NULL,
+  "response_body" text NULL,
   "created_at" integer NOT NULL,
   "expires_at" integer NOT NULL
 );
@@ -62,10 +62,10 @@ CREATE TABLE "honocube_idempotency" (
   "key" text PRIMARY KEY,
   "fingerprint" text NOT NULL,
   "status" text NOT NULL,
-  "claim_token" text,
-  "response_status" integer,
-  "response_headers" text,
-  "response_body" text,
+  "claim_token" text NULL,
+  "response_status" integer NULL,
+  "response_headers" text NULL,
+  "response_body" text NULL,
   "created_at" bigint NOT NULL,
   "expires_at" bigint NOT NULL
 );
@@ -97,10 +97,10 @@ CREATE TABLE `honocube_idempotency` (
   `key` varchar(191) PRIMARY KEY,
   `fingerprint` varchar(191) NOT NULL,
   `status` varchar(32) NOT NULL,
-  `claim_token` varchar(191),
-  `response_status` int,
-  `response_headers` mediumtext,
-  `response_body` mediumtext,
+  `claim_token` varchar(191) NULL,
+  `response_status` int NULL,
+  `response_headers` mediumtext NULL,
+  `response_body` mediumtext NULL,
   `created_at` bigint NOT NULL,
   `expires_at` bigint NOT NULL
 );

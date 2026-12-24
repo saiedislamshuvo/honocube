@@ -322,6 +322,11 @@ export function deriveTableGist(
       line += " PRIMARY KEY";
     } else if (column.notNull) {
       line += " NOT NULL";
+    } else {
+      // Explicit NULL: MySQL otherwise gives the first TIMESTAMP
+      // column implicit DEFAULT CURRENT_TIMESTAMP semantics the
+      // factory never declared.
+      line += " NULL";
     }
     if (column.hasDefault) line += ` DEFAULT ${defaultLiteral(column.default)}`;
     return line;
