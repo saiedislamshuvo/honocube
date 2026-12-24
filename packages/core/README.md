@@ -21,7 +21,7 @@ Contains **ZERO** UI rendering components, styling tokens, or Tailwind/Radix dep
 
 - **Collection & App Definitions**: `defineCollection`, `defineApp`
 - **API Client & Networking**: `createApiClient`, `ApiClientError`
-- **React Query Hooks**: `AppProvider`, `useApp`, `useCollectionQuery`, `useCollectionMutation`, `useApiClient`
+- **React Query Hooks**: `AppProvider` (sets up the TanStack QueryClient: explicit `queryClient` prop wins, an ancestor `QueryClientProvider` is reused, otherwise a default is created), `useApp`, `useCollectionQuery`, `useCollectionMutation`, `useApiClient`
 - **Headless Table Engine**: `useCollectionList`, `generateColumnsFromCollection`, `url-sync`
 - **Headless Form Engine**: `useCollectionForm`, `useChildCollection`, `createChildCollectionHelper`, `evaluateComputedFields`, `evaluateFieldCapability`, `validateRecord`, `validateField`, `getDefaultFormValues`
 - **Workflow State Machine Engine**: `useCollectionWorkflow`, `getCurrentWorkflowState`, `getStateMetadata`, `isRecordLocked`, `getAvailableTransitions`

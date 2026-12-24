@@ -1,0 +1,20 @@
+/*
+ * Styling: Honocube ships design tokens, your app owns Tailwind.
+ *
+ * This monorepo example intentionally has no Tailwind dependency
+ * (adding one would churn the workspace lockfile for every
+ * consumer), so as-is it renders functional but unstyled. To style
+ * it — in your own copy — install Tailwind v4 and add its Vite
+ * plugin, then uncomment the first import:
+ *
+ *   npm install tailwindcss @tailwindcss/vite
+ *   // vite.config.ts: import tailwindcss from "@tailwindcss/vite";
+ *   //                 plugins: [tailwindcss()]
+ *
+ * Tailwind v3 hosts use the content/theme config from the frontend
+ * getting-started guide instead. Either way the tokens below are
+ * the contract; override any of them after the import to re-theme.
+ */
+
+/* @import "tailwindcss"; */
+@import "@honocube/app/styles.css";

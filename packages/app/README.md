@@ -22,10 +22,27 @@ npm install @honocube/app
 
 ## Usage
 
-```typescript
-import { TableView, FormView } from "@honocube/app";
+```tsx
+import { AppProvider, ThemeProvider, WorkspacePage, WorkspaceShell } from "@honocube/app";
 // Headless entry (no views): "@honocube/app/headless"
 ```
+
+`AppProvider` sets up the TanStack QueryClient for you (explicit
+`queryClient` prop wins, an ancestor `QueryClientProvider` is
+reused, otherwise a default is created). Styling: import the
+shipped design tokens once from your entry CSS — Tailwind is your
+app's dependency, at your version; no `@honocube/*` package
+depends on it:
+
+```css
+@import "tailwindcss"; /* Tailwind v4 hosts */
+@import "@honocube/app/styles.css";
+```
+
+Runnable reference: `examples/frontend` in the monorepo. Guide:
+`apps/docs/docs/guides/frontend-getting-started.md` (frontend
+config separate from the backend definition, optional resource
+import, Tailwind v3 config).
 
 ## Notes
 

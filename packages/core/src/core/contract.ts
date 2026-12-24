@@ -38,10 +38,14 @@ export const OPT_IN_METHODS: readonly ResourceMethod[] = [
   "sync-downstream",
 ];
 
+// `workflow` is narrowed to the one fact these helpers read: the full
+// WorkflowConfig<TRecord> is invariant in the record type, so picking
+// it from Collection<any> would reject every concretely-typed
+// collection at the writePayload/systemFieldsOf call site.
 type CollectionLike = Pick<
   Collection<any>,
-  "name" | "endpoint" | "methods" | "permissions" | "metadata" | "systemFields" | "tenantField" | "workflow" | "fields" | "identifier" | "versionControl"
->;
+  "name" | "endpoint" | "methods" | "permissions" | "metadata" | "systemFields" | "tenantField" | "fields" | "identifier" | "versionControl"
+> & { workflow?: { field?: string } };
 
 /**
  * The one endpoint rule: an explicit endpoint wins (resources live in

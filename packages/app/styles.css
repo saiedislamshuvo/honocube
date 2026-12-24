@@ -1,0 +1,24 @@
+/*
+ * @honocube/app — shipped stylesheet entry.
+ *
+ * Re-exports the design tokens + base from @honocube/ui and points
+ * Tailwind v4's scanner at this package's built output (the ui
+ * stylesheet does the same for its own dist). Import once from your
+ * entry CSS, after Tailwind itself:
+ *
+ *   @import "tailwindcss";                 (Tailwind v4 hosts)
+ *   @import "@honocube/app/styles.css";
+ *
+ * Tailwind is your app's dependency, at your version — no
+ * @honocube package depends on it. Tailwind v3 hosts: see the
+ * content/theme snippet in the frontend getting-started guide.
+ * If utilities from inside the packages are ever missing in a v4
+ * build, add explicit sources in your entry CSS:
+ *
+ *   @source "../node_modules/@honocube/app/dist";
+ *   @source "../node_modules/@honocube/ui/dist";
+ */
+
+@import "@honocube/ui/styles.css";
+
+@source "./dist/**/*.js";

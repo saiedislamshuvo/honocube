@@ -1,10 +1,12 @@
 # Honocube examples
 
-Deployable, API-only starters (no frontend). Each is a complete
-`posts` resource behind an API-key gate — no `public: true`
-anywhere — with guarded OpenAPI docs, idempotency, migrations and
-tests. Copy one into your own project and replace `posts` with
-your resources.
+Deployable API starters plus a runnable frontend reference. Each
+API starter is a complete `posts` resource behind an API-key gate
+— no `public: true` anywhere — with guarded OpenAPI docs,
+idempotency, migrations and tests. Copy one into your own project
+and replace `posts` with your resources. The frontend example is
+reference wiring against that same `posts` resource, not a
+turnkey app.
 
 > **Unreleased main:** this page describes current `main`, not yet
 > published. npm `latest` for `@honocube/api` is **2.0.2**; the other
@@ -16,6 +18,7 @@ your resources.
 | :--- | :--- | :--- | :--- |
 | [`api-workers/`](./api-workers) | Cloudflare Workers | D1 | [Deploy on Cloudflare Workers + D1](../apps/docs/docs/guides/deploy-cloudflare-workers-d1.md) |
 | [`api-node/`](./api-node) | Node (VPS) | SQLite/libSQL file (PostgreSQL/MySQL swap documented) | [Deploy on a VPS with Node](../apps/docs/docs/guides/deploy-vps-node.md) |
+| [`frontend/`](./frontend) | Vite + React (reference) | — (talks to `api-node`) | [Frontend getting started](../apps/docs/docs/guides/frontend-getting-started.md) |
 
 Shared shape:
 
@@ -36,9 +39,10 @@ examples deploy safely as-is. For per-user identity, replace the
 middleware/`getContext` with your session or JWT resolution
 (`AppConfig.auth`) and tighten `authorize` per resource/action.
 
-Dependency note: `wrangler` and `@hono/node-server` are
-intentionally **not** dependencies of these examples in this
+Dependency note: `wrangler`, `@hono/node-server`, and Tailwind
+are intentionally **not** dependencies of these examples in this
 monorepo (they would churn the workspace lockfile for tooling the
 tests don't need). Each example README names the one install
 command for your own project; example code typechecks and tests
-pass without them.
+pass without them. The frontend example therefore renders
+functional but unstyled until you add Tailwind in your copy.
