@@ -253,10 +253,13 @@ config) stays an ordinary business field.
 ## Plugin tenancy
 
 Plugin packages (webhooks, audit, automation, notifications, email,
-media, metadata, domains) isolate their objects by tenant the
+media, metadata values, domains) isolate their objects by tenant the
 same way: cross-tenant by-id access answers 404, an unresolved tenant
 answers 403 — never an all-tenants fallback — and server-generated
-ids cannot collide across tenants.
+ids cannot collide across tenants. Metadata field *definitions* are
+the deliberate exception alongside jobs and currency: registered
+once, the same for all tenants (gate definition writes in the
+plugin `authorize` hook); only metadata *values* are tenant-scoped.
 
 Single-tenant deployments opt out explicitly, per plugin:
 

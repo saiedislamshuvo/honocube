@@ -4,11 +4,11 @@ title: Metadata
 
 # Metadata
 
-`@honocube/metadata` gives a resource typed, tenant-scoped extra
-fields without changing the resource's own table: a developer enables
-it per resource, field definitions describe the shape, and each
-record's values live in that resource's own `<resource>_metadatas`
-table. It is the one thing formerly called "custom fields" — see the
+`@honocube/metadata` gives a resource typed extra fields without
+changing the resource's own table: a developer enables it per
+resource, shared field definitions describe the shape (the same for
+all tenants), and each record's tenant-scoped values live in that
+resource's own `<resource>_metadatas` table. It is the one thing formerly called "custom fields" — see the
 [migration note](#migration-from-custom-fields).
 
 Rules that shape the design:
@@ -23,11 +23,15 @@ Rules that shape the design:
   the [feature-tables guide](./feature-tables.md) into your schema
   and run your migration. Honocube never creates a table (no runtime
   DDL).
-- **Definitions in code or via routes, same for all tenants.**
-  Definition and value rows are tenant-scoped and fail closed: an
-  unresolved tenant is a 403, another tenant's definition or values
-  read as absent. Auth stays whatever you already run (Better Auth
-  or any `AuthPort`); the plugin only takes an `authorize` hook.
+- **Definitions are shared; values are tenant-scoped.**
+  Definitions are registered in code or via routes, the same for
+  all tenants — there is no per-tenant definition and no tenant
+  column on `metadata_definitions`. Values fail closed per tenant:
+  an unresolved tenant is a 403 on the routes, another tenant's
+  values read as absent. Because definition writes change the shape
+  for everyone, gate them in the `authorize` hook (the authorize
+  context carries the route action: `read` vs `write`). Auth stays
+  whatever you already run (Better Auth or any `AuthPort`).
 - **Values are not core reporting data.** They are one JSON object
   per record, validated at write time. If a value needs filtering,
   joining, aggregating, or reporting, put it in a real column on the
@@ -95,8 +99,9 @@ installed.
 ## Definitions
 
 A definition is `{ id, resource, name, label, type, options?,
-defaultValue?, placeholder?, description?, required?, position?,
-tenantId? }` with `type` one of `text`, `number`, `date`, `boolean`,
+defaultValue?, placeholder?, description?, required?, position? }`
+(no `tenantId` — definitions are shared) with `type` one of
+`text`, `number`, `date`, `boolean`,
 `select`, `textarea`. Definitions are validated before storage: name
 must be an identifier, `select` requires unique non-empty `options`,
 and a `defaultValue` must satisfy its own type. Seed them in code
@@ -108,7 +113,8 @@ import { createMetadataService } from "@honocube/metadata";
 import { tenantScope } from "@honocube/contracts";
 
 const metadata = createMetadataService({ definitions, values });
-await metadata.defineField(tenantScope(tenantId), {
+// Definitions take no tenant scope — they are shared.
+await metadata.defineField({
   id: "warranty-months",
   resource: "purchase_orders",
   name: "warrantyMonths",
@@ -130,13 +136,15 @@ const { values } = await metadata.getValues(
 
 All routes run the plugin `authorize` hook (fail-closed: no hook and
 no explicit `public: true` means 403) and resolve the tenant from
-request context — never from the body or query.
+request context — never from the body or query. Definition routes
+serve the shared definitions to every resolved tenant; value routes
+are tenant-scoped.
 
 | Route | What |
 |---|---|
 | `GET /metadata/definitions?resource=` | List definitions |
 | `POST /metadata/definitions` | Create a definition (422 on invalid) |
-| `GET /metadata/definitions/:id` | One definition (404 cross-tenant) |
+| `GET /metadata/definitions/:id` | One shared definition |
 | `PUT /metadata/definitions/:id` | Update a definition |
 | `DELETE /metadata/definitions/:id` | Delete a definition |
 | `POST /metadata/validate` | Preview `{ resource, values }` validation |
@@ -209,10 +217,58 @@ const values = createDrizzleMetadataValueStore({
 ```
 
 The same `columns`/`transforms` mapping works on the definition
-store (`name`, `required`, `tenantId`, ...). JSON fields shape by the
-declared column (native `jsonb`/`json`, JSON text otherwise);
-`defaultValue` is JSON-encoded so its type round-trips. Unstamped
-rows use the `''` tenant sentinel so the unique indexes cover them.
+store (`name`, `required`, ... — no `tenantId`; definitions are
+shared). JSON fields shape by the declared column (native
+`jsonb`/`json`, JSON text otherwise); `defaultValue` is
+JSON-encoded so its type round-trips. Unstamped values rows use
+the `''` tenant sentinel so the unique index covers them.
+
+## Migration: per-tenant definitions → shared definitions
+
+Earlier unreleased builds scoped definitions by tenant
+(`tenant_id` on `metadata_definitions`, unique on
+`(resource, name, tenant_id)`). Definitions are now shared, so
+migrate before upgrading:
+
+1. **Dedupe.** If several tenants defined the same
+   `(resource, name)`, pick the canonical row (label, type, options,
+   required, default) and delete the others. Values stored under a
+   definition you drop keep their JSON keys; reads only surface
+   defined fields, and the next write validates against the shared
+   shape.
+2. **Replace the indexes and drop the column.** The gist now has
+   `metadata_definitions_resource_idx` on `(resource)` and unique
+   `metadata_definitions_resource_name_unique` on `(resource, name)`,
+   and no `tenant_id` column. For example (SQLite/PostgreSQL;
+   adapt names to yours):
+
+   ```sql
+   DROP INDEX metadata_definitions_resource_name_tenant_unique;
+   DROP INDEX metadata_definitions_resource_tenant_idx;
+   CREATE UNIQUE INDEX metadata_definitions_resource_name_unique
+     ON metadata_definitions (resource, name);
+   CREATE INDEX metadata_definitions_resource_idx
+     ON metadata_definitions (resource);
+   ALTER TABLE metadata_definitions DROP COLUMN tenant_id;
+   ```
+
+   MySQL (simulated/SQL-generation in this repo — verify against
+   your server): `ALTER TABLE metadata_definitions DROP INDEX
+   metadata_definitions_resource_name_tenant_unique, DROP INDEX
+   metadata_definitions_resource_tenant_idx, ADD UNIQUE INDEX
+   metadata_definitions_resource_name_unique (resource, name), ADD
+   INDEX metadata_definitions_resource_idx (resource), DROP COLUMN
+   tenant_id;`
+3. **Code.** Remove `tenantId` from seed/route definition bodies
+   (it is ignored if still sent) and drop the tenant-scope argument
+   from definition service/store calls:
+   `defineField(def)`, `listDefinitions(resource?)`,
+   `getDefinition(id)`, `updateDefinition(id, updates)`,
+   `deleteDefinition(id)`, `validate(resource, values)`. Value calls
+   keep their explicit tenant scope unchanged. A legacy definitions
+   table that still has a defaulted `tenant_id` column keeps working
+   unmapped until you run step 2 — but per-tenant duplicate rows
+   would both apply, so dedupe first.
 
 ## Migration from custom-fields
 

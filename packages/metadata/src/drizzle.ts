@@ -9,7 +9,8 @@
  * `columns` mapping; differing storage shapes via `transforms`.
  * Honocube never creates the tables.
  *
- * Definitions: one shared table. Values: one store per resource,
+ * Definitions: one shared table, same for all tenants (no tenant
+ * column). Values: one store per resource, tenant-scoped,
  * bound to that resource's own `<resource>_metadatas` table — the
  * table is the resource scope, so there is no resource column.
  *
@@ -19,11 +20,14 @@
  * (number 5, string "5", boolean, object); `required` is a boolean
  * except plain-integer columns. Reads tolerate legacy rows.
  *
- * Uniqueness: one definition per (resource, name, tenant) and one
- * values row per (record, tenant), enforced by the shipped unique
- * indexes. Unstamped rows use the `''` tenant sentinel (the column
- * is NOT NULL) so the unique indexes cover them too; they read back
- * as `tenantId: undefined`.
+ * Uniqueness: one definition per (resource, name) and one values
+ * row per (record, tenant), enforced by the shipped unique indexes.
+ * Unstamped values rows use the `''` tenant sentinel (the column is
+ * NOT NULL) so the unique index covers them too; they read back as
+ * `tenantId: undefined`. A legacy definitions table that still has
+ * a `tenant_id` column keeps working if the column has a default —
+ * it is simply not mapped; drop it in your migration (see the
+ * metadata guide).
  */
 
 import { eq, and, or, isNull } from "drizzle-orm";
@@ -37,8 +41,6 @@ import type {
 import {
   tenantScopeMatches,
   tenantScopeCondition,
-  assertTenantCreateAllowed,
-  assertTenantImmutable,
   createColumnMapper,
   shapeJsonForColumn,
   parseJsonColumn,
@@ -52,12 +54,12 @@ import { assertNoDuplicateDefinition } from "./store.js";
 export type MetadataDefinitionField =
   | "id" | "resource" | "name" | "label" | "type" | "options"
   | "defaultValue" | "placeholder" | "description" | "required"
-  | "position" | "tenantId";
+  | "position";
 
 export const METADATA_DEFINITION_FIELDS: readonly MetadataDefinitionField[] = [
   "id", "resource", "name", "label", "type", "options",
   "defaultValue", "placeholder", "description", "required",
-  "position", "tenantId",
+  "position",
 ];
 
 export type DrizzleMetadataDefinitionStoreOptions<TDb = any, TTable = any> =
@@ -75,12 +77,6 @@ export function createDrizzleMetadataDefinitionStore<TDb = any, TTable = any>(
     owner: "metadata definition store",
   });
   const col = (field: MetadataDefinitionField) => mapper.column(field) as any;
-  const tenantCond = (scope: PluginTenantScope) =>
-    tenantScopeCondition(scope, col("tenantId"), { eq, or, isNull });
-  const andAll = (conds: any[]) => {
-    const present = conds.filter(Boolean);
-    return present.length === 0 ? undefined : present.length === 1 ? present[0] : and(...present);
-  };
 
   const toValues = (d: MetadataFieldDefinition) =>
     mapper.toDbValues({
@@ -100,13 +96,10 @@ export function createDrizzleMetadataDefinitionStore<TDb = any, TTable = any>(
       description: d.description ?? null,
       required: shapeBooleanForColumn(col("required"), d.required ?? null),
       position: d.position ?? null,
-      // '' sentinel for unstamped definitions (NOT NULL column).
-      tenantId: d.tenantId ?? "",
     });
 
   const fromRow = (row: any): MetadataFieldDefinition => {
     const r = mapper.fromDbRow(row);
-    const tenantId = r.tenantId as string | null;
     return {
       id: r.id as string,
       resource: r.resource as string,
@@ -119,7 +112,6 @@ export function createDrizzleMetadataDefinitionStore<TDb = any, TTable = any>(
       description: (r.description as string | null) ?? undefined,
       required: parseBooleanColumn(r.required),
       position: (r.position as number | null) ?? undefined,
-      tenantId: tenantId ? tenantId : undefined,
     };
   };
 
@@ -149,64 +141,48 @@ export function createDrizzleMetadataDefinitionStore<TDb = any, TTable = any>(
         db: typeof tx?.getDb === "function" ? tx.getDb() : tx,
       });
     },
-    async list(scope, resource) {
-      // Resource equality in SQL (perf B); JS filters stay as backstop.
-      const conds: any[] = [tenantCond(scope)];
-      if (resource) conds.push(eq(col("resource"), resource));
+    async list(resource) {
+      // Resource equality in SQL; JS filter stays as backstop.
       let query = db.select().from(table).$dynamic();
-      const cond = andAll(conds);
-      if (cond) query = query.where(cond);
+      if (resource) query = query.where(eq(col("resource"), resource));
       const rows = await query;
-      let items = rows.map(fromRow).filter((d: MetadataFieldDefinition) =>
-        tenantScopeMatches(scope, d.tenantId)
-      );
+      let items = rows.map(fromRow);
       if (resource) items = items.filter((d: MetadataFieldDefinition) => d.resource === resource);
       items.sort((a: MetadataFieldDefinition, b: MetadataFieldDefinition) => (a.position ?? 0) - (b.position ?? 0));
       return items;
     },
-    async get(id, scope) {
-      const rows = await db
-        .select()
-        .from(table)
-        .where(andAll([eq(col("id"), id), tenantCond(scope)]))
-        .limit(1);
-      const item = rows.length > 0 ? fromRow(rows[0]) : undefined;
-      return item && tenantScopeMatches(scope, item.tenantId) ? item : undefined;
+    async get(id) {
+      return getRaw(id);
     },
-    async create(definition, scope) {
+    async create(definition) {
+      const { tenantId: _legacyTenant, ...rest } = definition as any;
       const item: MetadataFieldDefinition = {
-        ...definition,
+        ...rest,
         id: definition.id || `md_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       };
       const existing = await getRaw(item.id);
-      assertTenantCreateAllowed(existing?.tenantId, Boolean(existing), item.tenantId, scope);
       await assertNoDuplicate(item);
       if (existing) await db.update(table).set(toValues(item)).where(eq(col("id"), item.id));
       else await db.insert(table).values(toValues(item));
       return item;
     },
-    async update(id, updates, scope) {
+    async update(id, updates) {
       const existing = await getRaw(id);
-      if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return undefined;
-      assertTenantImmutable(existing.tenantId, updates.tenantId);
-      const updated = { ...existing, ...updates, id, tenantId: existing.tenantId };
+      if (!existing) return undefined;
+      const { tenantId: _legacyTenant, ...rest } = updates as any;
+      const updated = { ...existing, ...rest, id };
       await assertNoDuplicate(updated);
-      await db
-        .update(table)
-        .set(toValues(updated))
-        .where(andAll([eq(col("id"), id), tenantCond(scope)]));
+      await db.update(table).set(toValues(updated)).where(eq(col("id"), id));
       return updated;
     },
-    async delete(id, scope) {
+    async delete(id) {
       const existing = await getRaw(id);
-      if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return false;
-      await db.delete(table).where(andAll([eq(col("id"), id), tenantCond(scope)]));
+      if (!existing) return false;
+      await db.delete(table).where(eq(col("id"), id));
       return true;
     },
-    async clear(scope) {
-      const cond = tenantCond(scope);
-      if (cond) await db.delete(table).where(cond);
-      else if (scope.mode === "system") await db.delete(table);
+    async clear() {
+      await db.delete(table);
     },
   };
 }

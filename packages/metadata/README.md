@@ -62,7 +62,8 @@ Two developer-owned tables (copy the per-dialect gist from the
 into your migration — Honocube never creates them):
 
 - `metadata_definitions` — typed field definitions scoped by
-  resource + tenant, one per `(resource, name, tenant)`.
+  resource only, one per `(resource, name)`, shared by all tenants
+  (no tenant column).
 - `<resource>_metadatas` (you name it, e.g.
   `purchase_order_metadatas`) — one row per `(record, tenant)`
   holding a JSON `values` object. One JSON row per record, not EAV:
@@ -74,10 +75,11 @@ into your migration — Honocube never creates them):
 
 ## Notes
 
-- Definitions and values are tenant-scoped and fail closed;
-  single-tenant deployments opt in with `tenancy: { mode: "single" }`.
-  Unstamped rows use the `''` tenant sentinel so unique indexes cover
-  them.
+- Definitions are shared (same for all tenants; gate definition
+  writes in `authorize`); values are tenant-scoped and fail closed.
+  Single-tenant deployments opt in with `tenancy: { mode: "single" }`.
+  Unstamped values rows use the `''` tenant sentinel so the unique
+  index covers them.
 - Routes: `/metadata/definitions*`, `/metadata/validate`,
   `/metadata/:resource/:recordId` (GET/PUT/PATCH/DELETE values).
   A `metadata` object in a `metadata: true` resource's

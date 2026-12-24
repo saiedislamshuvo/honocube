@@ -24,21 +24,13 @@ export function declareMetadataDefinitionTable(name = "metadata_definitions") {
     description: text("description"),
     required: integer("required", { mode: "boolean" }),
     position: integer("position"),
-    // NOT NULL with '' sentinel for unstamped (legacy/global)
-    // definitions, so the unique index below also covers them —
-    // NULL tenants would be distinct under a unique index.
-    tenantId: text("tenant_id").notNull().default(""),
   }, (table) => [
-    // Definition list: resource + tenant scope (perf B). The
-    // resource prefix also serves resource-only lookups.
-    index(`${name}_resource_tenant_idx`).on(table.resource, table.tenantId),
-    // One definition per (resource, name, tenant): duplicates would
-    // both apply to write validation.
-    uniqueIndex(`${name}_resource_name_tenant_unique`).on(
-      table.resource,
-      table.name,
-      table.tenantId
-    ),
+    // Definition list by resource. Definitions are shared across
+    // tenants — there is deliberately no tenant column here.
+    index(`${name}_resource_idx`).on(table.resource),
+    // One definition per (resource, name), shared by all tenants:
+    // duplicates would both apply to write validation.
+    uniqueIndex(`${name}_resource_name_unique`).on(table.resource, table.name),
   ]);
 }
 

@@ -14,11 +14,10 @@ CREATE TABLE `metadata_definitions` (
   `placeholder` varchar(255) NULL,
   `description` text NULL,
   `required` boolean NULL,
-  `position` int NULL,
-  `tenant_id` varchar(64) NOT NULL DEFAULT ''
+  `position` int NULL
 );
-CREATE INDEX `metadata_definitions_resource_tenant_idx` ON `metadata_definitions` (`resource`, `tenant_id`);
-CREATE UNIQUE INDEX `metadata_definitions_resource_name_tenant_unique` ON `metadata_definitions` (`resource`, `name`, `tenant_id`);
+CREATE INDEX `metadata_definitions_resource_idx` ON `metadata_definitions` (`resource`);
+CREATE UNIQUE INDEX `metadata_definitions_resource_name_unique` ON `metadata_definitions` (`resource`, `name`);
 CREATE TABLE `purchase_order_metadatas` (
   `id` varchar(64) PRIMARY KEY,
   `record_id` varchar(191) NOT NULL,

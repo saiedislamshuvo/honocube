@@ -78,6 +78,15 @@ keeps installing as one train.
   standalone `createMetadataService` for code registration.
   Tenant-scoped values, fail-closed throughout; UI unbound; auth
   untouched.
+- **Definitions are shared, values tenant-scoped (P1).**
+  `metadata_definitions` drops its `tenant_id` column (unique
+  `(resource, name)`; one definition shape for all tenants, seeded
+  in code or managed via routes gated by `authorize`), while
+  `<resource>_metadatas` values stay tenant-scoped and fail closed.
+  Definition service/store calls lose their tenant-scope argument;
+  a legacy `tenantId` in a definition body is ignored. Migration
+  (dedupe per-tenant definitions, replace indexes, drop the
+  column) is documented in the metadata guide.
 - **Payload metadata persists on write (P1).** A `metadata` object in
   a `metadata: true` resource's create/update payload (batch and
   import included) is validated and persisted through the explicit

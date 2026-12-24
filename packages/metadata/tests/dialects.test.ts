@@ -2,7 +2,7 @@ import { describe, it, expect, afterAll } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SYSTEM_TENANT_SCOPE, tenantScope, singleTenantScope } from "@honocube/contracts";
+import { tenantScope } from "@honocube/contracts";
 import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
 import { drizzle as drizzleMysqlProxy } from "drizzle-orm/mysql-proxy";
 // Shared Phase 0 foundation: gist derivation + dialect harness live
@@ -77,9 +77,10 @@ describe("metadata table gists", () => {
     expect(partial).toBe(renderTableGistsMarkdown(gists));
   });
 
-  it("unique (resource, name, tenant) + (record, tenant) in every dialect (mysql SIMULATED shape)", () => {
+  it("unique (resource, name) shared definitions + (record, tenant) values in every dialect (mysql SIMULATED shape)", () => {
     for (const dialect of ["sqlite", "postgresql", "mysql"]) {
-      expect(gistSql(dialect)).toContain("metadata_definitions_resource_name_tenant_unique");
+      expect(gistSql(dialect)).toContain("metadata_definitions_resource_name_unique");
+      expect(gistSql(dialect)).toContain("metadata_definitions_resource_idx");
       expect(gistSql(dialect)).toContain("purchase_order_metadatas_record_tenant_unique");
       expect(gistSql(dialect)).toMatch(/UNIQUE INDEX/);
     }
@@ -107,20 +108,19 @@ describe("metadata table gists", () => {
       name: "warrantyMonths",
       label: "Warranty",
       type: "number" as const,
-      tenantId: "tenant-a",
     };
     store.create(def);
+    // Shared across tenants: same (resource, name) is a duplicate
+    // regardless of any legacy tenantId a caller still passes.
     expect(() => store.create({ ...def, id: "md2" })).toThrow(
       MetadataDefinitionDuplicateError
     );
-    store.create({ ...def, id: "md3", tenantId: "tenant-b" });
-    store.create({ ...def, id: "md4", tenantId: undefined });
-    expect(() => store.create({ ...def, id: "md5", tenantId: undefined })).toThrow(
-      MetadataDefinitionDuplicateError
-    );
+    expect(() =>
+      store.create({ ...def, id: "md3", tenantId: "tenant-b" } as any)
+    ).toThrow(MetadataDefinitionDuplicateError);
     store.create({ ...def, id: "md6", name: "serial" });
     expect(() =>
-      store.update("md6", { name: "warrantyMonths" }, tenantScope("tenant-a"))
+      store.update("md6", { name: "warrantyMonths" })
     ).toThrow(MetadataDefinitionDuplicateError);
   });
 });
@@ -133,7 +133,7 @@ afterAll(async () => {
 for (const dialect of ["sqlite", "postgresql", "d1"] as const) {
   const gistDialect = dialect === "d1" ? "sqlite" : dialect;
   describe(`metadata stores — ${dialectLabel(dialect)}`, () => {
-    it("executes gist SQL; typed round-trip, uniqueness, tenant scope, values upsert", { timeout: 60_000 }, async (ctx) => {
+    it("executes gist SQL; typed round-trip, shared definitions, tenant-scoped values upsert", { timeout: 60_000 }, async (ctx) => {
       const harness = await setupDialect(dialect);
       if (!harness) {
         ctx.skip(`${dialectLabel(dialect)} driver not installed (scratch-only dependency)`);
@@ -166,7 +166,6 @@ for (const dialect of ["sqlite", "postgresql", "d1"] as const) {
         defaultValue: 12,
         required: true,
         position: 1,
-        tenantId: "tenant-a",
       });
       await definitions.create({
         id: "md2",
@@ -178,7 +177,6 @@ for (const dialect of ["sqlite", "postgresql", "d1"] as const) {
         defaultValue: "5",
         required: false,
         position: 2,
-        tenantId: "tenant-a",
       });
       await definitions.create({
         id: "md3",
@@ -189,20 +187,18 @@ for (const dialect of ["sqlite", "postgresql", "d1"] as const) {
         defaultValue: true,
       });
 
-      const md1 = await definitions.get("md1", tenantScope("tenant-a"));
+      const md1 = await definitions.get("md1");
       expect(md1?.defaultValue).toBe(12);
       expect(md1?.required).toBe(true);
-      const md2 = await definitions.get("md2", tenantScope("tenant-a"));
+      const md2 = await definitions.get("md2");
       expect(md2?.defaultValue).toBe("5");
       expect(md2?.options).toEqual(["a", "b"]);
       expect(md2?.required).toBe(false);
-      const md3 = await definitions.get("md3", SYSTEM_TENANT_SCOPE);
+      const md3 = await definitions.get("md3");
       expect(md3?.defaultValue).toBe(true);
-      expect(md3?.tenantId).toBeUndefined();
-      expect(await definitions.get("md3", singleTenantScope())).toBeDefined();
-      expect(await definitions.get("md3", tenantScope("tenant-a"))).toBeUndefined();
-      expect(await definitions.get("md1", tenantScope("tenant-b"))).toBeUndefined();
-      expect(await definitions.list(tenantScope("tenant-a"), "purchase_orders")).toHaveLength(2);
+      expect((md3 as any)?.tenantId).toBeUndefined();
+      // Shared: one list for every tenant.
+      expect(await definitions.list("purchase_orders")).toHaveLength(3);
 
       await expect(
         definitions.create({
@@ -211,7 +207,6 @@ for (const dialect of ["sqlite", "postgresql", "d1"] as const) {
           name: "warrantyMonths",
           label: "Clone",
           type: "number",
-          tenantId: "tenant-a",
         })
       ).rejects.toThrow(MetadataDefinitionDuplicateError);
 
@@ -240,8 +235,8 @@ for (const dialect of ["sqlite", "postgresql", "d1"] as const) {
         warrantyMonths: 36,
       });
 
-      await definitions.clear(tenantScope("tenant-a"));
-      expect(await definitions.list(tenantScope("tenant-a"))).toHaveLength(0);
+      await definitions.clear();
+      expect(await definitions.list()).toHaveLength(0);
       await values.clear(tenantScope("tenant-a"));
       expect(await values.get(tenantScope("tenant-a"), "42")).toBeUndefined();
     });
@@ -281,7 +276,7 @@ describe("metadata stores — renamed columns via mapping (sqlite live)", () => 
     const definitions = createDrizzleMetadataDefinitionStore({
       db: harness!.db,
       table: defTable,
-      columns: { name: "fieldName", required: "isRequired", tenantId: "orgId" },
+      columns: { name: "fieldName", required: "isRequired" },
     });
     await definitions.create({
       id: "md1",
@@ -290,12 +285,11 @@ describe("metadata stores — renamed columns via mapping (sqlite live)", () => 
       label: "Warranty",
       type: "number",
       required: true,
-      tenantId: "tenant-a",
     });
-    const fetched = await definitions.get("md1", tenantScope("tenant-a"));
+    const fetched = await definitions.get("md1");
     expect(fetched?.name).toBe("warrantyMonths");
     expect(fetched?.required).toBe(true);
-    expect(await definitions.list(tenantScope("tenant-b"))).toHaveLength(0);
+    expect(await definitions.list()).toHaveLength(1);
 
     const valTable = sqliteTable("po_meta", {
       id: text("id").primaryKey(),
@@ -320,7 +314,7 @@ describe("metadata stores — renamed columns via mapping (sqlite live)", () => 
 });
 
 describe("metadata stores — mysql (SIMULATED, SQL-generation only)", () => {
-  it("generates inserts with native JSON and sentinel tenant", async () => {
+  it("generates inserts with native JSON; definitions carry no tenant, values carry the sentinel-scoped tenant", async () => {
     const seen: Array<{ sql: string; params: unknown[]; method: string }> = [];
     const db = drizzleMysqlProxy(async (sqlText, params, method) => {
       seen.push({ sql: sqlText, params, method });
@@ -345,7 +339,7 @@ describe("metadata stores — mysql (SIMULATED, SQL-generation only)", () => {
     expect(defInsert.sql).toContain("`metadata_definitions`");
     expect(defInsert.params).toContain(JSON.stringify(["a", "b"]));
     expect(defInsert.params).not.toContain(JSON.stringify(JSON.stringify(["a", "b"])));
-    expect(defInsert.params).toContain("");
+    expect(defInsert.sql).not.toContain("tenant_id");
 
     seen.length = 0;
     const values = createDrizzleMetadataValueStore({

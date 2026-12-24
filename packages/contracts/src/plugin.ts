@@ -423,8 +423,8 @@ export interface Plugin<AppContext = unknown> {
       /**
        * Tenant the write belongs to, resolved by the kernel from
        * tenancy/existing row (C4). `null`/absent means no tenant could
-       * be resolved — tenant-scoped validators must not fall back to
-       * another tenant's (or global) definitions.
+       * be resolved — tenant-scoped validators/persistence must
+       * not fall back to another tenant's (or global) values.
        */
       tenantId?: string | null;
       /**

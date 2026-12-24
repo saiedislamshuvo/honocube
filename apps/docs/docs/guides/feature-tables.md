@@ -242,11 +242,11 @@ table per metadata-enabled resource, named by you after the resource
 (the gist shows `purchase_order_metadatas` — rename it, one per
 resource). Both stores (`definitions`, and one `values` store per
 resource) are required and explicit; `metadata: true` on a resource
-without its value store fails assembly. One definition per
-(resource, name, tenant) and one values row per (record, tenant),
-enforced by the unique indexes in the gist; `tenant_id` is
-`NOT NULL` with `''` as the sentinel for unstamped rows so the
-indexes cover them. `defaultValue` is JSON-encoded so its type
+without its value store fails assembly (and a store for a resource
+without `metadata: true` fails too). Definitions are shared — one
+per (resource, name), no tenant column; values are tenant-scoped —
+one row per (record, tenant) with `tenant_id` `NOT NULL` and `''`
+as the sentinel for unstamped rows so the unique index covers them. `defaultValue` is JSON-encoded so its type
 round-trips (number `12`, string `"5"`, boolean, object); `values`
 is native `jsonb`/`json` on PostgreSQL/MySQL and JSON text on
 SQLite/D1. See the [metadata guide](./metadata.md) for the full

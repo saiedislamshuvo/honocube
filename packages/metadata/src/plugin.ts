@@ -33,8 +33,6 @@ import {
   guardPluginApp,
   requireTenant,
   scopeForEventTenant,
-  singleTenantScope,
-  SYSTEM_TENANT_SCOPE,
   isPluginTenantConflictError,
   isMetadataValidationError,
   MetadataValidationError,
@@ -67,7 +65,7 @@ export interface MetadataPluginOptions {
   seed?: MetadataFieldDefinition[];
   /** Guards every /metadata route. */
   authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
-  /** Tenant isolation (C4); default multi, `{mode:"single"}` opts out. */
+  /** Value tenant isolation; default multi, `{mode:"single"}` opts out. Definitions are shared either way. */
   tenancy?: PluginTenancyOptions;
   /** Explicitly serve routes without authorization. Default: false (fail-closed). */
   public?: boolean;
@@ -82,21 +80,12 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
     definitions: options?.definitions,
     values: options?.values,
   });
-  if (options.tenancy?.mode !== "single") {
-    for (const def of options.seed ?? []) {
-      if (!def.tenantId) {
-        throw new Error(
-          `Seed metadata definition "${def.id}" has no tenantId. ` +
-            'Set tenantId per definition, or opt into single-tenant mode with tenancy: { mode: "single" }.'
-        );
-      }
-    }
-  }
-  const seed = (options.seed ?? []).map((def) =>
-    !def.tenantId && options.tenancy?.mode === "single"
-      ? { ...def, tenantId: singleTenantScope(options.tenancy).tenantId }
-      : def
-  );
+  // Definitions are shared across tenants: seed needs no tenantId
+  // (a legacy tenantId on a seed definition is ignored).
+  const seed = (options.seed ?? []).map((def) => {
+    const { tenantId: _legacyTenant, ...rest } = def as any;
+    return rest;
+  });
   for (const def of seed) {
     if (!service.isEnabled(def.resource)) {
       throw new Error(
@@ -107,7 +96,7 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
     }
   }
   // Seed definitions into the provided store (idempotent re-register
-  // of the same id/tenant); awaited before validation and routes so
+  // of the same id); awaited before validation and routes so
   // first use sees them. Seeding failures surface on first use.
   const seeded: Promise<void> = Promise.all(
     seed.map((def) => options.definitions.create(def))
@@ -188,29 +177,25 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         "metadata" in payload &&
         payload.metadata !== undefined &&
         payload.metadata !== null;
-      // Tenant-scoped (C4): only the writing tenant's definitions
-      // apply. Unresolved in multi mode fails closed when definitions
-      // exist or metadata was supplied, rather than applying another
-      // tenant's (or global) definitions to the write.
+      // Definitions are shared (same for all tenants), so validation
+      // needs no tenant. Values are tenant-scoped: supplied metadata
+      // with an unresolved tenant in multi mode fails closed rather
+      // than being stored under another tenant (or globally).
       const scope = scopeForEventTenant(ctx.tenantId, options.tenancy);
-      if (!scope) {
-        const anyDefs = await service.listDefinitions(SYSTEM_TENANT_SCOPE, ctx.resource);
-        if (anyDefs.length > 0 || hasMetadata) {
-          return {
-            valid: false,
-            errors: {
-              _tenant:
-                "tenant must be resolved to validate metadata; refusing to apply another tenant's definitions.",
-            },
-          };
-        }
-        return { valid: true };
+      if (!scope && hasMetadata) {
+        return {
+          valid: false,
+          errors: {
+            _tenant:
+              "tenant must be resolved to store metadata values; refusing to store them under another tenant.",
+          },
+        };
       }
       if (!hasMetadata) {
         // Required fields bite on create even without a metadata
         // object; partial updates without metadata are untouched.
         if (ctx.action !== "create") return { valid: true };
-        return service.validate(scope, ctx.resource, {});
+        return service.validate(ctx.resource, {});
       }
       if (typeof payload.metadata !== "object" || Array.isArray(payload.metadata)) {
         return {
@@ -219,7 +204,6 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         };
       }
       const result = await service.validate(
-        scope,
         ctx.resource,
         payload.metadata as Record<string, unknown>
       );
@@ -297,7 +281,7 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
                 values: options.values,
               })
             : service;
-        const result = await svc.validate(scope, ctx.resource, values);
+        const result = await svc.validate(ctx.resource, values);
         if (!result.valid) throw new MetadataValidationError(result.errors);
       };
 
@@ -387,16 +371,18 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
       }
       const api = guardPluginApp(ctx.app, authorization, "metadata");
 
-      // Every route: requireTenant first (403 unresolved), then
-      // tenant-scoped service ops; another tenant's definition is
-      // 404, id reuse 409, update cannot re-stamp tenant (C4).
+      // Every route: requireTenant first (403 unresolved). Values
+      // are tenant-scoped (another tenant's row is invisible);
+      // definitions are shared, so every tenant sees and — subject
+      // to the authorize hook — manages the same definitions. Gate
+      // definition writes in `authorize` if only operators may
+      // change the shared shape.
 
       api.get("/metadata/definitions", async (c: any) => {
         await seeded;
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
         const items = await service.listDefinitions(
-          tenant.scope,
           c.req.query("resource") || undefined
         );
         return c.json({ data: items, total: items.length });
@@ -408,11 +394,11 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
         const { tenantId: _bodyTenant, ...rest } = body ?? {};
-        if (rest.id && (await service.getDefinition(tenant.scope, rest.id))) {
+        if (rest.id && (await service.getDefinition(rest.id))) {
           return c.json({ error: "Metadata definition id already exists", code: "TENANT_ID_CONFLICT" }, 409);
         }
         try {
-          const created = await service.defineField(tenant.scope, rest);
+          const created = await service.defineField(rest);
           return c.json({ data: created }, 201);
         } catch (error: any) {
           return errorResponse(c, error);
@@ -423,7 +409,7 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         await seeded;
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
-        const item = await service.getDefinition(tenant.scope, c.req.param("id"));
+        const item = await service.getDefinition(c.req.param("id"));
         if (!item) return c.json({ error: "Metadata definition not found" }, 404);
         return c.json({ data: item });
       });
@@ -436,7 +422,6 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         const { tenantId: _bodyTenant, ...rest } = body ?? {};
         try {
           const updated = await service.updateDefinition(
-            tenant.scope,
             c.req.param("id"),
             rest
           );
@@ -451,7 +436,7 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         await seeded;
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
-        const removed = await service.deleteDefinition(tenant.scope, c.req.param("id"));
+        const removed = await service.deleteDefinition(c.req.param("id"));
         if (!removed) return c.json({ error: "Metadata definition not found" }, 404);
         return c.json({ success: removed });
       });
@@ -463,7 +448,7 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         const body = await c.req.json();
         try {
           return c.json(
-            await service.validate(tenant.scope, body.resource, body.values ?? {})
+            await service.validate(body.resource, body.values ?? {})
           );
         } catch (error: any) {
           return errorResponse(c, error);

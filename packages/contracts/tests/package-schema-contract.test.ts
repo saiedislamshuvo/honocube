@@ -53,7 +53,7 @@ describe("Optional-package schema exports and metadata (issue #336)", () => {
       media: ["media_assets_tenant_collection_record_idx", "media_assets_record_idx"],
       audit: ["audit_logs_tenant_record_timestamp_idx", "audit_logs_record_idx", "audit_logs_timestamp_idx"],
       webhooks: ["webhook_outbox_status_retry_idx", "webhook_deliveries_tenant_timestamp_idx", "webhook_endpoints_tenant_idx"],
-      "metadata": ["metadata_definitions_resource_tenant_idx", "metadata_definitions_resource_name_tenant_unique"],
+      "metadata": ["metadata_definitions_resource_idx", "metadata_definitions_resource_name_unique"],
       email: ["email_templates_tenant_category_locale_idx"],
       domains: ["tenant_domains_tenant_idx", "tenant_domains_domain_unique"],
     };
