@@ -21,6 +21,16 @@ export {
   DEFAULT_EMAIL_TEMPLATES,
 } from "./templates.js";
 
+export {
+  EMAIL_SEND_JOB_NAME,
+  createEmailSendJob,
+  emailSendJobDefinition,
+  emailSendRetryPolicy,
+  enqueueEmailSend,
+  isRetryableEmailFailure,
+} from "./jobs.js";
+export type { EmailSendJobPayload, EmailSendJobOptions } from "./jobs.js";
+
 export type {
   EmailTemplateCategory,
   EmailTokenDefinition,
@@ -32,4 +42,5 @@ export type {
   EmailPort,
   Plugin,
   PluginContext,
+  Jobs,
 } from "@honocube/contracts";

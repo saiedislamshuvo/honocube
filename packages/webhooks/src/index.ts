@@ -23,6 +23,21 @@ export {
 } from "./pipeline.js";
 export type { DispatchWebhookOptions, ProcessOutboxOptions, ProcessOutboxResult } from "./pipeline.js";
 export { createWebhookManager } from "./manager.js";
+export {
+  WEBHOOK_DELIVERY_JOB_NAME,
+  createWebhookDeliveryJob,
+  webhookDeliveryJobDefinition,
+  webhookDeliveryRetryPolicy,
+  enqueueWebhookDelivery,
+  deliverWebhookRecord,
+  isRetryableWebhookFailure,
+} from "./jobs.js";
+export type {
+  WebhookDeliveryJobPayload,
+  WebhookDeliveryJobOptions,
+  WebhookDeliveryFailure,
+  WebhookDeliveryResult,
+} from "./jobs.js";
 
 // Contract types re-exported for convenience (one definition: contracts).
 export type {
@@ -40,4 +55,5 @@ export type {
   VerifyWebhookSignatureResult,
   Plugin,
   PluginContext,
+  Jobs,
 } from "@honocube/contracts";

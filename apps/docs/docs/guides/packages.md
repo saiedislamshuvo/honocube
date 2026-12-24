@@ -16,7 +16,7 @@ Honocube is a **kernel with an orbit** (RFC 0002). This page is the map — what
 | | `@honocube/app` | The turnkey admin: shell, views, field kit. |
 | **Plugin packages** | `@honocube/audit` | Activity log (`AuditLogStore`) |
 | | `@honocube/webhooks` | Outbox + delivery pipeline + endpoint registry |
-| | `@honocube/custom-fields` | Runtime custom fields + write-validation seam |
+| | `@honocube/metadata` | Per-resource metadata (`metadata: true`): typed definitions + per-record values in `<resource>_metadatas` tables |
 | | `@honocube/notifications` | Rules engine + channel adapters (`ChannelSender`) |
 | | `@honocube/automation` | Workflow automation (rules/runs ports, real actions) |
 | | `@honocube/media` | Media metadata + bulk ZIP ingest (fflate) |
@@ -24,6 +24,7 @@ Honocube is a **kernel with an orbit** (RFC 0002). This page is the map — what
 | | `@honocube/currency` | Currency catalog + FX (no shipped rates) |
 | | `@honocube/domains` | Multi-tenant domain routing + honest DNS verification |
 | | `@honocube/email` | Email template engine + `EmailPort` sending |
+| | `@honocube/jobs` | Background jobs — `defineJob`/`enqueue` over a pluggable `QueueAdapter` (Cloudflare Queues + in-memory); no routes, no UI, no tables |
 | **Domain packs** | `@honocube/pack-erp` | ERP widgets: `./documents`, `./inventory`, `./org`, `./finance` |
 | **Auth** | *(a port, not a package)* | Honocube ships no auth. Fill `AppConfig.auth` yourself — [bring your own auth](../core-concepts/auth.md#bring-your-own-auth) — or follow the [Better Auth recipe](./better-auth.md) |
 | **Tooling** | `@honocube/cli` | Optional helper; the documented path for plugin tables is copying the per-dialect gist from the [feature-tables guide](./feature-tables.md) into your own schema/migration |

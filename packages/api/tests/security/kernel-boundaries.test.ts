@@ -37,8 +37,8 @@ describe("kernel boundaries (RFC 0002 §6)", () => {
       expect(src).not.toMatch(/audit\?\.table/);
       expect(src).not.toMatch(/outbox\?\.table/);
       expect(src).not.toMatch(/deliveryTable/);
-      expect(src).not.toMatch(/customFieldsStore/);
-      expect(src).not.toMatch(/(audit|outbox|delivery|notification|importJob|mediaAsset|customField)Table\?:/);
+      expect(src).not.toMatch(/metadataStore/);
+      expect(src).not.toMatch(/(audit|outbox|delivery|notification|importJob|mediaAsset|metadataField)Table\?:/);
     }
   });
 
@@ -57,7 +57,7 @@ describe("kernel boundaries (RFC 0002 §6)", () => {
     for (const route of [
       '"/notifications"',
       '"/notification-rules"',
-      '"/custom-fields"',
+      '"/metadata"',
       '"/automations"',
       '"/audit-logs"',
       '"/currencies"',

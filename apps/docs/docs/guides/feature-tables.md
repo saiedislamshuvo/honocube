@@ -5,7 +5,7 @@ title: Feature Tables (Ports, Gists, Adapters)
 import KernelTableGists from './_kernel-table-gists.md';
 import AuditTableGists from './_audit-table-gists.md';
 import WebhooksTableGists from './_webhooks-table-gists.md';
-import CustomFieldsTableGists from './_custom-fields-table-gists.md';
+import MetadataTableGists from './_metadata-table-gists.md';
 import NotificationsTableGists from './_notifications-table-gists.md';
 import AutomationTableGists from './_automation-table-gists.md';
 import MediaTableGists from './_media-table-gists.md';
@@ -235,17 +235,24 @@ factories — recreate or alter those columns to the gist shape.
 
 <WebhooksTableGists />
 
-### Custom fields (`@honocube/custom-fields`)
+### Metadata (`@honocube/metadata`)
 
-One definition per (collection, name, tenant), enforced by the
-unique index in the gist; `tenant_id` is `NOT NULL` with `''` as the
-sentinel for unstamped (legacy/global) definitions so the index
-covers them. **Check your table** if you ran older shipped SQL:
-backfill `tenant_id = ''` where NULL, make it NOT NULL, and add the
-unique index. `defaultValue` is JSON-encoded so its type
-round-trips (number `12`, string `"5"`, boolean, object).
+Two tables: the shared `metadata_definitions` table and one values
+table per metadata-enabled resource, named by you after the resource
+(the gist shows `purchase_order_metadatas` — rename it, one per
+resource). Both stores (`definitions`, and one `values` store per
+resource) are required and explicit; `metadata: true` on a resource
+without its value store fails assembly. One definition per
+(resource, name, tenant) and one values row per (record, tenant),
+enforced by the unique indexes in the gist; `tenant_id` is
+`NOT NULL` with `''` as the sentinel for unstamped rows so the
+indexes cover them. `defaultValue` is JSON-encoded so its type
+round-trips (number `12`, string `"5"`, boolean, object); `values`
+is native `jsonb`/`json` on PostgreSQL/MySQL and JSON text on
+SQLite/D1. See the [metadata guide](./metadata.md) for the full
+cookbook, column mapping, and the custom-fields migration note.
 
-<CustomFieldsTableGists />
+<MetadataTableGists />
 
 ### Notifications (`@honocube/notifications`)
 

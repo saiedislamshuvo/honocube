@@ -248,8 +248,8 @@ export type {
   BulkMediaIngestButtonProps,
   NotificationBellProps,
   NotificationRuleDialogProps,
-  CustomFieldsManagerDialogProps,
-  CustomFieldsFormSectionProps,
+  MetadataManagerDialogProps,
+  MetadataFormSectionProps,
   AutomationRuleDialogProps,
   AutomationHistoryViewProps,
   WebhookManagerDialogProps,
@@ -439,19 +439,21 @@ export type {
   DispatchedNotification,
 } from "./notifications/rules.js";
 
-// Runtime User-Defined Custom Fields (Issue #141)
+// Per-resource metadata fields (definitions/values; UI unbound)
 export {
-  validateCustomFields,
-  injectCustomFieldsIntoCollection,
-  extractCustomFields,
-  mergeCustomFieldsWithRecord,
-} from "./custom-fields/runtime.js";
+  validateMetadataDefinition,
+  validateMetadataValues,
+  effectiveMetadataValues,
+  injectMetadataIntoCollection,
+  extractMetadata,
+  mergeMetadataWithRecord,
+} from "./metadata/runtime.js";
 
 export type {
-  CustomFieldType,
-  CustomFieldDefinition,
-  CustomFieldsStore,
-} from "./custom-fields/runtime.js";
+  MetadataFieldType,
+  MetadataFieldDefinition,
+  MetadataValues,
+} from "./metadata/runtime.js";
 
 // Low-Code Workflow Automation Engine (Issue #142)
 export type {

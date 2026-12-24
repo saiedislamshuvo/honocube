@@ -128,7 +128,7 @@ CREATE INDEX order_items_tenant_order_idx
 ## Plugin tables
 
 The table-owning plugins (webhooks, notifications, automation, audit,
-custom-fields, email, media, domains) ship these indexes in their
+metadata, email, media, domains) ship these indexes in their
 schema factories (`declare*Table`), the checked-in
 `schema/<dialect>.sql`, and the [feature-tables gists](./feature-tables.md) — for example
 `webhook_outbox_status_retry_idx (status, next_retry_at)` for the

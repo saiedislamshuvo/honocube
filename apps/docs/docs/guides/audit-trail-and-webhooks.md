@@ -163,3 +163,36 @@ there is no DNS pinning to close that rebinding window. `allowedHosts` is
 the strong mode. The same `outbound` option exists on
 `createAutomationPlugin` / `createAutomationEngine` and
 `createWebhookManager`.
+
+### Background delivery with jobs (opt-in)
+
+Pass a jobs client as `jobs` and delivery moves to the queue: after
+commit the plugin enqueues one `webhooks.deliver` job per outbox
+record (tenant stamped, idempotency key `webhooks.deliver:<outboxId>`)
+instead of delivering inline, and the queue owns
+retry/backoff/dead-lettering. `maxAttempts`/`retryBackoffMs` map onto
+the job retry policy exactly (doubling, 1h cap, no jitter). Register
+the handler in your runner, sharing the plugin's stores/config:
+
+```typescript
+import { createJobs } from "@honocube/jobs";
+import { createWebhookPlugin, createWebhookDeliveryJob } from "@honocube/webhooks";
+
+const webhookDelivery = { endpointStore, deliveryStore, outboxStore };
+const jobs = createJobs({
+  adapter, // your QueueAdapter (Cloudflare Queues, memory, Redis…)
+  jobs: [createWebhookDeliveryJob(webhookDelivery)],
+});
+const webhooksPlugin = createWebhookPlugin({ ...webhookDelivery, jobs });
+```
+
+Match tenancy on both sides (single-tenant: `tenancy: { mode:
+"single" }` on `createJobs` too). Without `jobs`, behaviour is
+unchanged: inline delivery plus the outbox poll for retries. With
+`jobs`, do not also run the outbox poller for retries — the queue
+owns them; the outbox row and delivery log are still written,
+408/429/5xx and transport errors retry, other 4xx and blocked
+outbound URLs dead-letter, and an enqueue failure falls back to
+inline delivery. The `/webhooks/test` ping stays inline. See the
+[background jobs guide](./jobs.md) for the full semantics, including
+`email.send` for `@honocube/email`.

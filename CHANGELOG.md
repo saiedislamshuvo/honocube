@@ -16,6 +16,69 @@ Nothing here is published. Internal dependency ranges and package
 versions are intentionally untouched until that gate, so the workspace
 keeps installing as one train.
 
+### Background jobs (`@honocube/jobs`)
+
+- **New package `@honocube/jobs`** plus job contracts in
+  `@honocube/contracts` (`defineJob`, `enqueue` options, versioned
+  envelope, handler registry, pluggable `QueueAdapter`). Jobs are
+  registered in code, once, the same for all tenants; no admin UI, no
+  kernel-owned tables, no vendor SDK in the kernel.
+- **Reference adapters**: Cloudflare Queues (producer adapter +
+  `queue` consumer handler, structural typing, `send`/`sendBatch`,
+  `delaySeconds`) and an in-memory adapter for dev/tests (injectable
+  clock/scheduler, delay + retry, enqueue idempotency dedupe,
+  dead-letter capture). Redis/Kafka/etc. are a developer-implemented
+  `QueueAdapter` — see the background-jobs guide.
+- **Tenant context propagates in the envelope and fails closed**
+  (required by default; explicit `tenant: "none"` system jobs and
+  single-tenant opt-in). Delivery is at-least-once on every transport;
+  retry/backoff, non-retryable errors, dead-letter reasons and
+  idempotency-key dedupe semantics are documented in the guide.
+- **First users, opt-in**: `@honocube/webhooks` and `@honocube/email`
+  accept an explicit `jobs` client (contracts `Jobs` interface only —
+  no dependency on `@honocube/jobs`). With it, webhook delivery
+  (`webhooks.deliver`, one job per outbox record, tenant +
+  `webhooks.deliver:<outboxId>` idempotency key, retry mapped exactly
+  from `maxAttempts`/`retryBackoffMs`) and email sending
+  (`email.send`, rendered snapshot, caller idempotency key) enqueue
+  jobs whose handlers the developer registers in their runner;
+  retryable vs non-retryable failures map per package (webhooks:
+  408/429/5xx + transport retry, other 4xx/blocked URL dead-letter;
+  email: transient sender errors retry, permanent 4xx dead-letter).
+  Without `jobs`, behaviour is unchanged: webhooks inline + outbox
+  poll, email inline / 501 without a sender.
+
+### Metadata (`@honocube/metadata`) — custom-fields folded in
+
+- **One thing named metadata (clean break, pre-stable).**
+  `@honocube/custom-fields` is removed; `@honocube/metadata` replaces
+  it with no compatibility shim. Contracts rename accordingly
+  (`MetadataFieldDefinition` with `resource` instead of `collection`,
+  `validateMetadataValues`/`validateMetadataDefinition`, typed
+  `MetadataValidationError`); core/app/cli/docs follow. See the
+  metadata guide's migration note for the full mapping.
+- **Opt-in per resource.** `metadata: true` on a resource config
+  (default off) plus explicit stores on `createMetadataPlugin`:
+  one definitions store and one value store per enabled resource.
+  Enabling without the plugin or without that resource's value store
+  fails app assembly — no implicit in-memory default (memory stores
+  are explicit, tagged, and guarded like sibling plugins).
+- **Developer-owned tables via gist, per dialect.** Shared
+  `metadata_definitions` plus each resource's own
+  `<resource>_metadatas` values table (developer names it, e.g.
+  `purchase_order_metadatas`): one row per (record, tenant) holding a
+  JSON values object, validated against typed definitions at write
+  time. Values are not core reporting data. Schema factories,
+  shipped SQL, and docs gists are generated from one source;
+  column-mapping adapters cover existing tables. SQLite live-tested,
+  PostgreSQL/D1 where scratch drivers exist, MySQL
+  SQL-generation (simulated, labelled).
+- **Surface.** `/metadata/definitions*` CRUD, `/metadata/validate`,
+  `/metadata/:resource/:recordId` value get/set/patch/delete, a
+  standalone `createMetadataService` for code registration, and
+  write-seam validation of a payload `metadata` object. Tenant-scoped
+  and fail-closed throughout; UI unbound; auth untouched.
+
 ### Examples and deploy guides
 
 - **Deployable API starters** in `examples/`: `api-workers`

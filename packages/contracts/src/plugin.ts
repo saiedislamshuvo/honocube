@@ -93,6 +93,13 @@ export interface PluginResourceInfo {
   name: string;
   /** Mount path key used in `defineApi({ <path>: resource })`. */
   path: string;
+  /**
+   * The resource opted into per-resource metadata (`metadata: true`
+   * on its config). The metadata plugin uses this to fail assembly
+   * when no value store is registered for the resource; other
+   * plugins may ignore it. No table/policy internals are exposed.
+   */
+  metadata?: boolean;
 }
 
 /**
@@ -380,7 +387,7 @@ export interface Plugin<AppContext = unknown> {
   /**
    * Kernel write-validation seam: runs on create/update payloads before the
    * write. Returning `{ valid: false }` rejects the request with 422
-   * (e.g. @honocube/custom-fields validating runtime field definitions).
+   * (e.g. @honocube/metadata validating a payload `metadata` object).
    */
   validateWrite?(
     data: Record<string, unknown>,

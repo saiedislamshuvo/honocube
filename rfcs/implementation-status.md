@@ -56,7 +56,7 @@ restore. See `apps/docs/docs/guides/writing-plugins.md`.
 
 ## Optional packages — partial, not uniformly complete
 
-`@honocube/audit`, `@honocube/webhooks` and `@honocube/custom-fields` expose
+`@honocube/audit`, `@honocube/webhooks` and `@honocube/metadata` expose
 SQLite, PostgreSQL and MySQL table factories with matching source files.
 Other optional packages are **not consistently persistent implementations**;
 do not assume they have production Drizzle adapters, complete rule stores or

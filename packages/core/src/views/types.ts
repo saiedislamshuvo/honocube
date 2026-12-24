@@ -12,7 +12,7 @@ import type { FieldConfig, SubCollectionFieldConfig, DateRangeValue } from "../t
 import type { ViewType } from "../types/views.js";
 import type { AvailableTransition } from "../workflow/types.js";
 import type { InAppNotification, NotificationRule } from "../notifications/rules.js";
-import type { CustomFieldDefinition } from "../custom-fields/runtime.js";
+import type { MetadataFieldDefinition } from "../metadata/runtime.js";
 import type { AutomationRule, AutomationExecutionResult } from "../automation/index.js";
 import type { WebhookEndpoint, WebhookDeliveryRecord, AuditEntry, DomainMapping } from "@honocube/contracts";
 import type { NavigationMenuConfig } from "../navigation/menu.js";
@@ -1010,18 +1010,18 @@ export interface NotificationRuleDialogProps {
   isSaving?: boolean;
 }
 
-export interface CustomFieldsManagerDialogProps {
+export interface MetadataManagerDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   collectionName: string;
-  customFields?: CustomFieldDefinition[];
-  onSaveField?: (field: CustomFieldDefinition) => Promise<any> | void;
+  metadata?: MetadataFieldDefinition[];
+  onSaveField?: (field: MetadataFieldDefinition) => Promise<any> | void;
   onDeleteField?: (id: string) => Promise<any> | void;
   isLoading?: boolean;
 }
 
-export interface CustomFieldsFormSectionProps {
-  customFields: CustomFieldDefinition[];
+export interface MetadataFormSectionProps {
+  metadata: MetadataFieldDefinition[];
   values: Record<string, any>;
   onChange: (name: string, value: any) => void;
   errors?: Record<string, string>;

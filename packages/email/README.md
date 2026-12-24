@@ -43,6 +43,36 @@ const app = createApp({
 - Table: copy the per-dialect gist (Drizzle definition + SQL, side by side) from the [feature-tables guide](https://honocube.com/docs/guides/feature-tables) into your schema/migration — Honocube never creates it. The `declareEmailTemplateTable` factory from `@honocube/email/schema/<dialect>` declares the same table in code; an existing table with different property names works via `columns: { tenantId: "orgId" }`. JSON fields are native `jsonb`/`json` on PostgreSQL/MySQL, JSON text on SQLite/D1; `created_at`/`updated_at` are epoch milliseconds (`bigint` on PostgreSQL/MySQL).
 - `layout_id` is an external reference to an operator-owned layout — there is no layouts table and the id is never validated; resolve it in your render path or pass `defaultLayout`. There is no sent-email log table.
 
+## Background sending with jobs (opt-in)
+
+Pass a jobs client as `jobs` and the send route enqueues instead of
+sending inline: it renders the template, enqueues one `email.send`
+job carrying the rendered snapshot (tenant stamped; pass
+`idempotencyKey` in the send body to dedupe where your transport
+can), and answers `{ success, queued, jobId }`. The queue owns
+retry/backoff/dead-lettering (`maxAttempts`/`retryBackoffMs`, same
+doubling curve as webhooks). Register the handler in your runner —
+the producer plugin then needs no `sender` of its own:
+
+```typescript
+import { createJobs } from "@honocube/jobs";
+import { createEmailPlugin, createEmailSendJob } from "@honocube/email";
+
+const jobs = createJobs({
+  adapter, // your QueueAdapter (Cloudflare Queues, memory, Redis…)
+  jobs: [createEmailSendJob({ sender })], // sender: your EmailPort
+});
+const plugin = createEmailPlugin({ store, jobs });
+```
+
+Match tenancy on both sides (single-tenant: `tenancy: { mode:
+"single" }` on `createJobs` too). Without `jobs`, behaviour is
+unchanged: inline send, or 501 without a `sender`. With `jobs`, an
+enqueue failure answers 502 (nothing queued; retry the request)
+rather than silently sending inline. The rendered content travels
+through your queue, and delivery is at-least-once — a retry after a
+lost ack can send twice.
+
 Docs: [honocube.com](https://honocube.com) ·
 [`apps/docs`](https://github.com/saiedislamshuvo/honocube/tree/main/apps/docs)
 

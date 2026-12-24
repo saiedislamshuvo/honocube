@@ -1,0 +1,98 @@
+# @honocube/metadata
+
+Per-resource metadata for HonoCube — typed field definitions plus
+per-record values in the resource's own `<resource>_metadatas` table.
+Port-first, opt-in per resource (`metadata: true`).
+
+Part of the [Honocube](https://github.com/saiedislamshuvo/honocube)
+monorepo — a headless resource framework (kernel/builder) on Hono +
+Drizzle; applications and ERPs are built on it. Pre-1.0: the API may
+change between minor releases until 1.0.
+
+Peer dependencies (your copy runs): `drizzle-orm` `>=0.45.0`.
+
+## Install
+
+```bash
+npm install @honocube/metadata
+```
+
+## Usage
+
+```typescript
+import { createMetadataPlugin } from "@honocube/metadata";
+import {
+  createDrizzleMetadataDefinitionStore,
+  createDrizzleMetadataValueStore,
+} from "@honocube/metadata/drizzle";
+import {
+  declareMetadataDefinitionTable,
+  declareMetadataTable,
+} from "@honocube/metadata/schema/postgres";
+
+const app = createApp({
+  adapter,
+  plugins: [
+    createMetadataPlugin({
+      authorize: (c, ctx) => !!ctx?.user?.isAdmin,
+      // Explicit stores — no implicit in-memory default. The memory
+      // stores are the explicit dev/test choice.
+      definitions: createDrizzleMetadataDefinitionStore({
+        db,
+        table: declareMetadataDefinitionTable(),
+      }),
+      values: {
+        purchase_orders: createDrizzleMetadataValueStore({
+          db,
+          table: declareMetadataTable("purchase_order_metadatas"),
+          resource: "purchase_orders",
+        }),
+      },
+    }),
+  ],
+});
+
+// On the resource: metadata: true (assembly fails without the store).
+```
+
+## Table shape
+
+Two developer-owned tables (copy the per-dialect gist from the
+[feature-tables guide](https://honocube.com/docs/guides/feature-tables)
+into your migration — Honocube never creates them):
+
+- `metadata_definitions` — typed field definitions scoped by
+  resource + tenant, one per `(resource, name, tenant)`.
+- `<resource>_metadatas` (you name it, e.g.
+  `purchase_order_metadatas`) — one row per `(record, tenant)`
+  holding a JSON `values` object. One JSON row per record, not EAV:
+  values are read/written/validated as a whole and are **not core
+  reporting data** — anything needing filtering, joins, or reporting
+  belongs in a real column on the resource table. Per-resource tables
+  migrate/drop with their resource, and the table itself is the
+  resource scope.
+
+## Notes
+
+- Definitions and values are tenant-scoped and fail closed;
+  single-tenant deployments opt in with `tenancy: { mode: "single" }`.
+  Unstamped rows use the `''` tenant sentinel so unique indexes cover
+  them.
+- Routes: `/metadata/definitions*`, `/metadata/validate`,
+  `/metadata/:resource/:recordId` (GET/PUT/PATCH/DELETE values).
+  A `metadata` object in a `metadata: true` resource's payload is
+  validated on write; persisting it is explicit via routes/service.
+- Existing tables with different property names work via
+  `columns: { recordId: "poId", tenantId: "orgId", values: "payload" }`.
+- `seed` definitions register into the store at boot (same id
+  re-registers), so code-defined definitions overwrite same-id rows
+  on restart.
+- This package replaces `@honocube/custom-fields` (clean break,
+  pre-stable) — see the metadata guide's migration note.
+
+Docs: [honocube.com](https://honocube.com) ·
+[`apps/docs`](https://github.com/saiedislamshuvo/honocube/tree/main/apps/docs)
+
+## License
+
+MIT © [Saied Islam Shuvo](https://github.com/saiedislamshuvo)

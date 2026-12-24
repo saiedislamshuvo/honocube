@@ -412,7 +412,7 @@ describe("shared write pipeline bypasses", () => {
     expect(cap.audit[0].tenantId).toBe("sub-1");
   });
 
-  it("validateWrite receives the writing tenant (C4 custom-fields scoping)", async () => {
+  it("validateWrite receives the writing tenant (C4 metadata scoping)", async () => {
     const seen: any[] = [];
     const guard = {
       name: "guard", apiVersion: 1, capabilities: { validateWrite: true }, register() {},

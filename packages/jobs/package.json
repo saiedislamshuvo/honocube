@@ -1,0 +1,64 @@
+{
+  "bugs": {
+    "url": "https://github.com/saiedislamshuvo/honocube/issues"
+  },
+  "dependencies": {
+    "@honocube/contracts": "*"
+  },
+  "description": "Background jobs for HonoCube \u2014 defineJob/enqueue over a pluggable QueueAdapter (Cloudflare Queues + in-memory reference adapters).",
+  "devDependencies": {
+    "@repo/eslint-config": "*",
+    "@repo/typescript-config": "*",
+    "@types/node": "^22.13.9",
+    "eslint": "^9.39.1",
+    "typescript": "6.0.3",
+    "vitest": "^5.0.5"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "exports": {
+    ".": {
+      "default": "./dist/index.js",
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md",
+    "package.json"
+  ],
+  "homepage": "https://honocube.com",
+  "keywords": [
+    "honocube",
+    "jobs",
+    "queue",
+    "background-jobs",
+    "headless"
+  ],
+  "license": "MIT",
+  "main": "./dist/index.js",
+  "name": "@honocube/jobs",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "directory": "packages/jobs",
+    "type": "git",
+    "url": "git+https://github.com/saiedislamshuvo/honocube.git"
+  },
+  "scripts": {
+    "build": "tsc",
+    "check-types": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run"
+  },
+  "sideEffects": false,
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "version": "0.1.0"
+}
