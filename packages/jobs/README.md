@@ -204,9 +204,11 @@ const plugins = [
   from the plugin's `maxAttempts`/`retryBackoffMs`. 408/429/5xx and
   transport errors retry; other 4xx and blocked outbound URLs
   dead-letter. The queue is the single delivery path: records are
-  claimed `processing` before enqueue so the outbox poll never races
-  it, enqueue failure never falls back inline (it may have landed),
-  and `recoverStuckWebhookDeliveries` re-enqueues stuck records.
+  atomically claimed `pending` → `processing` before enqueue
+  (enqueue skipped when the claim loses) so the outbox poll never
+  races it, enqueue failure never falls back inline (it may have
+  landed), and `recoverStuckWebhookDeliveries` re-enqueues stuck
+  records after a conditional attempt reset.
 - `email.send` — the rendered message snapshot, tenant stamped,
   caller-supplied `idempotencyKey` propagated. Transient sender
   failures retry; permanent ones (4xx except 408/429, explicit

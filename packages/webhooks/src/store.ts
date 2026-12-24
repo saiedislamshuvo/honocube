@@ -85,6 +85,24 @@ export function createMemoryOutboxStore(): OutboxStore & { entries: OutboxRecord
       entry.updatedAt = new Date().toISOString();
       return true;
     },
+    claimPending(id) {
+      const entry = entries.find((e) => e.id === id);
+      if (!entry || entry.status !== "pending") return false;
+      entry.status = "processing";
+      entry.lastError = null;
+      entry.nextRetryAt = null;
+      entry.updatedAt = new Date().toISOString();
+      return true;
+    },
+    resetClaim(id, expectedAttempts) {
+      const entry = entries.find((e) => e.id === id);
+      if (!entry || entry.status !== "processing") return false;
+      if ((entry.attempts ?? 0) !== expectedAttempts) return false;
+      entry.attempts = 0;
+      entry.nextRetryAt = null;
+      entry.updatedAt = new Date().toISOString();
+      return true;
+    },
     listByStatus(status, limit = 50) {
       return entries.filter((e) => e.status === status).slice(0, limit);
     },

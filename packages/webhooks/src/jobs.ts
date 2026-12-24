@@ -35,9 +35,12 @@
  * throws — the record then stays `processing` for recovery, below).
  *
  * Single delivery path: in jobs mode the queue owns delivery and the
- * outbox poll must never race it. The plugin claims the record
- * (`pending` → `processing`) *before* enqueueing, so `listDue` /
- * `processOutboxQueue` never pick a jobs-owned record; a retryable
+ * outbox poll must never race it. The plugin atomically claims the
+ * record (`pending` → `processing` only, `OutboxStore.claimPending`)
+ * *before* enqueueing — skipping the enqueue when the claim loses —
+ * so `listDue` / `processOutboxQueue` never pick a jobs-owned
+ * record and a record the poll already delivered is never
+ * resurrected; a retryable
  * failure stays `processing` (the queue retry is the only retry),
  * and terminal `failed` rows are never poll-due. An enqueue failure
  * is ambiguous — the job may have landed — so there is deliberately
@@ -449,19 +452,25 @@ export interface RecoverStuckWebhookDeliveriesOptions {
  * Recovery for jobs-mode records stuck in `processing`: the enqueue
  * failed ambiguously (no inline fallback, by design), the consumer
  * was down, or the job was lost. Re-enqueues each stuck record under
- * its original idempotency key after resetting the attempt claim, so
- * the fresh job's first attempt can claim it. Run it on a schedule
- * (cron) in jobs-mode deployments. Returns the ids re-enqueued;
- * records whose re-enqueue throws stay `processing` for the next run.
+ * its original idempotency key after conditionally resetting the
+ * attempt claim (`OutboxStore.resetClaim`: only the exact stuck
+ * state read — still `processing`, same attempt count — resets, so
+ * a queue retry that claimed a newer attempt, a terminal
+ * transition, or another recovery run makes the reset lose and the
+ * re-enqueue is skipped), so the fresh job's first attempt can
+ * claim it. Run it on a schedule (cron) in jobs-mode deployments.
+ * Returns the ids re-enqueued; records whose re-enqueue throws stay
+ * `processing` for the next run.
  */
 export async function recoverStuckWebhookDeliveries(
   options: RecoverStuckWebhookDeliveriesOptions
 ): Promise<string[]> {
   const { outboxStore } = options;
-  if (!outboxStore?.listByStatus || !outboxStore?.updateStatus) {
+  if (!outboxStore?.listByStatus || !outboxStore?.resetClaim) {
     throw new Error(
       "recoverStuckWebhookDeliveries: outboxStore must implement listByStatus " +
-        "and updateStatus (the shipped memory/Drizzle stores do)."
+        "and resetClaim (the shipped memory/Drizzle stores do) so the attempt " +
+        "reset is conditional, never an unconditional rewind."
     );
   }
   const stuckAfterMs = options.stuckAfterMs ?? 15 * 60 * 1000;
@@ -471,14 +480,16 @@ export async function recoverStuckWebhookDeliveries(
   for (const record of processing) {
     const touchedAt = Date.parse(record.updatedAt ?? record.createdAt);
     if (Number.isFinite(touchedAt) && nowMs - touchedAt < stuckAfterMs) continue;
-    // Reset the attempt claim so the re-enqueued job (attempt 1) can
-    // claim the record; the idempotency key is unchanged.
-    await outboxStore.updateStatus(record.id, {
-      status: "processing",
-      attempts: 0,
-      lastError: record.lastError ?? null,
-      nextRetryAt: null,
-    });
+    // Conditionally reset the attempt claim so the re-enqueued job
+    // (attempt 1) can claim the record; the idempotency key is
+    // unchanged. Losing the reset means the record moved since it
+    // was read (newer queue claim, terminal, other recovery) —
+    // skip it rather than re-opening the claim gate to two jobs.
+    const reset = await outboxStore.resetClaim(
+      record.id,
+      record.attempts ?? 0
+    );
+    if (!reset) continue;
     try {
       const enqueued = await enqueueWebhookDelivery(options.jobs, record, {
         tenancy: options.tenancy,

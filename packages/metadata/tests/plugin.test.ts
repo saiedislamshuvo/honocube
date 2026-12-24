@@ -136,7 +136,7 @@ describe("createMetadataPlugin — gating, routes, validation", () => {
 
   it("serves definition + value routes and guards them", async () => {
     const { adapter } = await setup();
-    const app = createApp({ adapter, plugins: [memoryPlugin({ authorize: async () => true })] });
+    const app = createApp({ adapter, plugins: [memoryPlugin({ authorize: async () => true, authorizeDefinitions: async () => true })] });
     const api = app.defineApi({});
     const json = { headers: { "content-type": "application/json" } };
 
@@ -216,6 +216,17 @@ describe("createMetadataPlugin — gating, routes, validation", () => {
     const denyApi = denyApp.defineApi({});
     expect((await denyApi.request("/metadata/definitions")).status).toBe(403);
     expect((await denyApi.request("/metadata/purchase_orders/7")).status).toBe(403);
+    // No authorizeDefinitions: definition writes deny even though
+    // this plugin is public for the tenant-facing routes.
+    expect(
+      (
+        await denyApi.request("/metadata/definitions", {
+          method: "POST",
+          ...json,
+          body: JSON.stringify(warrantyDef),
+        })
+      ).status
+    ).toBe(403);
   });
 
   it("registers nothing when no plugin is passed", async () => {
@@ -223,5 +234,48 @@ describe("createMetadataPlugin — gating, routes, validation", () => {
     const app = createApp({ adapter });
     const api = app.defineApi({});
     expect((await api.request("/metadata/definitions")).status).toBe(404);
+  });
+});
+
+describe("createMetadataPlugin — definition authorization split", () => {
+  it("public opens values, never definition writes; hooks must be functions", async () => {
+    const { adapter } = await setup();
+    const app = createApp({
+      adapter,
+      plugins: [memoryPlugin({ seed: [warrantyDef] })],
+    });
+    const api = app.defineApi({});
+    const json = { headers: { "content-type": "application/json" } };
+    // Tenant-facing routes are public...
+    expect((await api.request("/metadata/definitions")).status).toBe(200);
+    expect(
+      (
+        await api.request("/metadata/purchase_orders/7", {
+          method: "PUT",
+          ...json,
+          body: JSON.stringify({ values: { warrantyMonths: 12 } }),
+        })
+      ).status
+    ).toBe(200);
+    // ...but the shared shape is not redefinable without the
+    // operator hook, by any verb.
+    for (const [method, path] of [
+      ["POST", "/metadata/definitions"],
+      ["PUT", "/metadata/definitions/md1"],
+      ["DELETE", "/metadata/definitions/md1"],
+    ] as const) {
+      expect(
+        (
+          await api.request(path, {
+            method,
+            ...json,
+            body: JSON.stringify(warrantyDef),
+          })
+        ).status
+      ).toBe(403);
+    }
+    expect(() => memoryPlugin({ authorizeDefinitions: true })).toThrow(
+      /authorizeDefinitions must be a function/
+    );
   });
 });

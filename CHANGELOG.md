@@ -84,6 +84,20 @@ cloning the monorepo and using the workspace packages.
   email: transient sender errors retry, permanent 4xx dead-letter).
   Without `jobs`, behaviour is unchanged: webhooks inline + outbox
   poll, email inline / 501 without a sender.
+- **Webhook claim atomicity.** The jobs-mode pre-enqueue claim is
+  now conditional (`OutboxStore.claimPending`: `pending` →
+  `processing` only, attempts untouched) instead of an
+  unconditional `updateStatus` from a stale snapshot, and the
+  enqueue is skipped when the claim loses — a record the outbox
+  poll already delivered/failed/claimed between commit and claim
+  is never resurrected or attempt-rewound. Jobs mode requires
+  `claimPending` at construction (shipped memory/Drizzle stores
+  implement it; custom stores add one conditional update).
+  `recoverStuckWebhookDeliveries` likewise resets attempts only
+  conditionally (`OutboxStore.resetClaim`, exact stuck state), so
+  recovery never re-opens the claim gate on a record a queue retry
+  has since claimed. MySQL remains SQL-generation/simulated for
+  these conditional updates — no live MySQL proof.
 
 ### Metadata (`@honocube/metadata`) — custom-fields folded in
 
@@ -118,12 +132,25 @@ cloning the monorepo and using the workspace packages.
 - **Definitions are shared, values tenant-scoped (P1).**
   `metadata_definitions` drops its `tenant_id` column (unique
   `(resource, name)`; one definition shape for all tenants, seeded
-  in code or managed via routes gated by `authorize`), while
+  in code or managed via operator-gated routes), while
   `<resource>_metadatas` values stay tenant-scoped and fail closed.
   Definition service/store calls lose their tenant-scope argument;
   a legacy `tenantId` in a definition body is ignored. Migration
   (dedupe per-tenant definitions, replace indexes, drop the
   column) is documented in the metadata guide.
+- **Definition authorization split.** Shared definitions are
+  operator-level data, so definition writes
+  (`POST/PUT/DELETE /metadata/definitions*`) move behind a
+  separate `authorizeDefinitions` hook that **defaults to deny**:
+  the tenant-facing `authorize` hook and `public: true` no longer
+  grant them, and a tenant admin cannot redefine fields for other
+  tenants. The operator hook needs no resolved tenant and need not
+  pass `authorize`; declared permissions split into
+  `metadata:manage` + `metadata:definitions:manage`. Deployments
+  managing definitions over HTTP must add the hook (or seed in
+  code / use the service). Value routes still do not verify record
+  existence or per-record resource permissions — no kernel
+  record-access seam exists for plugins yet; gate in `authorize`.
 - **Payload metadata persists on write (P1).** A `metadata` object in
   a `metadata: true` resource's create/update payload (batch and
   import included) is validated and persisted through the explicit

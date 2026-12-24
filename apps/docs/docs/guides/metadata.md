@@ -36,11 +36,19 @@ Rules that shape the design:
   Definitions are registered in code or via routes, the same for
   all tenants — there is no per-tenant definition and no tenant
   column on `metadata_definitions`. Values fail closed per tenant:
-  an unresolved tenant is a 403 on the routes, another tenant's
-  values read as absent. Because definition writes change the shape
-  for everyone, gate them in the `authorize` hook (the authorize
-  context carries the route action: `read` vs `write`). Auth stays
-  whatever you already run (Better Auth or any `AuthPort`).
+  an unresolved tenant is a 403 on the tenant-facing routes,
+  another tenant's values read as absent. Because definition
+  writes change the shape for everyone, they are operator-level
+  and split from tenant authorization: `authorize` guards
+  definition reads, validation, and values (the tenant-admin
+  surface), while `authorizeDefinitions` alone guards definition
+  create/update/delete and **defaults to deny** — absent the hook,
+  definition writes answer 403 no matter what `authorize` or
+  `public: true` say, so a tenant admin can never redefine fields
+  for other tenants. The operator hook needs no resolved tenant
+  (definitions carry none) and need not also pass `authorize`.
+  Auth stays whatever you already run (Better Auth or any
+  `AuthPort`).
 - **Values are not core reporting data.** They are one JSON object
   per record, validated at write time. If a value needs filtering,
   joining, aggregating, or reporting, put it in a real column on the
@@ -71,7 +79,11 @@ const app = createApp({
   adapter,
   plugins: [
     createMetadataPlugin({
+      // Tenant-facing: definition reads, validation, values.
       authorize: (c, ctx) => !!ctx?.user?.isAdmin,
+      // Operator-only: redefining the shared shape. Omit it and
+      // definition writes deny (seed in code instead).
+      authorizeDefinitions: (c, ctx) => !!ctx?.user?.isOperator,
       // Explicit stores — no implicit in-memory default. The memory
       // stores (createMemoryMetadataDefinitionStore /
       // createMemoryMetadataValueStore) are the dev/test choice.
@@ -143,11 +155,15 @@ const { values } = await metadata.getValues(
 
 ## Routes
 
-All routes run the plugin `authorize` hook (fail-closed: no hook and
-no explicit `public: true` means 403) and resolve the tenant from
-request context — never from the body or query. Definition routes
-serve the shared definitions to every resolved tenant; value routes
-are tenant-scoped.
+Tenant-facing routes run the plugin `authorize` hook (fail-closed:
+no hook and no explicit `public: true` means 403) and resolve the
+tenant from request context — never from the body or query.
+Definition reads serve the shared definitions to every resolved
+tenant; value routes are tenant-scoped. Definition writes
+(`POST/PUT/DELETE /metadata/definitions*`) run only
+`authorizeDefinitions` instead — default-deny when the hook is
+absent, unaffected by `authorize`/`public`, and with no tenant to
+resolve.
 
 | Route | What |
 |---|---|
@@ -167,7 +183,12 @@ A resource with no registered value store answers 404
 `METADATA_VALIDATION` with per-field `errors`. Metadata is served
 only through these routes/service — it is never projected into
 resource list/detail responses, so it cannot leak past the resource's
-own permissions; your `authorize` hook decides who may read/write it.
+own permissions; your `authorize` hook decides who may read/write
+it. Note the value routes do not check that the record exists or
+apply the resource's own per-record permissions — there is no
+kernel record-access seam for plugins yet — so gate value access
+in `authorize` (the context carries the route path, including
+resource and record id) if record-level rules matter.
 
 ## Payload metadata: validated and persisted on write
 

@@ -295,15 +295,20 @@ answers and blocked outbound URLs (egress policy) are non-retryable
 and dead-letter immediately, failing the outbox row. A tenant
 mismatch between payload and envelope dead-letters without
 delivering. With jobs configured the queue is the single delivery
-path: the plugin claims the record (`pending` → `processing`)
-before enqueueing, so the outbox poll never picks a jobs-owned
-record or races a queue retry, and terminal `failed` rows are never
-poll-due. If enqueueing itself fails there is deliberately no
+path: the plugin atomically claims the record (`pending` →
+`processing` only, `OutboxStore.claimPending` — required in jobs
+mode; custom stores implement it as one conditional update) before
+enqueueing, skipping the enqueue when the claim loses, so the
+outbox poll never picks a jobs-owned record or races a queue
+retry, a record the poll already delivered is never resurrected,
+and terminal `failed` rows are never poll-due. If enqueueing itself fails there is deliberately no
 inline fallback — the enqueue may have landed, and inline delivery
 would double-deliver. The record stays `processing`; run
 `recoverStuckWebhookDeliveries({ jobs, outboxStore })` on a schedule
 to re-enqueue records stuck there past a lease (default 15 minutes)
-under the same idempotency key. Duplicate queue deliveries claim
+under the same idempotency key; its attempt reset is conditional
+(`OutboxStore.resetClaim`, exact stuck state only), so recovery
+never rewinds a record a queue retry has since claimed. Duplicate queue deliveries claim
 their attempt atomically (`OutboxStore.claim`, shipped in the
 memory/Drizzle stores) and ack without re-delivering. The
 `/webhooks/test` ping stays inline. Delivery remains at-least-once

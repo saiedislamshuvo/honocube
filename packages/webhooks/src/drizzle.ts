@@ -152,6 +152,42 @@ export function createDrizzleOutboxStore<TDb = any, TTable = any>(
     };
   };
 
+  // Runs one conditional UPDATE and reports whether a row matched.
+  // `returning` where the driver supports it; otherwise the
+  // affected-rows shape is read defensively per driver (MySQL is
+  // SQL-generation/simulated in tests — no live proof).
+  const conditionalUpdate = async (
+    patch: Record<string, unknown>,
+    where: any
+  ): Promise<boolean> => {
+    const values: Record<string, unknown> = { ...patch };
+    if ("nextRetryAt" in values) {
+      values.nextRetryAt = shapeTimestampForColumn(
+        col("nextRetryAt"),
+        (values.nextRetryAt as string | null) ?? null
+      );
+    }
+    values.updatedAt = shapeTimestampForColumn(
+      col("updatedAt"),
+      new Date().toISOString()
+    );
+    const query = db.update(table).set(mapper.toDbValues(values)).where(where);
+    const result =
+      typeof query.returning === "function"
+        ? await query.returning({ id: col("id") })
+        : await query;
+    if (Array.isArray(result)) {
+      const head = result[0] as any;
+      if (head && typeof head === "object" && "affectedRows" in head) {
+        return Number(head.affectedRows) > 0;
+      }
+      return result.length > 0;
+    }
+    const affected =
+      (result as any)?.affectedRows ?? (result as any)?.rowsAffected;
+    return typeof affected === "number" ? affected > 0 : false;
+  };
+
   return {
     inTransaction(tx) {
       return createDrizzleOutboxStore({ ...options, db: tx.getDb() });
@@ -199,36 +235,37 @@ export function createDrizzleOutboxStore<TDb = any, TTable = any>(
       // and duplicate deliveries of an already-claimed attempt match
       // no row. (MySQL is SQL-generation/simulated in tests; the
       // affected-rows shape is read defensively per driver.)
-      const query = db
-        .update(table)
-        .set(
-          mapper.toDbValues({
-            status: "processing",
-            attempts: attempt,
-            updatedAt: shapeTimestampForColumn(col("updatedAt"), new Date().toISOString()),
-          })
+      return conditionalUpdate(
+        { status: "processing", attempts: attempt },
+        and(
+          eq(col("id"), id),
+          inArray(col("status"), ["pending", "processing"]),
+          lt(col("attempts"), attempt)
         )
-        .where(
-          and(
-            eq(col("id"), id),
-            inArray(col("status"), ["pending", "processing"]),
-            lt(col("attempts"), attempt)
-          )
-        );
-      const result =
-        typeof query.returning === "function"
-          ? await query.returning({ id: col("id") })
-          : await query;
-      if (Array.isArray(result)) {
-        const head = result[0] as any;
-        if (head && typeof head === "object" && "affectedRows" in head) {
-          return Number(head.affectedRows) > 0;
-        }
-        return result.length > 0;
-      }
-      const affected =
-        (result as any)?.affectedRows ?? (result as any)?.rowsAffected;
-      return typeof affected === "number" ? affected > 0 : false;
+      );
+    },
+    async claimPending(id) {
+      // Pre-enqueue gate: only a still-pending record moves to
+      // processing; attempts are untouched. A record the poll
+      // already delivered/failed/claimed matches no row.
+      return conditionalUpdate(
+        { status: "processing", lastError: null, nextRetryAt: null },
+        and(eq(col("id"), id), eq(col("status"), "pending"))
+      );
+    },
+    async resetClaim(id, expectedAttempts) {
+      // Recovery gate: only the exact stuck state the caller read
+      // (processing, same attempt count) resets. A newer queue
+      // claim, a terminal transition, or another recovery's reset
+      // matches no row.
+      return conditionalUpdate(
+        { status: "processing", attempts: 0, nextRetryAt: null },
+        and(
+          eq(col("id"), id),
+          eq(col("status"), "processing"),
+          eq(col("attempts"), expectedAttempts)
+        )
+      );
     },
     async listByStatus(status, limit = 50) {
       const rows = await db

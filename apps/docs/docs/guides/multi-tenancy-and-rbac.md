@@ -258,8 +258,10 @@ same way: cross-tenant by-id access answers 404, an unresolved tenant
 answers 403 — never an all-tenants fallback — and server-generated
 ids cannot collide across tenants. Metadata field *definitions* are
 the deliberate exception alongside jobs and currency: registered
-once, the same for all tenants (gate definition writes in the
-plugin `authorize` hook); only metadata *values* are tenant-scoped.
+once, the same for all tenants (definition writes are
+operator-level, behind the separate default-deny
+`authorizeDefinitions` hook — a tenant admin cannot redefine the
+shared shape); only metadata *values* are tenant-scoped.
 
 Single-tenant deployments opt out explicitly, per plugin:
 

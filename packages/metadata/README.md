@@ -39,7 +39,11 @@ const app = createApp({
   adapter,
   plugins: [
     createMetadataPlugin({
+      // Tenant-facing: definition reads, validation, values.
       authorize: (c, ctx) => !!ctx?.user?.isAdmin,
+      // Operator-only: redefining the shared shape (default-deny
+      // when omitted; seed in code instead).
+      authorizeDefinitions: (c, ctx) => !!ctx?.user?.isOperator,
       // Explicit stores — no implicit in-memory default. The memory
       // stores are the explicit dev/test choice.
       definitions: createDrizzleMetadataDefinitionStore({
@@ -80,8 +84,13 @@ into your migration — Honocube never creates them):
 
 ## Notes
 
-- Definitions are shared (same for all tenants; gate definition
-  writes in `authorize`); values are tenant-scoped and fail closed.
+- Definitions are shared (same for all tenants) and operator-level:
+  definition writes need the separate `authorizeDefinitions` hook
+  and deny by default without it — `authorize` (tenant admin) and
+  `public: true` never grant them. Values are tenant-scoped and
+  fail closed. Value routes do not verify the record exists or
+  apply per-record resource permissions; gate that in `authorize`
+  (its context carries the path) if it matters.
   Single-tenant deployments opt in with `tenancy: { mode: "single" }`.
   Unstamped values rows use the `''` tenant sentinel so the unique
   index covers them.
