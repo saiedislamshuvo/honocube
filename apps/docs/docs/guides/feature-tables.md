@@ -6,6 +6,12 @@ import KernelTableGists from './_kernel-table-gists.md';
 import AuditTableGists from './_audit-table-gists.md';
 import WebhooksTableGists from './_webhooks-table-gists.md';
 import CustomFieldsTableGists from './_custom-fields-table-gists.md';
+import NotificationsTableGists from './_notifications-table-gists.md';
+import AutomationTableGists from './_automation-table-gists.md';
+import MediaTableGists from './_media-table-gists.md';
+import EmailTableGists from './_email-table-gists.md';
+import DomainsTableGists from './_domains-table-gists.md';
+import CurrencyTableGists from './_currency-table-gists.md';
 
 # Feature tables: ports, gists, adapters
 
@@ -114,13 +120,13 @@ table** — they are vendor-port-only, like auth:
 
 ## Plugin tables
 
-Audit, webhooks and custom-fields follow the full pattern: typed
-port, gist per dialect below, typed reference adapter with column
+Every table-owning plugin follows the full pattern: typed port,
+gist per dialect below, typed reference adapter with column
 mapping, explicit store choice (no implicit in-memory default —
-memory stores are a deliberate dev/test choice). The remaining
-plugins (notifications, automation, media, email, domains, currency)
-land here as each is converted; until then their READMEs document
-their current schema factories.
+memory stores/managers are a deliberate dev/test choice, passed
+explicitly). Two-store plugins (notifications, automation,
+currency) require both stores; domains requires a store or an
+explicit manager.
 
 Wiring is the same shape for each — declare (or copy) the table,
 pass it with your `db` to the adapter, pass the store to the plugin:
@@ -178,3 +184,71 @@ unique index. `defaultValue` is JSON-encoded so its type
 round-trips (number `12`, string `"5"`, boolean, object).
 
 <CustomFieldsTableGists />
+
+### Notifications (`@honocube/notifications`)
+
+Both stores (`store`, `ruleStore`) are required, on the plugin and
+the engine. JSON fields (`data`, `conditions`, `template`,
+`channels`) are native `jsonb`/`json` values on PostgreSQL/MySQL
+and JSON text on SQLite/D1; `created_at` is epoch milliseconds
+(`bigint` on PostgreSQL/MySQL — a 32-bit integer would overflow).
+
+<NotificationsTableGists />
+
+### Automation (`@honocube/automation`)
+
+Both stores (`ruleStore`, `runStore`) are required, on the plugin
+and the engine. `conditions`/`actions`/`action_details` follow the
+same JSON rule; the run `timestamp` is epoch milliseconds
+(`bigint` on PostgreSQL/MySQL).
+
+<AutomationTableGists />
+
+### Media (`@honocube/media`)
+
+`size` is a byte count (`bigint` on PostgreSQL/MySQL — files pass
+2 GiB); `created_at`/`updated_at` are timestamps shaped per column.
+There is no attachments table yet: `collection`/`record_id` carry
+the record link.
+
+<MediaTableGists />
+
+### Email (`@honocube/email`)
+
+`translations`/`tokens` follow the JSON rule; `created_at`/
+`updated_at` are epoch milliseconds (`bigint` on
+PostgreSQL/MySQL). `layout_id` is an **external reference** to an
+operator-owned layout — there is no layouts table and the id is
+never validated; resolve it in your render path or pass
+`defaultLayout`. There is no sent-email log table.
+
+<EmailTableGists />
+
+### Domains (`@honocube/domains`)
+
+One of `store` or `manager` is required. The unique index on the
+normalized `domain` is the race-safe conflict backstop — dedupe
+existing rows before adding it. The store port is
+trusted/operator-level by design (no tenant scope: host resolution
+needs the full registry before any tenant is known); tenant
+enforcement lives in the manager and plugin routes, so never
+expose a store to tenant code. The persistent manager resolves
+hosts from a hydrated snapshot — other instances' writes appear
+after `hydrate()`.
+
+<DomainsTableGists />
+
+### Currency (`@honocube/currency`)
+
+`manager`, or both `store` and `rateStore`, is required (plus the
+`scope: "global"` acknowledgement — currencies/rates/base are
+platform-global). Rates are exact `numeric`/`decimal(20, 10)` on
+PostgreSQL/MySQL and `real` on SQLite/D1, which has no decimal
+type; the port boundary stays `number`. One base currency is
+enforced by a partial unique index on PostgreSQL/SQLite —
+**check your table** if you ran older shipped SQL: clear duplicate
+`is_base` rows, then add the index from the gist. MySQL has no
+partial indexes; there the transactional `setBaseCurrency` is the
+guard.
+
+<CurrencyTableGists />
