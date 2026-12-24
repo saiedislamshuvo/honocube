@@ -13,6 +13,7 @@ import { createAutomationPlugin } from "../../../automation/src/plugin.js";
 import { createCustomFieldsPlugin } from "../../../custom-fields/src/plugin.js";
 import { createMemoryCustomFieldDefStore } from "../../../custom-fields/src/store.js";
 import { createEmailPlugin } from "../../../email/src/plugin.js";
+import { createMemoryEmailTemplateStore } from "../../../email/src/store.js";
 import { createMediaPlugin } from "../../../media/src/plugin.js";
 import { createNotificationsPlugin } from "../../../notifications/src/plugin.js";
 import { createWebhookPlugin } from "../../../webhooks/src/plugin.js";
@@ -200,8 +201,9 @@ describe("fail-fast defaults (P0.6)", () => {
     // Custom-fields store is explicit/required (Phase 2).
     expect(() => createCustomFieldsPlugin({ runtime: "workers" } as any))
       .toThrow(/store is required/);
+    // Email store is explicit/required (Phase 3).
     expect(() => createEmailPlugin({ runtime: "workers" } as any))
-      .toThrow(/HONOCUBE_MEMORY_STORE_EMAIL_STORE/);
+      .toThrow(/store is required/);
     // Media store is explicit/required (Phase 3).
     expect(() => createMediaPlugin({ runtime: "node-multi" } as any))
       .toThrow(/store is required/);
@@ -240,16 +242,23 @@ describe("fail-fast defaults (P0.6)", () => {
   });
 
   it("app-level runtime threads through PluginContext to plugin registration", () => {
-    const workersApp = createApp({ adapter: fakeAdapter, runtime: "workers" } as any);
-    expect(() =>
-      workersApp.defineApi({}, { plugins: [createEmailPlugin({ public: true })] } as any)
-    ).toThrow(/HONOCUBE_MEMORY_STORE_EMAIL_STORE/);
+    // Email store is explicit/required (Phase 3): an explicitly passed
+    // memory store under workers is allowed with a warning at
+    // registration (the implicit default that used to throw is gone).
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const workersApp = createApp({ adapter: fakeAdapter, runtime: "workers" } as any);
+      workersApp.defineApi({}, { plugins: [createEmailPlugin({ public: true, store: createMemoryEmailTemplateStore() })] } as any);
+      expect(warn.mock.calls.flat().join("\n")).toMatch(/HONOCUBE_MEMORY_STORE_EMAIL_STORE/);
+    } finally {
+      warn.mockRestore();
+    }
 
     const { warns, logger } = captureLogger();
     const singleApp = createApp({
       adapter: fakeAdapter, logger, runtime: "node-single",
     } as any);
-    singleApp.defineApi({}, { plugins: [createEmailPlugin({ public: true })] } as any);
+    singleApp.defineApi({}, { plugins: [createEmailPlugin({ public: true, store: createMemoryEmailTemplateStore() })] } as any);
     expect(warns).toEqual([]);
   });
 });

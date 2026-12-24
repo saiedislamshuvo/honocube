@@ -83,7 +83,7 @@ describe("createEmailPlugin — engine, store, routes (Issue #254)", () => {
 
     const denyApp = createApp({
       adapter: {} as any,
-      plugins: [createEmailPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => false })],
+      plugins: [createEmailPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => false, store: createMemoryEmailTemplateStore() })],
     });
     expect((await denyApp.defineApi({}).request("/email-templates")).status).toBe(403);
   });

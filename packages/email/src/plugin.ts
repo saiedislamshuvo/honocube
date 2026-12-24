@@ -13,17 +13,26 @@ import {
   tenantScopeMatches,
   isPluginTenantConflictError,
   assertStoreChoice,
-  tagMemoryStore,
 } from "@honocube/contracts";
 import { renderEmailTemplate } from "./templates.js";
 import type { EmailTemplateStore } from "./store.js";
-import { createMemoryEmailTemplateStore } from "./store.js";
 
 export interface EmailPluginOptions {
-  store?: EmailTemplateStore;
+  /**
+   * Persistence port — required; there is no implicit in-memory
+   * default (table-ports pattern, audit precedent). Pass the Drizzle
+   * store from `@honocube/email/drizzle`, your own port
+   * implementation, or `createMemoryEmailTemplateStore()` as an
+   * explicit dev/test choice.
+   */
+  store: EmailTemplateStore;
   /** Sending adapter (Resend/SES/…) — used by the optional /email-templates/:id/send route. */
   sender?: EmailPort;
-  /** Default layout used when a template has none. */
+  /**
+   * Default layout used when a template has none. A template's
+   * `layoutId` is an external reference to an operator-owned layout
+   * (no layouts table ships); resolve it in your render path.
+   */
   defaultLayout?: EmailLayout;
   authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
   /** Tenant isolation (C4); default multi, `{mode:"single"}` opts out. */
@@ -35,9 +44,16 @@ export interface EmailPluginOptions {
   state?: RuntimeStateConfig;
 }
 
-export function createEmailPlugin(options: EmailPluginOptions = {}): Plugin {
-  const store = options.store ??
-    tagMemoryStore(createMemoryEmailTemplateStore(), "email.store", "implicit");
+export function createEmailPlugin(options: EmailPluginOptions): Plugin {
+  if (!options?.store) {
+    throw new Error(
+      `createEmailPlugin: store is required — there is no implicit ` +
+        `in-memory default. Pass the Drizzle store from ` +
+        `"@honocube/email/drizzle", your own port implementation, ` +
+        `or createMemoryEmailTemplateStore() as an explicit dev/test choice.`
+    );
+  }
+  const store = options.store;
   const assertStore = (runtime?: RuntimeKind, state?: RuntimeStateConfig) =>
     assertStoreChoice({ concern: "email.store", store, runtime, state });
   if (options.runtime !== undefined || options.state !== undefined) {
