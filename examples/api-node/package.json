@@ -1,6 +1,7 @@
 {
   "dependencies": {
     "@honocube/api": "*",
+    "@honocube/audit": "*",
     "@libsql/client": "^0.18.0",
     "drizzle-orm": "^0.45.2",
     "hono": "^4.0.0",
