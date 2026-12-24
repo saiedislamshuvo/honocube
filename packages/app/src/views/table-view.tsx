@@ -16,6 +16,9 @@ import {
   useCollectionList,
   useApiClient,
   toHumanLabel,
+  canUseMethod,
+  collectionEndpoint,
+  systemFieldsOf,
   type Collection,
   type BulkAction,
   type TableViewProps,
@@ -85,7 +88,7 @@ export function TableView<TCollection extends Collection<any>>({
         if (onToggleField) {
           await onToggleField(record, fieldKey, nextVal);
         } else if (apiClient && recordId !== undefined) {
-          const endpoint = collection.endpoint || `/${collection.name}`;
+          const endpoint = collectionEndpoint(collection);
           await apiClient.patch(`${endpoint}/${recordId}`, { [fieldKey]: nextVal });
         }
       } catch (err) {
@@ -117,12 +120,18 @@ export function TableView<TCollection extends Collection<any>>({
       }
     }
 
-    // Automatically provision bulk actions for boolean fields
-    if (enableInlineToggle && collection.fields) {
+    // Automatically provision bulk actions for boolean fields — only
+    // when the opt-in batch-update method is actually mounted (and not
+    // hidden by the permissions mirror); otherwise no dead buttons.
+    if (enableInlineToggle && collection.fields && canUseMethod(collection, "batch-update")) {
       for (const [key, fieldDef] of Object.entries(collection.fields)) {
         const field: any =
           typeof (fieldDef as any)?.build === "function" ? (fieldDef as any).build() : fieldDef;
-        if (field.type === "boolean" && !field.readOnly) {
+        if (
+          field.type === "boolean" &&
+          !field.readOnly &&
+          !systemFieldsOf(collection).has(key)
+        ) {
           if (
             Array.isArray(collection.table?.inlineToggle) &&
             !collection.table.inlineToggle.includes(key)
@@ -147,7 +156,7 @@ export function TableView<TCollection extends Collection<any>>({
                 } else {
                   const client = api || apiClient;
                   if (client) {
-                    await client.patch(`${collection.endpoint || `/${collection.name}`}/batch-update`, {
+                    await client.patch(`${collectionEndpoint(collection)}/batch-update`, {
                       ids: selectedIds,
                       data: { [key]: true },
                     });
@@ -167,7 +176,7 @@ export function TableView<TCollection extends Collection<any>>({
                 } else {
                   const client = api || apiClient;
                   if (client) {
-                    await client.patch(`${collection.endpoint || `/${collection.name}`}/batch-update`, {
+                    await client.patch(`${collectionEndpoint(collection)}/batch-update`, {
                       ids: selectedIds,
                       data: { [key]: false },
                     });

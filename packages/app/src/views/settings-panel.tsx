@@ -25,6 +25,8 @@ import {
   type SubCollectionFieldConfig,
   type SettingsPanelProps,
   type FormFieldState,
+  collectionEndpoint,
+  writePayload,
 } from "@honocube/core";
 import { FormField } from "./form-field.js";
 import { ChildTable } from "./child-table.js";
@@ -66,11 +68,14 @@ function ConnectedSettingsPanelContent<TCollection extends Collection<any>>({
       if (onSave) {
         await onSave(values);
       } else if (client) {
-        const endpoint = collection.endpoint || `/api/${collection.name}`;
+        const endpoint = collectionEndpoint(collection);
+        const payload = writePayload(collection, values as Record<string, any>, {
+          mode: "update",
+        });
         if (recordId !== undefined && recordId !== null) {
-          await client.patch(`${endpoint}/${recordId}`, values);
+          await client.patch(`${endpoint}/${recordId}`, payload);
         } else {
-          await client.patch(endpoint, values);
+          await client.patch(endpoint, payload);
         }
       }
     },

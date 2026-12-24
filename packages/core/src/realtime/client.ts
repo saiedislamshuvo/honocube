@@ -17,7 +17,10 @@ export interface RealtimeClientOptions {
   url: string;
   resources?: string[];
   types?: string[];
-  tenantId?: string;
+  // No tenant option: the server resolves the tenant from the request
+  // (auth/membership/host) and rejects a `tenantId` query param. Tenant
+  // selection, where supported, rides the same header/cookie the API
+  // client uses — never the events URL.
   autoConnect?: boolean;
   reconnectInterval?: number;
   maxReconnectInterval?: number;
@@ -47,7 +50,6 @@ export function createRealtimeClient(options: RealtimeClientOptions): RealtimeCl
     url,
     resources,
     types,
-    tenantId,
     autoConnect = true,
     reconnectInterval = 2000,
     maxReconnectInterval = 30000,
@@ -116,7 +118,9 @@ export function createRealtimeClient(options: RealtimeClientOptions): RealtimeCl
 
   const connect = () => {
     if (typeof window === "undefined" || typeof EventSource === "undefined") {
-      updateStatus("connected"); // SSR / Node mock status
+      // SSR / Node: no stream exists, so report disconnected rather
+      // than claiming a live connection that will never deliver.
+      updateStatus("disconnected");
       return;
     }
 
@@ -131,7 +135,6 @@ export function createRealtimeClient(options: RealtimeClientOptions): RealtimeCl
     const queryParams = new URLSearchParams();
     if (resources && resources.length > 0) queryParams.set("resources", resources.join(","));
     if (types && types.length > 0) queryParams.set("types", types.join(","));
-    if (tenantId) queryParams.set("tenantId", tenantId);
 
     const fullUrl = queryParams.toString() ? `${url}?${queryParams.toString()}` : url;
 

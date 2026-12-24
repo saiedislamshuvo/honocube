@@ -11,7 +11,8 @@ export function evaluateFieldCapability<TRecord extends Record<string, any>>(
   field: FieldConfig<any> | undefined,
   record: TRecord,
   user?: Record<string, unknown>,
-  workflow?: WorkflowConfig<any>
+  workflow?: WorkflowConfig<any>,
+  systemField = false
 ): FieldCapabilityState {
   if (!field) {
     return {
@@ -39,7 +40,10 @@ export function evaluateFieldCapability<TRecord extends Record<string, any>>(
   // 2. Computed fields or documents in locked workflow state are inherently read-only
   const isComputed = field.type === "computed";
   const isLocked = isRecordLocked(workflow, record);
-  const readOnly = isComputed || isLocked || Boolean(field.readOnly);
+  // Kernel-managed fields (tenant, timestamps, series, workflow status,
+  // hidden/soft-delete stamps) are display-only in forms.
+  const readOnly =
+    isComputed || isLocked || systemField || field.type === "series" || Boolean(field.readOnly);
 
   // 3. Evaluate disabled rule (readOnly automatically disables direct input)
   let disabled = readOnly;

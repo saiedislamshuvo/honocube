@@ -1,6 +1,6 @@
 // Automation contracts live in @honocube/contracts (RFC 0003 Phase 2.2 —
-// core holds no server runtime; import createAutomationEngine from
-// @honocube/api).
+// core holds no server runtime; the engine lives in
+// @honocube/automation).
 export type {
   AutomationTriggerEvent,
   AutomationActionType,

@@ -168,16 +168,12 @@ export function AsyncCombobox({
           const basePath = endpoint || `/api/${target}`;
           const detailPath = `${basePath}/${encodeURIComponent(strVal)}`;
 
+          // Remote reads go through the API client only: a raw fetch
+          // would bypass auth/tenant headers.
           let rawData: any;
           if (appContext?.client) {
             const res = await appContext.client.get<any>(detailPath);
             rawData = res?.data ?? res;
-          } else if (typeof fetch !== "undefined") {
-            const res = await fetch(detailPath, { signal: controller.signal });
-            if (res.ok) {
-              const json = await res.json();
-              rawData = json?.data ?? json;
-            }
           }
 
           if (isMounted && rawData) {
@@ -273,20 +269,6 @@ export function AsyncCombobox({
             const res = await appContext.client.get<any>(basePath, params);
             responseData = res?.data ?? res;
             metaData = res?.meta;
-          } else if (typeof fetch !== "undefined") {
-            const searchParams = new URLSearchParams();
-            Object.entries(params).forEach(([k, v]) => {
-              if (v !== undefined && v !== null) {
-                searchParams.set(k, String(v));
-              }
-            });
-            const url = `${basePath}?${searchParams.toString()}`;
-            const res = await fetch(url);
-            if (res.ok) {
-              const json = await res.json();
-              responseData = json?.data ?? json;
-              metaData = json?.meta;
-            }
           }
 
           const rawItems: any[] = Array.isArray(responseData)

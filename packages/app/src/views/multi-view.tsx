@@ -25,7 +25,14 @@ export function CollectionMultiView<TCollection extends Collection<any>>({
   // 1. Resolve available views from collection configuration
   const resolvedAvailableViews: ViewType[] = useMemo(() => {
     if (propAvailableViews && propAvailableViews.length > 0) {
-      return propAvailableViews;
+      // Only views that exist are offered; unknown vocabulary (e.g. a
+      // removed view type) is dropped instead of silently rendering
+      // the table under another name.
+      const known: ViewType[] = [
+        "table", "list", "grid", "kanban", "calendar", "tree", "spreadsheet",
+      ];
+      const valid = propAvailableViews.filter((v) => known.includes(v));
+      if (valid.length > 0) return valid;
     }
 
     const views: ViewType[] = ["table"];
@@ -40,10 +47,13 @@ export function CollectionMultiView<TCollection extends Collection<any>>({
   }, [collection, propAvailableViews]);
 
   // 2. Active View State
+  const requestedView = defaultView || collection.defaultView;
   const initialView =
-    defaultView ||
-    collection.defaultView ||
-    (resolvedAvailableViews.includes("table") ? "table" : resolvedAvailableViews[0] || "table");
+    requestedView && resolvedAvailableViews.includes(requestedView)
+      ? requestedView
+      : resolvedAvailableViews.includes("table")
+        ? "table"
+        : resolvedAvailableViews[0] || "table";
 
   const [activeView, setActiveView] = useState<ViewType>(initialView);
 

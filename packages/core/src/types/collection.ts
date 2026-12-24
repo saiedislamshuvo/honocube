@@ -10,7 +10,6 @@ import type {
   GridViewConfig,
   KanbanViewConfig,
   CalendarViewConfig,
-  GanttViewConfig,
   TreeViewConfig,
   SpreadsheetViewConfig,
   SelectableFieldKeys,
@@ -20,6 +19,38 @@ import type {
 import type { WorkflowConfig } from "./workflow.js";
 
 export type PresentationMode = "dialog" | "drawer" | "page" | "inline";
+
+/**
+ * Resource operations the backend can mount. `list`/`detail`/`create`/
+ * `update`/`delete` are default methods; the rest are opt-in and only
+ * exist when the backend resource lists them in `methods` (some also
+ * need their config: workflow, import, softDelete). The frontend mirrors
+ * that declaration so it never offers an operation the server did not
+ * mount. Mirroring is optional: with no `methods` declared, only the
+ * default methods are assumed.
+ */
+export type ResourceMethod =
+  | "list"
+  | "detail"
+  | "create"
+  | "update"
+  | "delete"
+  | "transition"
+  | "batch-create"
+  | "batch-update"
+  | "batch-delete"
+  | "batch-transition"
+  | "aggregate"
+  | "import"
+  | "restore"
+  | "sync-downstream";
+
+/**
+ * Frontend permission mirror, per method. When a permissions config is
+ * present at all, a method with no explicit `true` is hidden
+ * (default-hide); the server still authorizes every request.
+ */
+export type CollectionPermissions = Partial<Record<ResourceMethod, boolean>>;
 
 export interface PresentationConfig {
   create?: PresentationMode;
@@ -94,11 +125,25 @@ export interface CollectionConfig<
   grid?: GridViewConfig<Extract<keyof TFields, string>>;
   kanban?: KanbanViewConfig<Extract<keyof TFields, string>, SelectableFieldKeys<TFields>>;
   calendar?: CalendarViewConfig<Extract<keyof TFields, string>, DateFieldKeys<TFields>>;
-  gantt?: GanttViewConfig<Extract<keyof TFields, string>, DateFieldKeys<TFields>>;
   tree?: TreeViewConfig<Extract<keyof TFields, string>>;
   spreadsheet?: SpreadsheetViewConfig<Extract<keyof TFields, string>>;
   defaultView?: ViewType;
   workflow?: WorkflowConfig<InferRecord<TFields>>;
+  /** Backend methods mirrored for opt-in awareness (see ResourceMethod). */
+  methods?: ResourceMethod[];
+  /** Permission mirror; present config means default-hide (see above). */
+  permissions?: CollectionPermissions;
+  /** Backend `metadata: true` mirror: values ride as nested `metadata`. */
+  metadata?: boolean;
+  /**
+   * Kernel-managed fields that are never client-writable (hidden fields,
+   * soft-delete stamp, timestamps, tenant field, naming series, …).
+   * Stripped from every write payload and rendered read-only in forms.
+   * Derived automatically when importing a backend resource definition.
+   */
+  systemFields?: string[];
+  /** Tenant column name; server-derived, never sent in write payloads. */
+  tenantField?: string;
   sidePanel?: SidePanelConfig;
   presentation?: PresentationConfig;
   versionControl?: boolean | { field?: string; strategy?: "optimistic" };
@@ -127,10 +172,14 @@ export interface BaseDerivedCollectionConfig<
   grid?: GridViewConfig<string>;
   kanban?: KanbanViewConfig<string, string>;
   calendar?: CalendarViewConfig<string, string>;
-  gantt?: GanttViewConfig<string, string>;
   tree?: TreeViewConfig<string>;
   defaultView?: ViewType;
   workflow?: WorkflowConfig<any>;
+  methods?: ResourceMethod[];
+  permissions?: CollectionPermissions;
+  metadata?: boolean;
+  systemFields?: string[];
+  tenantField?: string;
   sidePanel?: SidePanelConfig;
   presentation?: PresentationConfig;
   versionControl?: boolean | { field?: string; strategy?: "optimistic" };

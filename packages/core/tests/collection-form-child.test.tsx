@@ -155,6 +155,8 @@ describe("Collection Form Child Collections Integration", () => {
     itemsHelper.updateRow(0, { name: "Arc Reactor", qty: 2 });
     await formHook.handleSubmit();
 
+    // Computed rollups (parent and child rows) are display-only and
+    // never sent as client-writable values.
     expect(mockPost).toHaveBeenCalledWith(
       "/api/orders",
       expect.objectContaining({
@@ -163,12 +165,13 @@ describe("Collection Form Child Collections Integration", () => {
           expect.objectContaining({
             name: "Arc Reactor",
             qty: 2,
-            amount: 20,
           }),
         ],
-        subtotal: 20,
-        total: 22,
       })
     );
+    const sent = mockPost.mock.calls[0][1];
+    expect(sent).not.toHaveProperty("subtotal");
+    expect(sent).not.toHaveProperty("total");
+    expect(sent.items[0]).not.toHaveProperty("amount");
   });
 });

@@ -41,6 +41,7 @@ export {
 export {
   fromResource,
   fromDrizzleTable,
+  deriveContractFromResource,
   deriveFieldsFromResource,
   deriveFieldsFromDrizzleTable,
   deriveFieldsFromZod,
@@ -55,6 +56,16 @@ export {
   unwrapResourceConfig,
 } from "./core/derivation.js";
 export type { DerivedCollectionDefinition } from "./core/derivation.js";
+export {
+  DEFAULT_METHODS,
+  OPT_IN_METHODS,
+  collectionEndpoint,
+  hasMethod,
+  canUseMethod,
+  systemFieldsOf,
+  writePayload,
+} from "./core/contract.js";
+export type { WritePayloadOptions } from "./core/contract.js";
 
 // Client & Network
 export { createApiClient } from "./client/api-client.js";
@@ -140,6 +151,8 @@ export {
   getStateMetadata,
   isRecordLocked,
   getAvailableTransitions,
+  workflowField,
+  workflowTransitions,
 } from "./workflow/engine.js";
 export type {
   AvailableTransition,
@@ -291,6 +304,8 @@ export type {
   DocumentAction,
   BulkAction,
   CollectionIdentifier,
+  ResourceMethod,
+  CollectionPermissions,
 } from "./types/collection.js";
 
 export type {
@@ -361,7 +376,6 @@ export type {
   GridViewConfig,
   KanbanViewConfig,
   CalendarViewConfig,
-  GanttViewConfig,
   TreeViewConfig,
   SpreadsheetViewConfig,
   SelectableFieldKeys,

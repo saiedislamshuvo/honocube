@@ -1,6 +1,6 @@
 // Webhook contracts and stateless signing/matching utilities live in
 // @honocube/contracts (RFC 0003 Phase 2.2 — core holds no server runtime;
-// import createWebhookManager from @honocube/api).
+// the manager lives in @honocube/webhooks).
 export {
   generateWebhookSecret,
   isWebhookEventMatch,

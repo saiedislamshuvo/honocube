@@ -4,7 +4,6 @@ export type ViewType =
   | "grid"
   | "kanban"
   | "calendar"
-  | "gantt"
   | "tree"
   | "spreadsheet";
 
@@ -58,18 +57,6 @@ export interface CalendarViewConfig<
   start?: TDateKeys;
   end?: TDateKeys;
   colorField?: TFieldKeys;
-}
-
-export interface GanttViewConfig<
-  TFieldKeys extends string = string,
-  TDateKeys extends string = TFieldKeys,
-  TProgressKeys extends string = TFieldKeys
-> {
-  title?: TFieldKeys;
-  start: TDateKeys;
-  end?: TDateKeys;
-  progress?: TProgressKeys;
-  dependencies?: TFieldKeys;
 }
 
 export interface TreeViewConfig<TFieldKeys extends string = string> {

@@ -29,6 +29,35 @@ Contains **ZERO** UI rendering components, styling tokens, or Tailwind/Radix dep
 - **Theme Contracts**: `createTheme`, `isHonoCubeTheme`, `resolveTheme`, `HonoCubeTheme`, `ThemeComponents`
 - **Type Definitions**: Comprehensive TypeScript models for fields, collections, views, workflows, and workspace applications
 
+## Backend contract
+
+The frontend config is its own declaration, separate from the backend
+resource definition. Importing the backend definition is optional:
+`defineCollection({ resource })` derives the contract facts (mounted
+`methods`, `metadata` opt-in, `workflow`, kernel-managed
+`systemFields`, `tenantField`), and explicit frontend config overrides
+any of them. A hand-written collection declares the same facts itself:
+
+- **Resources live in routes**: set `endpoint` to the actual mount path;
+  without it, `/api/<name>` is assumed.
+- **Opt-in methods**: `transition`, `batch-*`, `import`, `restore`,
+  `aggregate`, and `sync-downstream` are only offered when declared in
+  `methods`. With no `methods` mirror, only the default CRUD methods
+  are assumed. A `permissions` config default-hides every method it
+  does not explicitly grant; the server still authorizes.
+- **Workflow**: actions execute through `POST /:id/transition`
+  (`{ action, reason?, expectedState?, expectedVersion? }`), never a
+  PATCH of the status field. The backend `actions` shape and the
+  detail response's `allowedActions` are honored; `requireReason`
+  actions prompt for a reason.
+- **Kernel fields** (tenant, timestamps, soft-delete stamp, hidden
+  fields, naming series, workflow status, computed/read-only fields)
+  are stripped from write payloads and rendered read-only in forms.
+  Metadata values ride as the nested `metadata` object only when the
+  collection mirrors `metadata: true`.
+- **Realtime**: the tenant is resolved by the server from the request;
+  it is never sent as an events-URL query parameter.
+
 ## Installation
 
 ```bash

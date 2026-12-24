@@ -11,6 +11,7 @@ import { validateField, validateRecord } from "./validation.js";
 import { createChildCollectionHelper } from "./child.js";
 import { useCollectionWorkflow } from "../workflow/use-workflow.js";
 import { extractConflictDetails } from "../concurrency/etag.js";
+import { systemFieldsOf } from "../core/contract.js";
 import type { RevisionConflict, ConflictResolutionAction } from "../concurrency/types.js";
 import type {
   CollectionFormOptions,
@@ -212,7 +213,8 @@ export function useCollectionForm<TCollection extends Collection<any>>(
         field,
         form.state.values,
         user,
-        collection.workflow
+        collection.workflow,
+        systemFieldsOf(collection).has(fieldName)
       );
       const fieldErrors = errorsRef.current[fieldName] || [];
       const meta = form.getFieldMeta(fieldName as any);

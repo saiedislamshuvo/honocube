@@ -3,6 +3,7 @@ import type { Collection, InferRecord } from "../types/collection.js";
 import type { ApiResponse, QueryParams } from "../client/api-client.js";
 import { useApiClient } from "./provider.js";
 import { queryKeys } from "./keys.js";
+import { collectionEndpoint } from "../core/contract.js";
 
 export interface UseCollectionListOptions<TCollection extends Collection<any>> {
   collection: TCollection;
@@ -37,7 +38,7 @@ export function useCollectionQuery<TCollection extends Collection<any>>(
   const { collection, id, params, queryOptions } = options;
 
   const isDetail = id !== undefined && id !== null && id !== "";
-  const endpoint = collection.endpoint || `/api/${collection.name}`;
+  const endpoint = collectionEndpoint(collection);
   const requestPath = isDetail ? `${endpoint}/${id}` : endpoint;
 
   const queryKey = isDetail

@@ -20,6 +20,7 @@ describe("DocumentHeader, WorkflowActionBar, and SidePanel", () => {
   const invoices = defineCollection({
     name: "invoices",
     label: "Invoices",
+    methods: ["list", "detail", "create", "update", "delete", "transition"],
     singular: "Invoice",
     identifier: {
       field: "invoiceNumber",

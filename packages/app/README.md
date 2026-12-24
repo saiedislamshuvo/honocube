@@ -1,6 +1,6 @@
 # @honocube/app
 
-Enterprise Application & Workspace framework for HonoCube.
+Workspace UI components for Honocube collections.
 
 Part of the [Honocube](https://github.com/saiedislamshuvo/honocube)
 monorepo — a headless resource framework (kernel/builder) on Hono +
@@ -29,7 +29,7 @@ import { TableView, FormView } from "@honocube/app";
 
 ## Notes
 
-- Turnkey admin/workspace UI built on `@honocube/core` (headless data layer) + `@honocube/ui` (primitives).
+- Workspace UI built on `@honocube/core` (headless data layer) + `@honocube/ui` (primitives). Buildable packages with tests; templates/turnkey packaging come later.
 - React 18/19 and TanStack Query/Table/Form are peer dependencies.
 - The frontend is a proof of concept relative to the backend kernel — evaluate it as such; the headless `@honocube/api` + `@honocube/core` surface is the stable contract.
 
