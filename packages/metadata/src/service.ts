@@ -3,10 +3,10 @@
  *
  * The plugin (`createMetadataPlugin`) is a thin route/validation
  * wrapper over this service; trusted server code can use the service
- * directly with explicit tenant scopes. Definitions are the same for
- * all tenants (registered in code or via routes); definition and
- * value rows are tenant-scoped and fail closed — an unresolved tenant
- * never falls back to another tenant's (or global) metadata.
+ * directly. Definitions are shared — the same for all tenants,
+ * registered in code or via routes, with no tenant scope. Values
+ * are tenant-scoped and fail closed — an unresolved tenant never
+ * falls back to another tenant's values.
  */
 
 import type {
@@ -45,24 +45,17 @@ export interface MetadataService {
   /** Resources with a value store registered (metadata-enabled). */
   readonly resources: readonly string[];
   isEnabled(resource: string): boolean;
-  listDefinitions(
-    scope: PluginTenantScope,
-    resource?: string
-  ): Promise<MetadataFieldDefinition[]>;
-  getDefinition(
-    scope: PluginTenantScope,
-    id: string
-  ): Promise<MetadataFieldDefinition | undefined>;
+  /** Shared definitions (same for all tenants), optionally per resource. */
+  listDefinitions(resource?: string): Promise<MetadataFieldDefinition[]>;
+  getDefinition(id: string): Promise<MetadataFieldDefinition | undefined>;
   defineField(
-    scope: PluginTenantScope,
     definition: MetadataFieldDefinition
   ): Promise<MetadataFieldDefinition>;
   updateDefinition(
-    scope: PluginTenantScope,
     id: string,
     updates: Partial<MetadataFieldDefinition>
   ): Promise<MetadataFieldDefinition | undefined>;
-  deleteDefinition(scope: PluginTenantScope, id: string): Promise<boolean>;
+  deleteDefinition(id: string): Promise<boolean>;
   /** Effective values (stored over defaults) for one record. */
   getValues(
     scope: PluginTenantScope,
@@ -88,9 +81,8 @@ export interface MetadataService {
     resource: string,
     recordId: string | number
   ): Promise<boolean>;
-  /** Pure preview: validate values against the tenant's definitions. */
+  /** Pure preview: validate values against the shared definitions. */
   validate(
-    scope: PluginTenantScope,
     resource: string,
     values: MetadataValues
   ): Promise<{ valid: boolean; errors: Record<string, string> }>;
@@ -161,10 +153,8 @@ export function createMetadataService(options: MetadataServiceOptions): Metadata
     return store;
   };
 
-  const listDefinitions = async (scope: PluginTenantScope, resource?: string) =>
-    (await definitions.list(scope, resource)).filter((d) =>
-      tenantScopeMatches(scope, d.tenantId)
-    );
+  const listDefinitions = async (resource?: string) =>
+    definitions.list(resource);
 
   const assertValidDefinition = (definition: Partial<MetadataFieldDefinition>) => {
     const result = validateMetadataDefinition(definition);
@@ -172,20 +162,16 @@ export function createMetadataService(options: MetadataServiceOptions): Metadata
   };
 
   const assertValidValues = async (
-    scope: PluginTenantScope,
     resource: string,
     values: MetadataValues
   ) => {
-    const defs = await listDefinitions(scope, resource);
+    const defs = await listDefinitions(resource);
     const result = validateMetadataValues(defs, values);
     if (!result.valid) throw new MetadataValidationError(result.errors);
     return defs;
   };
 
-  const getDefinition = async (scope: PluginTenantScope, id: string) => {
-    const item = await definitions.get(id, scope);
-    return item && tenantScopeMatches(scope, item.tenantId) ? item : undefined;
-  };
+  const getDefinition = async (id: string) => definitions.get(id);
 
   return {
     resources: Object.freeze(Object.keys(valueStores)),
@@ -195,34 +181,33 @@ export function createMetadataService(options: MetadataServiceOptions): Metadata
 
     getDefinition,
 
-    async defineField(scope, definition) {
+    async defineField(definition) {
       requireValueStore(definition.resource);
       assertValidDefinition(definition);
-      return definitions.create(
-        { ...definition, tenantId: scope.mode === "system" ? definition.tenantId : scope.tenantId },
-        scope
-      );
+      const { tenantId: _legacyTenant, ...rest } = definition as any;
+      return definitions.create(rest);
     },
 
-    async updateDefinition(scope, id, updates) {
-      const existing = await getDefinition(scope, id);
+    async updateDefinition(id, updates) {
+      const existing = await getDefinition(id);
       if (!existing) return undefined;
-      const merged = { ...existing, ...updates, id, tenantId: existing.tenantId };
+      const { tenantId: _legacyTenant, ...rest } = updates as any;
+      const merged = { ...existing, ...rest, id };
       requireValueStore(merged.resource);
       assertValidDefinition(merged);
-      return definitions.update(id, updates, scope);
+      return definitions.update(id, rest);
     },
 
-    async deleteDefinition(scope, id) {
-      const existing = await getDefinition(scope, id);
+    async deleteDefinition(id) {
+      const existing = await getDefinition(id);
       if (!existing) return false;
-      return definitions.delete(id, scope);
+      return definitions.delete(id);
     },
 
     async getValues(scope, resource, recordId) {
       const store = requireValueStore(resource);
       const [defs, record] = await Promise.all([
-        listDefinitions(scope, resource),
+        listDefinitions(resource),
         store.get(scope, String(recordId)),
       ]);
       const visible =
@@ -235,7 +220,7 @@ export function createMetadataService(options: MetadataServiceOptions): Metadata
 
     async setValues(scope, resource, recordId, values) {
       const store = requireValueStore(resource);
-      await assertValidValues(scope, resource, values ?? {});
+      await assertValidValues(resource, values ?? {});
       return store.set(scope, String(recordId), values ?? {});
     },
 
@@ -251,7 +236,7 @@ export function createMetadataService(options: MetadataServiceOptions): Metadata
         if (value === null || value === undefined) delete merged[key];
         else merged[key] = value;
       }
-      await assertValidValues(scope, resource, merged);
+      await assertValidValues(resource, merged);
       return store.set(scope, String(recordId), merged);
     },
 
@@ -260,9 +245,9 @@ export function createMetadataService(options: MetadataServiceOptions): Metadata
       return store.delete(scope, String(recordId));
     },
 
-    async validate(scope, resource, values) {
+    async validate(resource, values) {
       requireValueStore(resource);
-      const defs = await listDefinitions(scope, resource);
+      const defs = await listDefinitions(resource);
       return validateMetadataValues(defs, values ?? {});
     },
   };

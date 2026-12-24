@@ -2,6 +2,15 @@
 
 Honocube is a **kernel with an orbit** (RFC 0002). This page is the map — what each package is, and the versioning policy (RFC 0003 Phase 6.1/6.4).
 
+:::warning Unreleased main
+These docs describe the current `main` branch, which is **not yet
+published**. npm `latest` for `@honocube/api` is **2.0.2**, and the
+other `@honocube/*` packages and APIs described here are not yet on
+npm — install commands will not fetch the code these pages describe
+until the next release. To try `main`, clone the monorepo and use
+the workspace packages; expect breaking changes before release.
+:::
+
 ---
 
 ## The map

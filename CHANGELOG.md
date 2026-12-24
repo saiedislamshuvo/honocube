@@ -14,7 +14,12 @@ approved API-surface work). No version number yet: the next release
 will be a major bump, numbered by the maintainer at the release gate.
 Nothing here is published. Internal dependency ranges and package
 versions are intentionally untouched until that gate, so the workspace
-keeps installing as one train.
+keeps installing as one train. The docs site (announcement bar +
+notices on the installation/package/plugin/deploy pages), the root
+and package READMEs, the examples, and `llm.txt` now say so where a
+first-day reader lands: npm `latest` is `@honocube/api` 2.0.2, the
+rest of this train is not yet on npm, and trying `main` means
+cloning the monorepo and using the workspace packages.
 
 ### Background jobs (`@honocube/jobs`)
 
@@ -74,10 +79,29 @@ keeps installing as one train.
   PostgreSQL/D1 where scratch drivers exist, MySQL
   SQL-generation (simulated, labelled).
 - **Surface.** `/metadata/definitions*` CRUD, `/metadata/validate`,
-  `/metadata/:resource/:recordId` value get/set/patch/delete, a
-  standalone `createMetadataService` for code registration, and
-  write-seam validation of a payload `metadata` object. Tenant-scoped
-  and fail-closed throughout; UI unbound; auth untouched.
+  `/metadata/:resource/:recordId` value get/set/patch/delete, and a
+  standalone `createMetadataService` for code registration.
+  Tenant-scoped values, fail-closed throughout; UI unbound; auth
+  untouched.
+- **Definitions are shared, values tenant-scoped (P1).**
+  `metadata_definitions` drops its `tenant_id` column (unique
+  `(resource, name)`; one definition shape for all tenants, seeded
+  in code or managed via routes gated by `authorize`), while
+  `<resource>_metadatas` values stay tenant-scoped and fail closed.
+  Definition service/store calls lose their tenant-scope argument;
+  a legacy `tenantId` in a definition body is ignored. Migration
+  (dedupe per-tenant definitions, replace indexes, drop the
+  column) is documented in the metadata guide.
+- **Payload metadata persists on write (P1).** A `metadata` object in
+  a `metadata: true` resource's create/update payload (batch and
+  import included) is validated and persisted through the explicit
+  per-resource value store in the same transaction/driver batch as
+  the record via the new kernel `writeSink` plugin seam — create
+  replaces, update merges (`null` removes), no second call. The
+  Drizzle store is tx/enlist-capable (generated-id creates on D1
+  need a client id, like nested creates); memory/custom stores
+  defer to after-commit. `metadata: true` is authoritative in both
+  directions at assembly.
 
 ### Examples and deploy guides
 

@@ -2,6 +2,15 @@
 
 HonoCube provides opt-in **field-level audit entries** and a **webhook outbox** through separately registered plugin packages. Audit storage and delivery behavior depend on the stores you provide.
 
+:::warning Unreleased main
+These docs describe the current `main` branch, which is **not yet
+published**. npm `latest` for `@honocube/api` is **2.0.2**, and the
+other `@honocube/*` packages and APIs described here are not yet on
+npm — install commands will not fetch the code these pages describe
+until the next release. To try `main`, clone the monorepo and use
+the workspace packages; expect breaking changes before release.
+:::
+
 ---
 
 ## Field-Level Audit Trail
@@ -189,10 +198,13 @@ const webhooksPlugin = createWebhookPlugin({ ...webhookDelivery, jobs });
 Match tenancy on both sides (single-tenant: `tenancy: { mode:
 "single" }` on `createJobs` too). Without `jobs`, behaviour is
 unchanged: inline delivery plus the outbox poll for retries. With
-`jobs`, do not also run the outbox poller for retries — the queue
-owns them; the outbox row and delivery log are still written,
-408/429/5xx and transport errors retry, other 4xx and blocked
-outbound URLs dead-letter, and an enqueue failure falls back to
-inline delivery. The `/webhooks/test` ping stays inline. See the
+`jobs` the queue is the single delivery path: records are claimed
+`processing` before enqueue so the outbox poll never races it; the
+outbox row and delivery log are still written, 408/429/5xx and
+transport errors retry, other 4xx and blocked outbound URLs
+dead-letter, and an enqueue failure never falls back inline (it may
+have landed); stuck `processing` records are re-enqueued by
+`recoverStuckWebhookDeliveries`. The `/webhooks/test` ping stays
+inline. See the
 [background jobs guide](./jobs.md) for the full semantics, including
 `email.send` for `@honocube/email`.

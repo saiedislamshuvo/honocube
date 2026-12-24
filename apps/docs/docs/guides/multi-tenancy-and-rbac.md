@@ -159,7 +159,12 @@ tenancy: {
   platform-admin check, never a request parameter.
 - **Host-based tenancy** (`domains`): the host *selects* a tenant;
   the caller's authenticated membership still *authorizes* it. A
-  mismatch answers 403. `x-forwarded-host` is honoured only with
+  mismatch answers 403, and with no membership evidence at all (the
+  resolver returns nothing and the context carries no tenant claim)
+  the host tenant is never adopted — that also answers 403
+  (`TENANT_MEMBERSHIP_REQUIRED`). A genuinely public host-routed
+  surface returns the host tenant from its own `resolve`; that
+  resolver answer is the membership evidence. `x-forwarded-host` is honoured only with
   `trustProxy: true`, which you set only behind a proxy that
   overwrites forwarded headers — otherwise any client can present
   another tenant's host. The same flag gates forwarded IP headers
@@ -233,13 +238,28 @@ fields by default. Opt specific fields back into system payloads with
 `includeRestrictedFields: ["salary"]` only when the receiving system
 is trusted with them. `hidden` fields can never be opted back in.
 
+Kernel-managed fields are system-only on write, on every surface
+(create, update, batch, import, restore, nested relations):
+`hidden` fields, the soft-delete stamp, the `versionControl` field
+and the configured timestamp fields are stripped from client
+payloads — with or without a validator, and even if a hook or
+validator transform reintroduces them. The one exception is the
+version field on an update, which is the expected-version OCC
+input: it is checked against the stored value and overwritten with
+the next version, never written as supplied. A `version`/`createdAt`
+column the kernel does not manage (no `versionControl`/`timestamps`
+config) stays an ordinary business field.
+
 ## Plugin tenancy
 
 Plugin packages (webhooks, audit, automation, notifications, email,
-media, metadata, domains) isolate their objects by tenant the
+media, metadata values, domains) isolate their objects by tenant the
 same way: cross-tenant by-id access answers 404, an unresolved tenant
 answers 403 — never an all-tenants fallback — and server-generated
-ids cannot collide across tenants.
+ids cannot collide across tenants. Metadata field *definitions* are
+the deliberate exception alongside jobs and currency: registered
+once, the same for all tenants (gate definition writes in the
+plugin `authorize` hook); only metadata *values* are tenant-scoped.
 
 Single-tenant deployments opt out explicitly, per plugin:
 

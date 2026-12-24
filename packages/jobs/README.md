@@ -14,6 +14,11 @@ is no per-tenant job definition, no admin UI bound to jobs, and no
 kernel-owned job table. This is an ordinary package: install it with
 any package manager, with or without mounting the plugin.
 
+> **Not yet published:** this package is part of unreleased
+> `main`. The install command below will not fetch this code until
+> the next release (npm `latest` for `@honocube/api` is **2.0.2**).
+> Clone the monorepo and use the workspace package meanwhile.
+
 ## Install
 
 ```bash
@@ -67,17 +72,16 @@ import {
 const jobs = createJobs({
   adapter: createCloudflareQueueAdapter(env.JOBS),
   jobs: [sendWelcome],
+  // Runner options live here, once — the consumer below runs with them.
+  onDeadLetter: async (result) => {
+    await env.JOBS_DLQ.send(result.envelope);
+  },
 });
 
-// Consumer (same Worker):
+// Consumer (same Worker): pass the client, not a second options object.
 export default {
   fetch: app.fetch,
-  queue: createCloudflareQueueHandler({
-    jobs: [sendWelcome],
-    onDeadLetter: async (result) => {
-      await env.JOBS_DLQ.send(result.envelope);
-    },
-  }),
+  queue: createCloudflareQueueHandler(jobs),
 };
 ```
 
@@ -91,6 +95,15 @@ dead-lettered jobs, so forward them from `onDeadLetter` if you want a
 DLQ — Cloudflare's own DLQ will not see acked messages. Align the
 queue's `max_retries` so it does not cut in before a job's
 `maxAttempts`.
+
+Runner options (`onDeadLetter`, `onResult`, `idempotencyStore`,
+`unknownJob`, `random`) given to `createJobs` reach the consumer:
+the in-memory adapter's in-process dispatch is bound automatically,
+and `createCloudflareQueueHandler(jobs)` (or dispatching a custom
+transport through `jobs.dispatch`/`jobs.runner`) runs with the same
+options. Unknown option keys throw instead of silently no-oping,
+and tuning set in two places with different values throws rather
+than one silently winning (dead-letter/result callbacks compose).
 
 ## Retry and dead-letter semantics
 
@@ -190,7 +203,10 @@ const plugins = [
   idempotency key `webhooks.deliver:<outboxId>`, retry mapped exactly
   from the plugin's `maxAttempts`/`retryBackoffMs`. 408/429/5xx and
   transport errors retry; other 4xx and blocked outbound URLs
-  dead-letter. Enqueue failure falls back to inline delivery.
+  dead-letter. The queue is the single delivery path: records are
+  claimed `processing` before enqueue so the outbox poll never races
+  it, enqueue failure never falls back inline (it may have landed),
+  and `recoverStuckWebhookDeliveries` re-enqueues stuck records.
 - `email.send` — the rendered message snapshot, tenant stamped,
   caller-supplied `idempotencyKey` propagated. Transient sender
   failures retry; permanent ones (4xx except 408/429, explicit

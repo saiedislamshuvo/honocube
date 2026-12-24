@@ -20,6 +20,15 @@ tables behind your back — there is no runtime DDL anywhere. When a
 feature needs a table (idempotency, naming counters, audit logs, …),
 it follows one pattern, modelled on Better Auth:
 
+:::warning Unreleased main
+These docs describe the current `main` branch, which is **not yet
+published**. npm `latest` for `@honocube/api` is **2.0.2**, and the
+other `@honocube/*` packages and APIs described here are not yet on
+npm — install commands will not fetch the code these pages describe
+until the next release. To try `main`, clone the monorepo and use
+the workspace packages; expect breaking changes before release.
+:::
+
 1. **Typed port** — a small interface in the feature package (or
    `@honocube/contracts` for kernel seams). Tenant scope is explicit on
    every method; there is no `any` in the signatures.
@@ -242,11 +251,11 @@ table per metadata-enabled resource, named by you after the resource
 (the gist shows `purchase_order_metadatas` — rename it, one per
 resource). Both stores (`definitions`, and one `values` store per
 resource) are required and explicit; `metadata: true` on a resource
-without its value store fails assembly. One definition per
-(resource, name, tenant) and one values row per (record, tenant),
-enforced by the unique indexes in the gist; `tenant_id` is
-`NOT NULL` with `''` as the sentinel for unstamped rows so the
-indexes cover them. `defaultValue` is JSON-encoded so its type
+without its value store fails assembly (and a store for a resource
+without `metadata: true` fails too). Definitions are shared — one
+per (resource, name), no tenant column; values are tenant-scoped —
+one row per (record, tenant) with `tenant_id` `NOT NULL` and `''`
+as the sentinel for unstamped rows so the unique index covers them. `defaultValue` is JSON-encoded so its type
 round-trips (number `12`, string `"5"`, boolean, object); `values`
 is native `jsonb`/`json` on PostgreSQL/MySQL and JSON text on
 SQLite/D1. See the [metadata guide](./metadata.md) for the full

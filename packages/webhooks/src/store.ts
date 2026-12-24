@@ -70,7 +70,23 @@ export function createMemoryOutboxStore(): OutboxStore & { entries: OutboxRecord
     },
     updateStatus(id, patch) {
       const entry = entries.find((e) => e.id === id);
-      if (entry) Object.assign(entry, patch);
+      if (entry) Object.assign(entry, patch, { updatedAt: new Date().toISOString() });
+    },
+    get(id) {
+      return entries.find((e) => e.id === id);
+    },
+    claim(id, attempt) {
+      const entry = entries.find((e) => e.id === id);
+      if (!entry) return false;
+      if (entry.status !== "pending" && entry.status !== "processing") return false;
+      if ((entry.attempts ?? 0) >= attempt) return false;
+      entry.status = "processing";
+      entry.attempts = attempt;
+      entry.updatedAt = new Date().toISOString();
+      return true;
+    },
+    listByStatus(status, limit = 50) {
+      return entries.filter((e) => e.status === status).slice(0, limit);
     },
     clear(scope) {
       for (let i = entries.length - 1; i >= 0; i--) {

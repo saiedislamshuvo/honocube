@@ -19,10 +19,9 @@ export const metadataDefinitions = sqliteTable("metadata_definitions", {
   description: text("description"),
   required: integer("required", { mode: "boolean" }),
   position: integer("position"),
-  tenantId: text("tenant_id").notNull().default(""),
 }, (t) => [
-  index("metadata_definitions_resource_tenant_idx").on(t.resource, t.tenantId),
-  uniqueIndex("metadata_definitions_resource_name_tenant_unique").on(t.resource, t.name, t.tenantId),
+  index("metadata_definitions_resource_idx").on(t.resource),
+  uniqueIndex("metadata_definitions_resource_name_unique").on(t.resource, t.name),
 ]);
 ```
 
@@ -38,11 +37,10 @@ CREATE TABLE "metadata_definitions" (
   "placeholder" text NULL,
   "description" text NULL,
   "required" integer NULL,
-  "position" integer NULL,
-  "tenant_id" text NOT NULL DEFAULT ''
+  "position" integer NULL
 );
-CREATE INDEX "metadata_definitions_resource_tenant_idx" ON "metadata_definitions" ("resource", "tenant_id");
-CREATE UNIQUE INDEX "metadata_definitions_resource_name_tenant_unique" ON "metadata_definitions" ("resource", "name", "tenant_id");
+CREATE INDEX "metadata_definitions_resource_idx" ON "metadata_definitions" ("resource");
+CREATE UNIQUE INDEX "metadata_definitions_resource_name_unique" ON "metadata_definitions" ("resource", "name");
 ```
 
 #### PostgreSQL — `declareMetadataDefinitionTable`
@@ -62,10 +60,9 @@ export const metadataDefinitions = pgTable("metadata_definitions", {
   description: text("description"),
   required: boolean("required"),
   position: integer("position"),
-  tenantId: text("tenant_id").notNull().default(""),
 }, (t) => [
-  index("metadata_definitions_resource_tenant_idx").on(t.resource, t.tenantId),
-  uniqueIndex("metadata_definitions_resource_name_tenant_unique").on(t.resource, t.name, t.tenantId),
+  index("metadata_definitions_resource_idx").on(t.resource),
+  uniqueIndex("metadata_definitions_resource_name_unique").on(t.resource, t.name),
 ]);
 ```
 
@@ -81,11 +78,10 @@ CREATE TABLE "metadata_definitions" (
   "placeholder" text NULL,
   "description" text NULL,
   "required" boolean NULL,
-  "position" integer NULL,
-  "tenant_id" text NOT NULL DEFAULT ''
+  "position" integer NULL
 );
-CREATE INDEX "metadata_definitions_resource_tenant_idx" ON "metadata_definitions" ("resource", "tenant_id");
-CREATE UNIQUE INDEX "metadata_definitions_resource_name_tenant_unique" ON "metadata_definitions" ("resource", "name", "tenant_id");
+CREATE INDEX "metadata_definitions_resource_idx" ON "metadata_definitions" ("resource");
+CREATE UNIQUE INDEX "metadata_definitions_resource_name_unique" ON "metadata_definitions" ("resource", "name");
 ```
 
 #### MySQL — `declareMetadataDefinitionTable`
@@ -105,10 +101,9 @@ export const metadataDefinitions = mysqlTable("metadata_definitions", {
   description: text("description"),
   required: boolean("required"),
   position: int("position"),
-  tenantId: varchar("tenant_id", { length: 64 }).notNull().default(""),
 }, (t) => [
-  index("metadata_definitions_resource_tenant_idx").on(t.resource, t.tenantId),
-  uniqueIndex("metadata_definitions_resource_name_tenant_unique").on(t.resource, t.name, t.tenantId),
+  index("metadata_definitions_resource_idx").on(t.resource),
+  uniqueIndex("metadata_definitions_resource_name_unique").on(t.resource, t.name),
 ]);
 ```
 
@@ -124,11 +119,10 @@ CREATE TABLE `metadata_definitions` (
   `placeholder` varchar(255) NULL,
   `description` text NULL,
   `required` boolean NULL,
-  `position` int NULL,
-  `tenant_id` varchar(64) NOT NULL DEFAULT ''
+  `position` int NULL
 );
-CREATE INDEX `metadata_definitions_resource_tenant_idx` ON `metadata_definitions` (`resource`, `tenant_id`);
-CREATE UNIQUE INDEX `metadata_definitions_resource_name_tenant_unique` ON `metadata_definitions` (`resource`, `name`, `tenant_id`);
+CREATE INDEX `metadata_definitions_resource_idx` ON `metadata_definitions` (`resource`);
+CREATE UNIQUE INDEX `metadata_definitions_resource_name_unique` ON `metadata_definitions` (`resource`, `name`);
 ```
 
 ### purchase_order_metadatas

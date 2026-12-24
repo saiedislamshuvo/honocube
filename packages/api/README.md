@@ -2,6 +2,12 @@
 
 Honocube is a lightweight, type-safe resource framework built on top of [Hono](https://hono.dev/) and [Drizzle ORM](https://orm.drizzle.team/). It allows you to rapidly build production-ready RESTful APIs with zero boilerplate while maintaining full control over your business logic.
 
+> **Unreleased main:** this README describes current `main`, not
+> yet published. npm `latest` for `@honocube/api` is **2.0.2** and
+> may differ from what is documented here. Clone the monorepo and
+> use the workspace package to try `main`; expect breaking changes
+> before the next release.
+
 ---
 
 ## Key Features

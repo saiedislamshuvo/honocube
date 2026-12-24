@@ -7,12 +7,17 @@
  * store plus one value store per enabled resource (its own
  * `<resource>_metadatas` table). Enabling a resource without a value
  * store fails fast at app assembly; there is no implicit in-memory
- * default. Mounts `/metadata*` routes (fail-closed authorization,
- * tenant-scoped) and validates a `metadata` object in resource
- * create/update payloads through the kernel's `Plugin.validateWrite`
- * seam. Persisting payload metadata is deliberately not implicit —
- * write values through the routes/service so the record id and
- * tenant are explicit (see the metadata guide).
+ * default, and a store registered for a composed resource that did
+ * not opt in with `metadata: true` fails assembly too — the resource
+ * config is authoritative in both directions. Mounts `/metadata*`
+ * routes (fail-closed authorization, tenant-scoped values) and
+ * validates + persists a `metadata` object in resource create/update
+ * payloads through the kernel's `validateWrite`/`writeSink` seams:
+ * create replaces the record's values, update merges supplied keys
+ * (`null` removes), in the same transaction/driver batch as the
+ * record when the store can join it (the Drizzle store can; memory/
+ * custom stores defer to after-commit). No second call is needed;
+ * the routes/service remain for explicit reads and writes.
  */
 
 import type {
@@ -28,10 +33,9 @@ import {
   guardPluginApp,
   requireTenant,
   scopeForEventTenant,
-  singleTenantScope,
-  SYSTEM_TENANT_SCOPE,
   isPluginTenantConflictError,
   isMetadataValidationError,
+  MetadataValidationError,
   assertStoreChoice,
 } from "@honocube/contracts";
 import type { MetadataDefinitionStore, MetadataValueStore } from "./store.js";
@@ -61,7 +65,7 @@ export interface MetadataPluginOptions {
   seed?: MetadataFieldDefinition[];
   /** Guards every /metadata route. */
   authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
-  /** Tenant isolation (C4); default multi, `{mode:"single"}` opts out. */
+  /** Value tenant isolation; default multi, `{mode:"single"}` opts out. Definitions are shared either way. */
   tenancy?: PluginTenancyOptions;
   /** Explicitly serve routes without authorization. Default: false (fail-closed). */
   public?: boolean;
@@ -76,21 +80,12 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
     definitions: options?.definitions,
     values: options?.values,
   });
-  if (options.tenancy?.mode !== "single") {
-    for (const def of options.seed ?? []) {
-      if (!def.tenantId) {
-        throw new Error(
-          `Seed metadata definition "${def.id}" has no tenantId. ` +
-            'Set tenantId per definition, or opt into single-tenant mode with tenancy: { mode: "single" }.'
-        );
-      }
-    }
-  }
-  const seed = (options.seed ?? []).map((def) =>
-    !def.tenantId && options.tenancy?.mode === "single"
-      ? { ...def, tenantId: singleTenantScope(options.tenancy).tenantId }
-      : def
-  );
+  // Definitions are shared across tenants: seed needs no tenantId
+  // (a legacy tenantId on a seed definition is ignored).
+  const seed = (options.seed ?? []).map((def) => {
+    const { tenantId: _legacyTenant, ...rest } = def as any;
+    return rest;
+  });
   for (const def of seed) {
     if (!service.isEnabled(def.resource)) {
       throw new Error(
@@ -101,12 +96,17 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
     }
   }
   // Seed definitions into the provided store (idempotent re-register
-  // of the same id/tenant); awaited before validation and routes so
+  // of the same id); awaited before validation and routes so
   // first use sees them. Seeding failures surface on first use.
   const seeded: Promise<void> = Promise.all(
     seed.map((def) => options.definitions.create(def))
   ).then(() => undefined);
   seeded.catch(() => {});
+  let seededSettled = false;
+  void seeded.then(
+    () => { seededSettled = true; },
+    () => { seededSettled = true; }
+  );
 
   // Fail-fast defaults (P0.6): explicitly passed memory stores are
   // allowed with a warning under workers/node-multi; never implicit.
@@ -153,44 +153,49 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
   return {
     name: "metadata",
     apiVersion: 1,
-    capabilities: { routes: [{ prefix: "/metadata" }], validateWrite: true },
+    capabilities: { routes: [{ prefix: "/metadata" }], validateWrite: true, writeSink: true },
     permissions: ["metadata:manage"],
     authorization,
 
     async validateWrite(data, ctx) {
       await seeded;
-      // A registered value store is explicit enablement; when the
-      // resource is composed through defineApi, assembly has already
-      // verified metadata: true and the store agree.
-      if (!service.isEnabled(ctx.resource)) return { valid: true };
+      // metadata: true is authoritative: a registered store alone
+      // does not enable a resource that did not opt in (assembly
+      // refuses that combination for composed resources). Direct
+      // seam callers without the flag fall back to store enablement.
+      const enabled = ctx.metadataEnabled ?? service.isEnabled(ctx.resource);
+      if (!enabled) return { valid: true };
+      if (!service.isEnabled(ctx.resource)) {
+        throw new Error(
+          `Resource "${ctx.resource}" enables metadata: true but no metadata value store ` +
+            `is registered for it. Pass values: { ${ctx.resource}: <store> } ` +
+            "to createMetadataPlugin, or remove metadata: true from the resource."
+        );
+      }
       const payload = (data ?? {}) as Record<string, unknown>;
       const hasMetadata =
         "metadata" in payload &&
         payload.metadata !== undefined &&
         payload.metadata !== null;
-      // Tenant-scoped (C4): only the writing tenant's definitions
-      // apply. Unresolved in multi mode fails closed when definitions
-      // exist or metadata was supplied, rather than applying another
-      // tenant's (or global) definitions to the write.
+      // Definitions are shared (same for all tenants), so validation
+      // needs no tenant. Values are tenant-scoped: supplied metadata
+      // with an unresolved tenant in multi mode fails closed rather
+      // than being stored under another tenant (or globally).
       const scope = scopeForEventTenant(ctx.tenantId, options.tenancy);
-      if (!scope) {
-        const anyDefs = await service.listDefinitions(SYSTEM_TENANT_SCOPE, ctx.resource);
-        if (anyDefs.length > 0 || hasMetadata) {
-          return {
-            valid: false,
-            errors: {
-              _tenant:
-                "tenant must be resolved to validate metadata; refusing to apply another tenant's definitions.",
-            },
-          };
-        }
-        return { valid: true };
+      if (!scope && hasMetadata) {
+        return {
+          valid: false,
+          errors: {
+            _tenant:
+              "tenant must be resolved to store metadata values; refusing to store them under another tenant.",
+          },
+        };
       }
       if (!hasMetadata) {
         // Required fields bite on create even without a metadata
         // object; partial updates without metadata are untouched.
         if (ctx.action !== "create") return { valid: true };
-        return service.validate(scope, ctx.resource, {});
+        return service.validate(ctx.resource, {});
       }
       if (typeof payload.metadata !== "object" || Array.isArray(payload.metadata)) {
         return {
@@ -199,7 +204,6 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         };
       }
       const result = await service.validate(
-        scope,
         ctx.resource,
         payload.metadata as Record<string, unknown>
       );
@@ -215,10 +219,143 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
       return result;
     },
 
+    // Enlists in the write batch (Drizzle store) or defers itself
+    // (memory/custom store) via the kernel enlistment context.
+    writeSinkEnlists: true,
+
+    async writeSink(data, ctx, tx, _c, _appContext, enlistment) {
+      // validateWrite already awaited seeding in prepare (outside the
+      // transaction); only a direct seam call can arrive unsettled.
+      if (!seededSettled) await seeded;
+      const enabled = ctx.metadataEnabled ?? service.isEnabled(ctx.resource);
+      if (!enabled) return;
+      const payload = (data ?? {}) as Record<string, unknown>;
+      if (
+        !("metadata" in payload) ||
+        payload.metadata === undefined ||
+        payload.metadata === null
+      ) {
+        return; // No payload metadata: nothing to persist.
+      }
+      // Fail loud, never silently drop payload metadata.
+      if (!service.isEnabled(ctx.resource)) {
+        throw new Error(
+          `Resource "${ctx.resource}" enables metadata: true but no metadata value store ` +
+            `is registered for it. Pass values: { ${ctx.resource}: <store> } ` +
+            "to createMetadataPlugin, or remove metadata: true from the resource. " +
+            "Payload metadata was not persisted and the write was rolled back."
+        );
+      }
+      if (typeof payload.metadata !== "object" || Array.isArray(payload.metadata)) {
+        throw new MetadataValidationError({
+          metadata: "metadata must be an object of field values.",
+        });
+      }
+      const scope = scopeForEventTenant(ctx.tenantId, options.tenancy);
+      if (!scope) {
+        throw new Error(
+          `Cannot persist metadata for resource "${ctx.resource}": tenant could not be ` +
+            "resolved, and metadata values are tenant-scoped. Refusing to store them " +
+            "under another tenant (or globally); the write was rolled back."
+        );
+      }
+      const supplied = payload.metadata as Record<string, unknown>;
+      const store = options.values[ctx.resource]!;
+      const recordId = ctx.recordId;
+      const merge = (current: Record<string, unknown>) => {
+        const merged: Record<string, unknown> = { ...current };
+        for (const [key, value] of Object.entries(supplied)) {
+          if (value === null || value === undefined) delete merged[key];
+          else merged[key] = value;
+        }
+        return merged;
+      };
+      const assertValid = async (values: Record<string, unknown>, inTx = false) => {
+        // Inside the mutation transaction, definition reads go
+        // through the tx-bound store: a second connection cannot be
+        // served by single-connection drivers while the tx is open.
+        const svc =
+          inTx && options.definitions.inTransaction
+            ? createMetadataService({
+                definitions: options.definitions.inTransaction(tx),
+                values: options.values,
+              })
+            : service;
+        const result = await svc.validate(ctx.resource, values);
+        if (!result.valid) throw new MetadataValidationError(result.errors);
+      };
+
+      if (enlistment?.batch && store.enlistSetStatement) {
+        // Same atomic driver batch as the record write. An update
+        // merges over the currently stored values, read during batch
+        // assembly; the upsert itself commits/rolls back with the
+        // record statement.
+        let values: Record<string, unknown>;
+        if (ctx.action === "create") {
+          values = { ...supplied };
+        } else {
+          const existing = await store.get(scope, String(recordId));
+          values = merge(existing?.values ?? {});
+        }
+        await assertValid(values);
+        enlistment.enlist(store.enlistSetStatement(scope, recordId, values, tx));
+        return;
+      }
+      if (store.inTransaction) {
+        // Inside the mutation transaction: a throw here (validation,
+        // store failure) rolls the record write back with it.
+        const txStore = store.inTransaction(tx);
+        let values: Record<string, unknown>;
+        if (ctx.action === "create") {
+          values = { ...supplied };
+        } else {
+          const existing = await txStore.get(scope, String(recordId));
+          values = merge(existing?.values ?? {});
+        }
+        await assertValid(values, true);
+        await txStore.set(scope, String(recordId), values);
+        return;
+      }
+      if (enlistment?.defer) {
+        // Memory/custom store cannot join the transaction/batch:
+        // persist only after the record write commits, so a failed
+        // write leaves no orphan values row. (Atomicity requires a
+        // tx/enlist-capable store — the Drizzle store is both.)
+        enlistment.defer(async () => {
+          if (ctx.action === "create") {
+            await service.setValues(scope, ctx.resource, String(recordId), supplied);
+          } else {
+            await service.patchValues(scope, ctx.resource, String(recordId), supplied);
+          }
+        });
+        return;
+      }
+      // Direct seam call outside the kernel pipeline.
+      if (ctx.action === "create") {
+        await service.setValues(scope, ctx.resource, String(recordId), supplied);
+      } else {
+        await service.patchValues(scope, ctx.resource, String(recordId), supplied);
+      }
+    },
+
     register(ctx: PluginContext) {
       assertStores(ctx.runtime ?? options.runtime, ctx.state ?? options.state);
       // metadata: true without an explicit value store fails fast at
       // assembly — never a silent no-op or implicit memory table.
+      // Reverse direction: a value store for a composed resource
+      // that did not opt in must not silently enable metadata for it.
+      // (A store for a resource absent from this composition is the
+      // routes/service-only mounting and stays allowed.)
+      for (const info of Object.values(ctx.resources ?? {})) {
+        if (!info.metadata && service.isEnabled(info.name)) {
+          throw new Error(
+            `A metadata value store is registered for resource "${info.name}", but the ` +
+              "resource does not enable metadata: true. metadata: true is authoritative: " +
+              `add metadata: true to the "${info.name}" resource config, or remove ` +
+              `values.${info.name} from createMetadataPlugin.`
+          );
+        }
+      }
       for (const info of Object.values(ctx.resources ?? {})) {
         if (!info.metadata) continue;
         if (!service.isEnabled(info.name)) {
@@ -234,16 +371,18 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
       }
       const api = guardPluginApp(ctx.app, authorization, "metadata");
 
-      // Every route: requireTenant first (403 unresolved), then
-      // tenant-scoped service ops; another tenant's definition is
-      // 404, id reuse 409, update cannot re-stamp tenant (C4).
+      // Every route: requireTenant first (403 unresolved). Values
+      // are tenant-scoped (another tenant's row is invisible);
+      // definitions are shared, so every tenant sees and — subject
+      // to the authorize hook — manages the same definitions. Gate
+      // definition writes in `authorize` if only operators may
+      // change the shared shape.
 
       api.get("/metadata/definitions", async (c: any) => {
         await seeded;
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
         const items = await service.listDefinitions(
-          tenant.scope,
           c.req.query("resource") || undefined
         );
         return c.json({ data: items, total: items.length });
@@ -255,11 +394,11 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
         const { tenantId: _bodyTenant, ...rest } = body ?? {};
-        if (rest.id && (await service.getDefinition(tenant.scope, rest.id))) {
+        if (rest.id && (await service.getDefinition(rest.id))) {
           return c.json({ error: "Metadata definition id already exists", code: "TENANT_ID_CONFLICT" }, 409);
         }
         try {
-          const created = await service.defineField(tenant.scope, rest);
+          const created = await service.defineField(rest);
           return c.json({ data: created }, 201);
         } catch (error: any) {
           return errorResponse(c, error);
@@ -270,7 +409,7 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         await seeded;
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
-        const item = await service.getDefinition(tenant.scope, c.req.param("id"));
+        const item = await service.getDefinition(c.req.param("id"));
         if (!item) return c.json({ error: "Metadata definition not found" }, 404);
         return c.json({ data: item });
       });
@@ -283,7 +422,6 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         const { tenantId: _bodyTenant, ...rest } = body ?? {};
         try {
           const updated = await service.updateDefinition(
-            tenant.scope,
             c.req.param("id"),
             rest
           );
@@ -298,7 +436,7 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         await seeded;
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
-        const removed = await service.deleteDefinition(tenant.scope, c.req.param("id"));
+        const removed = await service.deleteDefinition(c.req.param("id"));
         if (!removed) return c.json({ error: "Metadata definition not found" }, 404);
         return c.json({ success: removed });
       });
@@ -310,7 +448,7 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         const body = await c.req.json();
         try {
           return c.json(
-            await service.validate(tenant.scope, body.resource, body.values ?? {})
+            await service.validate(body.resource, body.values ?? {})
           );
         } catch (error: any) {
           return errorResponse(c, error);

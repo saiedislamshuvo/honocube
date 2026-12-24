@@ -50,6 +50,18 @@ const config: Config = {
   ],
 
   themeConfig: {
+    // These docs track unreleased main; npm latest is @honocube/api
+    // 2.0.2 and the other packages/APIs here are not yet published.
+    // Remove this bar at the release gate when main is published.
+    announcementBar: {
+      id: 'unreleased-main',
+      content:
+        'Unreleased main: these docs describe code that is not yet published. ' +
+        'npm latest for @honocube/api is 2.0.2 — clone the monorepo to try main.',
+      backgroundColor: '#fef3c7',
+      textColor: '#92400e',
+      isCloseable: false,
+    },
     // Replace with your project's social card
     image: 'img/docusaurus-social-card.jpg',
     colorMode: {

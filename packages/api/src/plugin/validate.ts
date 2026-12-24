@@ -50,6 +50,7 @@ export function validatePlugins(plugins: Plugin[]): Plugin[] {
           typeof plugin.afterCommit === "function",
       ],
       ["validateWrite", typeof plugin.validateWrite === "function"],
+      ["writeSink", typeof plugin.writeSink === "function"],
     ];
     for (const [seam, implemented] of seams) {
       if (implemented && caps[seam] !== true) {

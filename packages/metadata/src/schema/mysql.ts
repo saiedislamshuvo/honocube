@@ -24,17 +24,9 @@ export function declareMetadataDefinitionTable(name = "metadata_definitions") {
     description: text("description"),
     required: boolean("required"),
     position: int("position"),
-    // NOT NULL with '' sentinel for unstamped (legacy/global)
-    // definitions, so the unique index below also covers them —
-    // NULL tenants would be distinct under a unique index.
-    tenantId: varchar("tenant_id", { length: 64 }).notNull().default(""),
   }, (table) => [
-    index(`${name}_resource_tenant_idx`).on(table.resource, table.tenantId),
-    uniqueIndex(`${name}_resource_name_tenant_unique`).on(
-      table.resource,
-      table.name,
-      table.tenantId
-    ),
+    index(`${name}_resource_idx`).on(table.resource),
+    uniqueIndex(`${name}_resource_name_unique`).on(table.resource, table.name),
   ]);
 }
 

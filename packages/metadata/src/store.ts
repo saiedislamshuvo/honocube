@@ -7,7 +7,8 @@
  *
  * - {@link MetadataDefinitionStore} — typed field definitions, one
  *   shared table (default `metadata_definitions`), scoped by resource
- *   + tenant.
+ *   only: definitions are the same for all tenants. Values (below)
+ *   are tenant-scoped.
  * - {@link MetadataValueStore} — values for ONE resource, in that
  *   resource's own `<resource>_metadatas` table (e.g.
  *   `purchase_order_metadatas`): one row per record holding a JSON
@@ -22,26 +23,20 @@ import type {
   MetadataValues,
   PluginTenantScope,
 } from "@honocube/contracts";
-import {
-  tagMemoryStore,
-  tenantScopeMatches,
-  tenantIdsEqual,
-  assertTenantCreateAllowed,
-  assertTenantImmutable,
-} from "@honocube/contracts";
+import { tagMemoryStore, tenantScopeMatches } from "@honocube/contracts";
 
 /**
- * A definition already exists for (resource, name, tenant). The
+ * A definition already exists for (resource, name) — definitions are
+ * shared across tenants, so there is exactly one per field. The
  * Drizzle tables enforce this with a unique index; the memory store
  * enforces the same rule so behaviour does not depend on the store.
- * Unstamped (legacy/global) definitions form one tenant bucket.
  */
 export class MetadataDefinitionDuplicateError extends Error {
   readonly status = 409;
   readonly code = "METADATA_DEFINITION_DUPLICATE";
   constructor(resource: string, name: string) {
     super(
-      `A metadata field named "${name}" already exists for resource "${resource}" under this tenant.`
+      `A metadata field named "${name}" already exists for resource "${resource}" (definitions are shared across tenants).`
     );
     this.name = "MetadataDefinitionDuplicateError";
   }
@@ -58,7 +53,7 @@ export function isMetadataDefinitionDuplicateError(
   );
 }
 
-/** Throws MetadataDefinitionDuplicateError on a (resource, name, tenant) clash. */
+/** Throws MetadataDefinitionDuplicateError on a (resource, name) clash. */
 export function assertNoDuplicateDefinition(
   existing: Iterable<MetadataFieldDefinition>,
   candidate: MetadataFieldDefinition
@@ -67,8 +62,7 @@ export function assertNoDuplicateDefinition(
     if (
       def.id !== candidate.id &&
       def.resource === candidate.resource &&
-      def.name === candidate.name &&
-      tenantIdsEqual(def.tenantId, candidate.tenantId)
+      def.name === candidate.name
     ) {
       throw new MetadataDefinitionDuplicateError(candidate.resource, candidate.name);
     }
@@ -76,29 +70,33 @@ export function assertNoDuplicateDefinition(
 }
 
 export interface MetadataDefinitionStore {
-  // Every operation takes an explicit tenant scope (C4): another
-  // tenant's definition reads as absent, cannot be updated/deleted,
-  // and is never applied to this tenant's writes. Cross-tenant id
-  // reuse throws 409. Operator code passes SYSTEM_TENANT_SCOPE.
+  // Definitions are shared — the same for all tenants — so no
+  // operation takes a tenant scope. (Values are tenant-scoped; see
+  // MetadataValueStore.) Re-registering the same id overwrites it
+  // (seed-at-boot semantics); a different id with the same
+  // (resource, name) throws MetadataDefinitionDuplicateError.
   list(
-    scope: PluginTenantScope,
     resource?: string
   ): MetadataFieldDefinition[] | Promise<MetadataFieldDefinition[]>;
   get(
-    id: string,
-    scope: PluginTenantScope
+    id: string
   ): (MetadataFieldDefinition | undefined) | Promise<MetadataFieldDefinition | undefined>;
   create(
-    definition: MetadataFieldDefinition,
-    scope?: PluginTenantScope
+    definition: MetadataFieldDefinition
   ): MetadataFieldDefinition | Promise<MetadataFieldDefinition>;
   update(
     id: string,
-    updates: Partial<MetadataFieldDefinition>,
-    scope: PluginTenantScope
+    updates: Partial<MetadataFieldDefinition>
   ): (MetadataFieldDefinition | undefined) | Promise<MetadataFieldDefinition | undefined>;
-  delete(id: string, scope: PluginTenantScope): boolean | Promise<boolean>;
-  clear(scope: PluginTenantScope): void | Promise<void>;
+  delete(id: string): boolean | Promise<boolean>;
+  clear(): void | Promise<void>;
+  /**
+   * Rebinds the store to the mutation's active database transaction
+   * (Drizzle store), so definition reads inside the writeSink do not
+   * go through a second connection while the transaction is open
+   * (single-connection drivers refuse that outright).
+   */
+  inTransaction?(tx: any): MetadataDefinitionStore;
 }
 
 export function createMemoryMetadataDefinitionStore(
@@ -113,49 +111,41 @@ export function createMemoryMetadataDefinitionStore(
 
   return tagMemoryStore(
     {
-      list(scope, resource) {
-        let items = Array.from(store.values()).filter((d) =>
-          tenantScopeMatches(scope, d.tenantId)
-        );
+      list(resource) {
+        let items = Array.from(store.values());
         if (resource) items = items.filter((d) => d.resource === resource);
         items.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
         return items;
       },
-      get(id, scope) {
-        const item = store.get(id);
-        return item && tenantScopeMatches(scope, item.tenantId) ? item : undefined;
+      get(id) {
+        return store.get(id);
       },
-      create(definition, scope) {
+      create(definition) {
+        const { tenantId: _legacyTenant, ...rest } = definition as any;
         const item = {
-          ...definition,
+          ...rest,
           id:
             definition.id ||
             `md_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
         };
-        const existing = store.get(item.id);
-        assertTenantCreateAllowed(existing?.tenantId, Boolean(existing), item.tenantId, scope);
         assertNoDuplicateDefinition(store.values(), item);
         store.set(item.id, item);
         return item;
       },
-      update(id, updates, scope) {
+      update(id, updates) {
         const existing = store.get(id);
-        if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return undefined;
-        assertTenantImmutable(existing.tenantId, updates.tenantId);
-        const updated = { ...existing, ...updates, id, tenantId: existing.tenantId };
+        if (!existing) return undefined;
+        const { tenantId: _legacyTenant, ...rest } = updates as any;
+        const updated = { ...existing, ...rest, id };
         assertNoDuplicateDefinition(store.values(), updated);
         store.set(id, updated);
         return updated;
       },
-      delete(id, scope) {
-        const existing = store.get(id);
-        if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return false;
+      delete(id) {
         return store.delete(id);
       },
-      clear(scope) {
-        for (const [id, def] of store) {
-          if (tenantScopeMatches(scope, def.tenantId)) store.delete(id);
-        }
+      clear() {
+        store.clear();
       },
     },
     "metadata.definitions"
@@ -184,6 +174,27 @@ export interface MetadataValueStore {
   ): MetadataRecord | Promise<MetadataRecord>;
   delete(scope: PluginTenantScope, recordId: string): boolean | Promise<boolean>;
   clear(scope: PluginTenantScope): void | Promise<void>;
+  /**
+   * Rebinds the store to the mutation's active database transaction
+   * (Drizzle store), so payload metadata written through the kernel
+   * writeSink commits or rolls back with the record. Stores without
+   * this (memory/custom) are deferred to after-commit by the plugin —
+   * never written during an open transaction/batch they cannot join.
+   */
+  inTransaction?(tx: any): MetadataValueStore;
+  /**
+   * Builds (does not execute) the upsert statement for one values
+   * row, bound to the mutation's db, so the kernel can enlist it in
+   * the same atomic driver batch as the record write. Requires the
+   * gist's unique `(record_id, tenant_id)` index. `recordId` may be a
+   * SQL parent-id expression in batch mode.
+   */
+  enlistSetStatement?(
+    scope: PluginTenantScope,
+    recordId: string | unknown,
+    values: MetadataValues,
+    tx: any
+  ): any;
 }
 
 export function createMemoryMetadataValueStore(resource: string): MetadataValueStore {

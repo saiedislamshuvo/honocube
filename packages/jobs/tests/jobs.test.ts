@@ -488,3 +488,122 @@ describe("createJobsPlugin", () => {
     expect(() => plugin.register({ runtime: "node-single" } as any)).not.toThrow();
   });
 });
+
+describe("runner options wiring (P1)", () => {
+  it("createJobs onDeadLetter reaches the memory consumer", async () => {
+    const clock = fakeClock();
+    const dead: JobDispatchResult[] = [];
+    const job = defineJob("doomed", () => { throw new Error("boom"); }, {
+      tenant: "none", retry: { maxAttempts: 1, jitter: "none" },
+    });
+    const adapter = createMemoryQueueAdapter({ now: clock.now, scheduler: clock.scheduler });
+    const jobs = createJobs({
+      adapter, jobs: [job],
+      onDeadLetter: (result) => { dead.push(result); },
+    });
+    await jobs.enqueue(job, null);
+    clock.advance(0);
+    await adapter.drain();
+    expect(dead).toHaveLength(1);
+    expect(dead[0]).toMatchObject({ status: "dead-letter", name: "doomed" });
+    expect(adapter.deadLetters).toHaveLength(1);
+  });
+
+  it("createJobs idempotencyStore dedupes at dispatch in the memory consumer", async () => {
+    const clock = fakeClock();
+    const handler = vi.fn();
+    const job = defineJob("once", handler, { tenant: "none" });
+    const adapter = createMemoryQueueAdapter({
+      now: clock.now, scheduler: clock.scheduler, idempotencyTtlMs: 1_000,
+    });
+    const jobs = createJobs({
+      adapter, jobs: [job],
+      idempotencyStore: createMemoryJobIdempotencyStore({ now: clock.now }),
+    });
+    await jobs.enqueue(job, null, { idempotencyKey: "k1" });
+    clock.advance(0);
+    await adapter.drain();
+    expect(handler).toHaveBeenCalledTimes(1);
+    // Adapter enqueue-dedupe expires; the runner store still holds the
+    // claim, so the redelivery acks as duplicate without re-running.
+    clock.advance(1_001);
+    await jobs.enqueue(job, null, { idempotencyKey: "k1" });
+    clock.advance(0);
+    await adapter.drain();
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it("createJobs unknownJob:retry reaches the memory consumer", async () => {
+    const clock = fakeClock();
+    const adapter = createMemoryQueueAdapter({ now: clock.now, scheduler: clock.scheduler });
+    const jobs = createJobs({ adapter, jobs: [], unknownJob: "retry" });
+    await jobs.enqueue("ghost", null, { tenantId: "acme" });
+    clock.advance(0);
+    await flush();
+    // Retrying, not dead-lettered on first delivery.
+    expect(adapter.deadLetters).toHaveLength(0);
+    expect(adapter.pending()).toBe(1);
+    adapter.stop();
+  });
+
+  it("adapter and createJobs dead-letter callbacks compose", async () => {
+    const clock = fakeClock();
+    const seen: string[] = [];
+    const job = defineJob("doomed", () => { throw new Error("boom"); }, {
+      tenant: "none", retry: { maxAttempts: 1, jitter: "none" },
+    });
+    const adapter = createMemoryQueueAdapter({
+      now: clock.now, scheduler: clock.scheduler,
+      onDeadLetter: () => { seen.push("adapter"); },
+    });
+    const jobs = createJobs({
+      adapter, jobs: [job],
+      onDeadLetter: () => { seen.push("createJobs"); },
+    });
+    await jobs.enqueue(job, null);
+    clock.advance(0);
+    await adapter.drain();
+    expect(seen).toEqual(["adapter", "createJobs"]);
+  });
+
+  it("conflicting single-value tuning on adapter and createJobs throws", () => {
+    const adapter = createMemoryQueueAdapter({
+      idempotencyStore: createMemoryJobIdempotencyStore(),
+    });
+    expect(() => createJobs({
+      adapter, jobs: [],
+      idempotencyStore: createMemoryJobIdempotencyStore(),
+    })).toThrow(/set it in one place/);
+    expect(() => createJobs({
+      adapter: createMemoryQueueAdapter({ unknownJob: "retry" }),
+      jobs: [], unknownJob: "dead-letter",
+    })).toThrow(/unknownJob/);
+  });
+
+  it("unknown or invalid options fail loud instead of silently no-oping", () => {
+    const adapter = createMemoryQueueAdapter();
+    expect(() => createJobs({ adapter, jobs: [], onDeadletter: () => {} } as any))
+      .toThrow(/unknown option "onDeadletter"/);
+    expect(() => createMemoryQueueAdapter({ concurency: 2 } as any))
+      .toThrow(/unknown option "concurency"/);
+    expect(() => createJobRunner({ jobs: [], unknownJobs: "retry" } as any))
+      .toThrow(/unknown option "unknownJobs"/);
+    expect(() => createJobs({ adapter, jobs: [], unknownJob: "explode" } as any))
+      .toThrow(/unknownJob must be/);
+    expect(() => createJobs({ adapter, jobs: [], registry: {} } as any))
+      .toThrow(/either registry or jobs/);
+  });
+
+  it("bindRegistry-only adapter plus runner options throws instead of dropping them", () => {
+    const bindOnly: QueueAdapter & { bindRegistry: (r: any) => void } = {
+      name: "bind-only",
+      send: async (envelope) => ({ id: envelope.id }),
+      bindRegistry: () => {},
+    };
+    expect(() => createJobs({
+      adapter: bindOnly, jobs: [], onDeadLetter: () => {},
+    })).toThrow(/cannot receive runner options/);
+    // Without tuning it binds as before.
+    expect(() => createJobs({ adapter: bindOnly, jobs: [] })).not.toThrow();
+  });
+});

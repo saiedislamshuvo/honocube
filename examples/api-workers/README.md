@@ -5,6 +5,12 @@ guarded docs, write-guard atomicity, and the shipped SQLite/D1
 idempotency store. Full walkthrough:
 [Deploy on Cloudflare Workers + D1](../../apps/docs/docs/guides/deploy-cloudflare-workers-d1.md).
 
+> **Unreleased main:** this page describes current `main`, not yet
+> published. npm `latest` for `@honocube/api` is **2.0.2**; the other
+> `@honocube/*` packages/APIs here are not yet on npm, so install
+> commands will not fetch this code until the next release. Clone the
+> monorepo and use the workspace packages to try `main`.
+
 ## Setup (your project)
 
 ```bash

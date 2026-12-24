@@ -11,6 +11,15 @@ application code (or hooks/outbox consumers), and a queue you already
 run carries them: Cloudflare Queues and an in-memory adapter ship in
 the package; Redis/Kafka/etc. are a short adapter you implement.
 
+:::warning Unreleased main
+These docs describe the current `main` branch, which is **not yet
+published**. npm `latest` for `@honocube/api` is **2.0.2**, and the
+other `@honocube/*` packages and APIs described here are not yet on
+npm — install commands will not fetch the code these pages describe
+until the next release. To try `main`, clone the monorepo and use
+the workspace packages; expect breaking changes before release.
+:::
+
 Three rules shape the whole design:
 
 - **Code registration, same for all tenants.** A job is defined once
@@ -111,16 +120,16 @@ import {
 const jobs = createJobs({
   adapter: createCloudflareQueueAdapter(env.JOBS),
   jobs: [sendWelcome],
+  // Runner options live here, once — the consumer below runs with them.
+  onDeadLetter: async (result) => {
+    await env.JOBS_DLQ.send(result.envelope);
+  },
 });
 
 export default {
   fetch: app.fetch,
-  queue: createCloudflareQueueHandler({
-    jobs: [sendWelcome],
-    onDeadLetter: async (result) => {
-      await env.JOBS_DLQ.send(result.envelope);
-    },
-  }),
+  // Pass the client, not a second options object to drift.
+  queue: createCloudflareQueueHandler(jobs),
 };
 ```
 
@@ -285,14 +294,22 @@ transport errors (DNS, timeout, reset) are retryable; other 4xx/3xx
 answers and blocked outbound URLs (egress policy) are non-retryable
 and dead-letter immediately, failing the outbox row. A tenant
 mismatch between payload and envelope dead-letters without
-delivering. With jobs configured, do not also run the outbox poller
-for retries — the queue owns them. If enqueueing itself fails, the
-plugin logs and falls back to inline delivery rather than losing the
-event (the mutation already committed). The `/webhooks/test` ping
-stays inline. Delivery remains at-least-once: a retry re-delivers to
-every matching endpoint, including ones that already succeeded (the
-same semantics as the outbox retry), so receivers should dedupe on
-the outbox record id.
+delivering. With jobs configured the queue is the single delivery
+path: the plugin claims the record (`pending` → `processing`)
+before enqueueing, so the outbox poll never picks a jobs-owned
+record or races a queue retry, and terminal `failed` rows are never
+poll-due. If enqueueing itself fails there is deliberately no
+inline fallback — the enqueue may have landed, and inline delivery
+would double-deliver. The record stays `processing`; run
+`recoverStuckWebhookDeliveries({ jobs, outboxStore })` on a schedule
+to re-enqueue records stuck there past a lease (default 15 minutes)
+under the same idempotency key. Duplicate queue deliveries claim
+their attempt atomically (`OutboxStore.claim`, shipped in the
+memory/Drizzle stores) and ack without re-delivering. The
+`/webhooks/test` ping stays inline. Delivery remains at-least-once
+across attempts: a retry re-delivers to every matching endpoint,
+including ones that already succeeded, so receivers should dedupe
+on the outbox record id.
 
 ### `email.send`
 

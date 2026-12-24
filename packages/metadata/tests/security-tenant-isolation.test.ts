@@ -1,25 +1,26 @@
 import { describe, it, expect } from "vitest";
 import { createApp } from "@honocube/api";
-import { tenantScope } from "@honocube/contracts";
 import { createMetadataPlugin } from "../src/plugin.js";
 import {
   createMemoryMetadataDefinitionStore,
   createMemoryMetadataValueStore,
 } from "../src/store.js";
 
-/** C4 matrix for metadata definitions + values, incl. validateWrite. */
-const defB = {
-  id: "mdB",
+/**
+ * Shared definitions + tenant-scoped values (P1 fix 6): definitions
+ * are the same for all tenants; values fail closed per tenant.
+ */
+const warranty = {
+  id: "md1",
   resource: "purchase_orders",
   name: "warrantyMonths",
   label: "Warranty (months)",
   type: "number" as const,
   required: true,
-  tenantId: "tenant-b",
 };
 
 function setup() {
-  const definitions = createMemoryMetadataDefinitionStore([{ ...defB }]);
+  const definitions = createMemoryMetadataDefinitionStore([{ ...warranty }]);
   const plugin = createMetadataPlugin({
     authorize: async () => true,
     definitions,
@@ -40,47 +41,57 @@ function setup() {
   return { api, as, definitions, plugin };
 }
 
-describe("C4 metadata tenant isolation", () => {
-  it("A cannot list/read/update/delete B's definition; unresolved 403; id reuse 409", async () => {
+describe("metadata shared definitions, tenant-scoped values", () => {
+  it("every tenant sees the same definitions; unresolved tenant still 403 on routes", async () => {
     const { api, as, definitions } = setup();
-    const listA = (await (await api.request("/metadata/definitions", as("tenant-a"))).json()) as any;
-    expect(listA.data).toHaveLength(0);
-    expect((await api.request("/metadata/definitions/mdB", as("tenant-a"))).status).toBe(404);
-    expect(
-      (
-        await api.request("/metadata/definitions/mdB", {
-          method: "PUT",
-          ...as("tenant-a"),
-          body: JSON.stringify({ label: "stolen", tenantId: "tenant-a" }),
-        })
-      ).status
-    ).toBe(404);
-    expect(
-      (await api.request("/metadata/definitions/mdB", { method: "DELETE", ...as("tenant-a") }))
-        .status
-    ).toBe(404);
-    expect((await definitions.get("mdB", tenantScope("tenant-b")))?.label).toBe(
-      "Warranty (months)"
-    );
-    expect((await api.request("/metadata/definitions/mdB", as("tenant-b"))).status).toBe(200);
-    for (const path of ["/metadata/definitions", "/metadata/definitions/mdB", "/metadata/purchase_orders/1"]) {
+    for (const tenant of ["tenant-a", "tenant-b"]) {
+      const list = (await (
+        await api.request("/metadata/definitions", as(tenant))
+      ).json()) as any;
+      expect(list.data).toHaveLength(1);
+      expect(list.data[0].id).toBe("md1");
+      expect(
+        (await api.request("/metadata/definitions/md1", as(tenant))).status
+      ).toBe(200);
+    }
+    for (const path of [
+      "/metadata/definitions",
+      "/metadata/definitions/md1",
+      "/metadata/purchase_orders/1",
+    ]) {
       expect((await api.request(path, as())).status).toBe(403);
     }
 
+    // Id reuse is a 409 for any tenant (one shared definition).
     const conflict = await api.request("/metadata/definitions", {
       method: "POST",
       ...as("tenant-a"),
-      body: JSON.stringify({ ...defB, label: "clone" }),
+      body: JSON.stringify({ ...warranty, label: "clone" }),
     });
     expect(conflict.status).toBe(409);
 
+    // A definition created as tenant A is immediately tenant B's too;
+    // a legacy tenantId in the body is ignored, never stored.
     const created = await api.request("/metadata/definitions", {
       method: "POST",
       ...as("tenant-a"),
-      body: JSON.stringify({ ...defB, id: "mdA", tenantId: "tenant-b" }),
+      body: JSON.stringify({
+        id: "md2",
+        resource: "purchase_orders",
+        name: "grade",
+        label: "Grade",
+        type: "select",
+        options: ["a", "b"],
+        tenantId: "tenant-a",
+      }),
     });
     expect(created.status).toBe(201);
-    expect(((await created.json()) as any).data.tenantId).toBe("tenant-a");
+    expect(((await created.json()) as any).data.tenantId).toBeUndefined();
+    const listB = (await (
+      await api.request("/metadata/definitions", as("tenant-b"))
+    ).json()) as any;
+    expect(listB.data).toHaveLength(2);
+    expect((await definitions.get("md2"))?.name).toBe("grade");
   });
 
   it("values are tenant-scoped: B's row is invisible and undeletable by A", async () => {
@@ -97,47 +108,64 @@ describe("C4 metadata tenant isolation", () => {
     expect(gotA.data.values).toEqual({});
     expect(gotA.data.updatedAt).toBeUndefined();
     // A's delete does not touch B's row.
-    await api.request("/metadata/purchase_orders/9", { method: "DELETE", ...as("tenant-a") });
+    await api.request("/metadata/purchase_orders/9", {
+      method: "DELETE",
+      ...as("tenant-a"),
+    });
     const gotB = (await (
       await api.request("/metadata/purchase_orders/9", as("tenant-b"))
     ).json()) as any;
     expect(gotB.data.values).toEqual({ warrantyMonths: 18 });
   });
 
-  it("validateWrite applies only the writing tenant's definitions", async () => {
+  it("validateWrite applies the shared definitions to every tenant", async () => {
     const { plugin } = setup();
-    const forB = await plugin.validateWrite!(
-      {},
-      { resource: "purchase_orders", action: "create", tenantId: "tenant-b" }
-    );
-    expect(forB.valid).toBe(false);
-    const forA = await plugin.validateWrite!(
-      {},
+    // Required shared field bites for both tenants on create.
+    for (const tenantId of ["tenant-a", "tenant-b"]) {
+      const result = await plugin.validateWrite!(
+        {},
+        { resource: "purchase_orders", action: "create", tenantId }
+      );
+      expect(result.valid).toBe(false);
+    }
+    const ok = await plugin.validateWrite!(
+      { metadata: { warrantyMonths: 12 } },
       { resource: "purchase_orders", action: "create", tenantId: "tenant-a" }
     );
-    expect(forA.valid).toBe(true);
-    // Unresolved tenant fails closed instead of applying B's/global defs.
+    expect(ok.valid).toBe(true);
+    // Unresolved tenant + supplied metadata fails closed (values are
+    // tenant-scoped); without metadata, shared required still bites.
     const unresolved = await plugin.validateWrite!(
-      {},
+      { metadata: { warrantyMonths: 12 } },
       { resource: "purchase_orders", action: "create", tenantId: null }
     );
     expect(unresolved.valid).toBe(false);
+    expect(unresolved.errors?._tenant).toBeTruthy();
     // A resource that is not metadata-enabled is untouched.
     const other = await plugin.validateWrite!(
       { metadata: { anything: 1 } },
-      { resource: "invoices", action: "create", tenantId: "tenant-b" }
+      {
+        resource: "invoices",
+        action: "create",
+        tenantId: "tenant-b",
+        metadataEnabled: false,
+      }
     );
     expect(other.valid).toBe(true);
   });
 
-  it("seeded definition without tenant fails at plugin boot in multi mode", () => {
-    expect(() =>
-      createMetadataPlugin({
-        public: true,
-        definitions: createMemoryMetadataDefinitionStore(),
-        values: { purchase_orders: createMemoryMetadataValueStore("purchase_orders") },
-        seed: [{ ...defB, tenantId: undefined }],
-      })
-    ).toThrow(/no tenantId/);
+  it("seeded definitions need no tenantId in multi mode (shared)", async () => {
+    const definitions = createMemoryMetadataDefinitionStore();
+    createMetadataPlugin({
+      public: true,
+      definitions,
+      values: { purchase_orders: createMemoryMetadataValueStore("purchase_orders") },
+      seed: [{ ...warranty }],
+    });
+    // Seeding is async; poll briefly for the row to land.
+    for (let i = 0; i < 50 && !(await definitions.get("md1")); i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect((await definitions.get("md1"))?.name).toBe("warrantyMonths");
   });
 });

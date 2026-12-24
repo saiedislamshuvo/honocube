@@ -128,6 +128,30 @@ export interface OutboxEnlistmentContext {
   defer(task: () => void | Promise<void>): void;
 }
 
+/** Context handed to a plugin's `writeSink` for one written unit. */
+export interface PluginWriteContext<AppContext = unknown> {
+  resource: string;
+  /** Unit kind: "create" or "update" (deletes/restores do not call it). */
+  action: string;
+  /** Originating surface: "single" | "batch" | "import" | "sync". */
+  source?: string;
+  /**
+   * The written record's id. In driver-batch mode this may be a SQL
+   * expression resolving to a just-inserted parent id (the same shape
+   * relation statements receive), never a guessed value.
+   */
+  recordId: string | number | unknown;
+  /** Tenant the write belongs to; `null` when none could be resolved. */
+  tenantId?: string | null;
+  /**
+   * The resource opted into per-resource metadata (`metadata: true`).
+   * Authoritative: a value store registered for a resource that did
+   * not opt in does not enable metadata for it.
+   */
+  metadataEnabled: boolean;
+  appContext?: AppContext;
+}
+
 /** Context supplied to a plugin once, at app assembly. */
 export interface PluginContext<AppContext = unknown> {
   /** Guarded app the plugin mounts its routes on. */
@@ -176,6 +200,8 @@ export interface PluginCapabilities {
   outboxSink?: boolean;
   /** Implements `validateWrite`. */
   validateWrite?: boolean;
+  /** Implements `writeSink`. */
+  writeSink?: boolean;
   /** Subscribes to the realtime event bus in `register`. */
   events?: boolean;
 }
@@ -397,16 +423,47 @@ export interface Plugin<AppContext = unknown> {
       /**
        * Tenant the write belongs to, resolved by the kernel from
        * tenancy/existing row (C4). `null`/absent means no tenant could
-       * be resolved — tenant-scoped validators must not fall back to
-       * another tenant's (or global) definitions.
+       * be resolved — tenant-scoped validators/persistence must
+       * not fall back to another tenant's (or global) values.
        */
       tenantId?: string | null;
+      /**
+       * The resource opted into per-resource metadata (`metadata: true`).
+       * Authoritative over any store registration; absent only when a
+       * caller invokes the seam directly, outside the kernel.
+       */
+      metadataEnabled?: boolean;
       /** The request's appContext, for validators that need the actor. */
       appContext?: AppContext;
     }
   ):
     | { valid: boolean; errors?: Record<string, string> }
     | Promise<{ valid: boolean; errors?: Record<string, string> }>;
+  /**
+   * Declare that `writeSink` enlists its statement in the write batch
+   * (or defers itself) via the enlistment context. Non-enlisting
+   * plugins are deferred to after-commit in batch mode, exactly like
+   * non-enlisting outbox sinks.
+   */
+  writeSinkEnlists?: boolean;
+  /**
+   * Kernel write-persistence seam: runs inside the mutation
+   * transaction (imperative path) or during batch assembly with an
+   * enlistment context (driver-batch path), once per create/update
+   * unit, after the record write. `data` is the client's original
+   * payload for the unit. A throw rolls the whole write back on
+   * transactional/batch drivers. This is how a payload `metadata`
+   * object persists through @honocube/metadata's explicit value store
+   * in the same atomic unit as the record — no second call.
+   */
+  writeSink?(
+    data: Record<string, unknown>,
+    ctx: PluginWriteContext<AppContext>,
+    tx: PluginTransaction,
+    c: PluginRequestContext<AppContext>,
+    appContext: AppContext,
+    enlistment?: OutboxEnlistmentContext
+  ): void | Promise<void>;
 }
 
 /**

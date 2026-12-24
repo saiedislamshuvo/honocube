@@ -340,7 +340,12 @@ export interface TenancyConfig<
 
   /**
    * Domain manager for host-based multi-tenant routing (create it with
-   * `@honocube/domains` — the kernel consumes it as a port).
+   * `@honocube/domains` — the kernel consumes it as a port). The host
+   * only selects among tenants the caller already belongs to: with no
+   * membership evidence (resolver answer or tenant claims on the
+   * context) the host tenant is never adopted (403
+   * TENANT_MEMBERSHIP_REQUIRED); a host outside the membership is 403
+   * TENANT_HOST_MISMATCH.
    */
   domains?: DomainManager;
   domainManager?: DomainManager;
@@ -1704,9 +1709,14 @@ export interface ResourceConfig<
    * values, `@honocube/metadata`). Default off. `true` requires the
    * metadata plugin with an explicit value store for this resource
    * (its own `<resource>_metadatas` table, developer-migrated via
-   * the gist) — assembly fails loudly without it; there is no
-   * implicit in-memory store. Values are validated against the
-   * tenant's definitions and are not core reporting data.
+   * the gist) — assembly fails loudly without it, and a store for a
+   * resource without `metadata: true` fails assembly too (the config
+   * is authoritative both ways); there is no implicit in-memory
+   * store. A `metadata` object in a create/update payload is
+   * validated and persisted through that store in the same
+   * transaction/driver batch as the record (create replaces, update
+   * merges, `null` removes) — no second call. Values are
+   * tenant-scoped and are not core reporting data.
    */
   metadata?: boolean;
   namingSeries?: NamingSeriesConfig<AppContext, TSelect>;

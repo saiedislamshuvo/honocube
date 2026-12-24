@@ -1,6 +1,7 @@
 /**
- * Metadata contracts: typed field definitions scoped to a resource and
- * tenant, the values stored per record, and the pure validators.
+ * Metadata contracts: typed field definitions scoped to a resource
+ * (shared — the same for all tenants), the tenant-scoped values
+ * stored per record, and the pure validators.
  *
  * Metadata is the one name for what used to be "custom fields" (clean
  * break, pre-stable — see the metadata guide's migration note). A
@@ -34,9 +35,10 @@ export const METADATA_FIELD_TYPES: readonly MetadataFieldType[] = [
 
 /**
  * One typed metadata field definition, scoped to a resource (the
- * `name` of a resource config) and a tenant. Definitions are
- * registered in code or through the plugin routes, the same for all
- * tenants; the stored rows are tenant-scoped and fail closed.
+ * `name` of a resource config). Definitions are shared: registered
+ * in code or through the plugin routes, the same for all tenants —
+ * there is no per-tenant definition. Values are tenant-scoped and
+ * fail closed.
  */
 export interface MetadataFieldDefinition {
   id: string;
@@ -54,7 +56,6 @@ export interface MetadataFieldDefinition {
   description?: string;
   required?: boolean;
   position?: number;
-  tenantId?: string;
 }
 
 /** The values object stored for one record, keyed by field name. */
@@ -175,8 +176,8 @@ export function validateMetadataDefinition(
 /**
  * Validates a values object against field definitions: required
  * presence, per-type shape, select options, and — by default — no
- * keys without a definition (an unknown key is a typo or a field the
- * tenant never defined; storing it would bypass validation).
+ * keys without a definition (an unknown key is a typo or an undefined field;
+ * storing it would bypass validation).
  * `partial: true` skips required checks for patch-style writes.
  */
 export function validateMetadataValues(

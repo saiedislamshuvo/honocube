@@ -258,13 +258,18 @@ export async function processOutboxQueue(
   const colTenantId = columnNames.includes("tenant_id") ? "tenant_id" : "tenantId";
 
   const rawRows: any[] = await adapter.findMany(options.outboxTable, {
-    where: (cols: any, { and, or, eq, lt, lte, isNull }: any) => {
+    where: (cols: any, { and, or, eq, lt, lte }: any) => {
       const isPending = eq(cols.status, "pending");
       const nextRetryCol = cols[colNextRetry];
+      // A `failed` row is poll-due only when a retry was explicitly
+      // scheduled (nextRetryAt set and due). Terminal failures —
+      // max attempts, non-retryable, jobs-mode dead letters — carry
+      // nextRetryAt: null and must never be resurrected by the poll;
+      // `processing` rows (jobs-owned) are likewise never selected.
       const isDueRetry = and(
         eq(cols.status, "failed"),
         lt(cols.attempts, maxAttempts),
-        or(isNull(nextRetryCol), lte(nextRetryCol, nowIso))
+        lte(nextRetryCol, nowIso)
       );
       return or(isPending, isDueRetry);
     },

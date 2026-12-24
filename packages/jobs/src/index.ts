@@ -13,7 +13,7 @@
 export { createJobs } from "./client.js";
 export type { CreateJobsOptions, JobsClient } from "./client.js";
 export { createJobRunner } from "./runner.js";
-export type { JobRunner, JobRunnerOptions } from "./runner.js";
+export type { JobRunner, JobRunnerOptions, JobRunnerTuningOptions } from "./runner.js";
 export {
   createMemoryQueueAdapter,
   createMemoryJobIdempotencyStore,

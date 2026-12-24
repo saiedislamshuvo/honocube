@@ -11,6 +11,11 @@ change between minor releases until 1.0.
 
 Peer dependencies (your copy runs): `drizzle-orm` `>=0.45.0`.
 
+> **Not yet published:** this package is part of unreleased
+> `main`. The install command below will not fetch this code until
+> the next release (npm `latest` for `@honocube/api` is **2.0.2**).
+> Clone the monorepo and use the workspace package meanwhile.
+
 ## Install
 
 ```bash
@@ -62,7 +67,8 @@ Two developer-owned tables (copy the per-dialect gist from the
 into your migration — Honocube never creates them):
 
 - `metadata_definitions` — typed field definitions scoped by
-  resource + tenant, one per `(resource, name, tenant)`.
+  resource only, one per `(resource, name)`, shared by all tenants
+  (no tenant column).
 - `<resource>_metadatas` (you name it, e.g.
   `purchase_order_metadatas`) — one row per `(record, tenant)`
   holding a JSON `values` object. One JSON row per record, not EAV:
@@ -74,14 +80,21 @@ into your migration — Honocube never creates them):
 
 ## Notes
 
-- Definitions and values are tenant-scoped and fail closed;
-  single-tenant deployments opt in with `tenancy: { mode: "single" }`.
-  Unstamped rows use the `''` tenant sentinel so unique indexes cover
-  them.
+- Definitions are shared (same for all tenants; gate definition
+  writes in `authorize`); values are tenant-scoped and fail closed.
+  Single-tenant deployments opt in with `tenancy: { mode: "single" }`.
+  Unstamped values rows use the `''` tenant sentinel so the unique
+  index covers them.
 - Routes: `/metadata/definitions*`, `/metadata/validate`,
   `/metadata/:resource/:recordId` (GET/PUT/PATCH/DELETE values).
-  A `metadata` object in a `metadata: true` resource's payload is
-  validated on write; persisting it is explicit via routes/service.
+  A `metadata` object in a `metadata: true` resource's
+  create/update payload is validated **and persisted** through the
+  explicit value store in the same transaction/driver batch as the
+  record (create replaces, update merges, `null` removes) — no
+  second call. The Drizzle store joins the transaction/batch;
+  memory/custom stores defer to after-commit. `metadata: true` is
+  authoritative both ways: a store for a composed resource without
+  it fails assembly, as does enabling it without a store.
 - Existing tables with different property names work via
   `columns: { recordId: "poId", tenantId: "orgId", values: "payload" }`.
 - `seed` definitions register into the store at boot (same id

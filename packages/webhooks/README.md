@@ -9,6 +9,11 @@ change between minor releases until 1.0.
 
 Peer dependencies (your copy runs): `drizzle-orm` `>=0.45.0`.
 
+> **Not yet published:** this package is part of unreleased
+> `main`. The install command below will not fetch this code until
+> the next release (npm `latest` for `@honocube/api` is **2.0.2**).
+> Clone the monorepo and use the workspace package meanwhile.
+
 ## Install
 
 ```bash
@@ -78,11 +83,14 @@ const plugin = createWebhookPlugin({ ...webhookDelivery, jobs });
 Match tenancy on both sides (single-tenant: `tenancy: { mode:
 "single" }` on `createJobs` too). Without `jobs`, behaviour is
 unchanged: inline delivery (`mode: "sync" | "async"`) plus the outbox
-poll for retries. With `jobs`, do not also run the outbox poller for
-retries — the queue owns them; the outbox row and delivery log are
-still written, 408/429/5xx and transport errors retry, other 4xx and
-blocked outbound URLs dead-letter, and an enqueue failure falls back
-to inline delivery (the mutation already committed). The
+poll for retries. With `jobs` the queue is the single delivery path:
+records are claimed `processing` before enqueue so the outbox poll
+never races it; the outbox row and delivery log are still written,
+408/429/5xx and transport errors retry, other 4xx and blocked
+outbound URLs dead-letter, and an enqueue failure never falls back
+inline (it may have landed — that would double-deliver); the record
+stays `processing` for `recoverStuckWebhookDeliveries` to re-enqueue
+past its lease. The
 `/webhooks/test` ping stays inline. Delivery is at-least-once: a
 retry re-delivers to every matching endpoint, so receivers should
 dedupe on the outbox record id.

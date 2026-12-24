@@ -11,6 +11,15 @@ guarded docs, write-guard atomicity and the shipped idempotency
 store. This page explains the deployment decisions in it. New to
 Honocube? Start with [Installation](../getting-started/installation.md).
 
+:::warning Unreleased main
+These docs describe the current `main` branch, which is **not yet
+published**. npm `latest` for `@honocube/api` is **2.0.2**, and the
+other `@honocube/*` packages and APIs described here are not yet on
+npm — install commands will not fetch the code these pages describe
+until the next release. To try `main`, clone the monorepo and use
+the workspace packages; expect breaking changes before release.
+:::
+
 ## 1. Create the database and secret
 
 ```bash

@@ -72,8 +72,14 @@ describe("projection: SSE ids-only events (C5)", () => {
     (app as any).eventBus.subscribe({ resource: "posts" }, (e: any) => events.push(e));
 
     const res = await resource.request("/batch-update", json("PATCH",
-      { ids: [row.id], data: { content: "PATCHSECRET" } }));
+      { ids: [row.id], data: { title: "t2", content: "PATCHSECRET" } }));
     expect(res.status).toBe(200);
+    // Hidden fields are system-only on write: the patch cannot set it.
+    const after: any = await adapter.findFirst(posts, {
+      where: (c: any, { eq }: any) => eq(c.id, row.id),
+    });
+    expect(after.title).toBe("t2");
+    expect(after.content).toBe("TOPSECRET");
     expect(events).toHaveLength(1);
     expect(events[0].ids).toEqual([row.id]);
     expect(events[0].data).toBeUndefined();

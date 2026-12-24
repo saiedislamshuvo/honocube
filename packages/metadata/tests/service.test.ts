@@ -93,11 +93,9 @@ describe("createMetadataService", () => {
 
   it("define/list/get/set/patch/delete values with defaults and validation", async () => {
     const svc = setup();
-    await svc.defineField(scopeA, warranty);
-    await svc.defineField(scopeA, grade);
-    expect(await svc.listDefinitions(scopeA, "purchase_orders")).toHaveLength(2);
-    // Tenant B sees none of A's definitions.
-    expect(await svc.listDefinitions(scopeB, "purchase_orders")).toHaveLength(0);
+    await svc.defineField(warranty);
+    await svc.defineField(grade);
+    expect(await svc.listDefinitions("purchase_orders")).toHaveLength(2);
 
     // Required enforced on set; typed error carries field errors.
     await expect(svc.setValues(scopeA, "purchase_orders", 42, {})).rejects.toThrow(
@@ -108,8 +106,11 @@ describe("createMetadataService", () => {
     // Effective values fill the grade default.
     const got = await svc.getValues(scopeA, "purchase_orders", 42);
     expect(got.values).toEqual({ warrantyMonths: 24, grade: "a" });
-    // B cannot read A's values (fail closed, defaults only from B defs: none).
-    expect((await svc.getValues(scopeB, "purchase_orders", 42)).values).toEqual({});
+    // B cannot read A's values (fail closed; shared definitions
+    // still supply defaults, but no stored values leak).
+    expect((await svc.getValues(scopeB, "purchase_orders", 42)).values).toEqual({
+      grade: "a",
+    });
     expect((await svc.getValues(scopeB, "purchase_orders", 42)).record).toBeUndefined();
 
     const patched = await svc.patchValues(scopeA, "purchase_orders", 42, { grade: "b" });
@@ -130,7 +131,7 @@ describe("createMetadataService", () => {
     expect(svc.isEnabled("purchase_orders")).toBe(true);
     expect(svc.isEnabled("invoices")).toBe(false);
     await expect(
-      svc.defineField(scopeA, { ...warranty, id: "x", resource: "invoices" })
+      svc.defineField({ ...warranty, id: "x", resource: "invoices" })
     ).rejects.toThrow(MetadataNotEnabledError);
     await expect(svc.setValues(scopeA, "invoices", 1, {})).rejects.toThrow(
       /metadata: true/
@@ -143,14 +144,14 @@ describe("createMetadataService", () => {
   it("invalid definition rejected before storage; duplicate rejected", async () => {
     const svc = setup();
     await expect(
-      svc.defineField(scopeA, { ...warranty, name: "bad name" })
+      svc.defineField({ ...warranty, name: "bad name" })
     ).rejects.toThrow(MetadataValidationError);
-    await svc.defineField(scopeA, warranty);
+    await svc.defineField(warranty);
+    // Definitions are shared: the same (resource, name) under a
+    // different id is a duplicate for every tenant.
     await expect(
-      svc.defineField(scopeA, { ...warranty, id: "md-other" })
+      svc.defineField({ ...warranty, id: "md-other" })
     ).rejects.toThrow(/already exists/);
-    // Same name under another tenant is a different definition.
-    await svc.defineField(scopeB, { ...warranty, id: "md-b" });
-    expect(await svc.listDefinitions(scopeB, "purchase_orders")).toHaveLength(1);
+    expect(await svc.listDefinitions("purchase_orders")).toHaveLength(1);
   });
 });

@@ -159,6 +159,17 @@ export function createWebhookPlugin(options: WebhookPluginOptions): Plugin {
         `Omit it for inline delivery + outbox poll.`
     );
   }
+  if (options.jobs !== undefined && typeof outboxStore.updateStatus !== "function") {
+    // Jobs mode claims the record (pending -> processing) before
+    // enqueueing so the outbox poll can never race the queue. A store
+    // that cannot transition status cannot offer that single
+    // delivery path — fail at construction, not as double delivery.
+    throw new Error(
+      `createWebhookPlugin: jobs mode requires an outboxStore with updateStatus() ` +
+        `(the shipped memory/Drizzle stores have one) so records can be claimed ` +
+        `for the queue before enqueueing.`
+    );
+  }
 
   // Inline delivery — the pre-jobs path, unchanged. The shared core
   // lives in ./jobs.js so the job handler cannot drift from it.
@@ -177,12 +188,37 @@ export function createWebhookPlugin(options: WebhookPluginOptions): Plugin {
     });
   };
 
-  // Jobs path: enqueue instead of delivering. An enqueue failure
-  // cannot be signalled to the caller (the mutation already
-  // committed), so it falls back to inline delivery rather than
-  // losing the event; the failure is logged either way.
+  // Jobs path: the queue is the single delivery path. Claim the
+  // record (pending -> processing) BEFORE enqueueing so the outbox
+  // poll (listDue / processOutboxQueue) can never pick a jobs-owned
+  // record and race the queue retry. An enqueue failure is ambiguous
+  // — the job may have landed — so there is deliberately no inline
+  // fallback (that was a double-delivery path): the record stays
+  // `processing` and recoverStuckWebhookDeliveries re-enqueues it
+  // past its lease under the same idempotency key.
   const enqueueDelivery = async (record: OutboxRecord): Promise<void> => {
     await endpointRegistration;
+    // Unstamped record in multi mode delivers to nobody (C4), exactly
+    // as inline; do not claim it into a stuck processing state.
+    if (!scopeForEventTenant(record.tenantId, options.tenancy)) return;
+    try {
+      await outboxStore.updateStatus!(record.id, {
+        status: "processing",
+        attempts: record.attempts ?? 0,
+        lastError: null,
+        nextRetryAt: null,
+      });
+    } catch (err) {
+      // Claim failed: the record is still pending, so the outbox poll
+      // remains its single delivery path. Enqueueing anyway would
+      // race the poll.
+      console.error(
+        `[@honocube/webhooks] could not claim outbox record ${record.id} for the queue; ` +
+          `leaving it pending for the outbox poll:`,
+        err
+      );
+      return;
+    }
     try {
       await enqueueWebhookDelivery(options.jobs!, record, {
         tenancy: options.tenancy,
@@ -191,10 +227,11 @@ export function createWebhookPlugin(options: WebhookPluginOptions): Plugin {
       });
     } catch (err) {
       console.error(
-        "[@honocube/webhooks] enqueue failed; falling back to inline delivery:",
+        `[@honocube/webhooks] enqueue failed for outbox record ${record.id}; ` +
+          `NOT delivering inline (the enqueue may have landed). The record stays ` +
+          `processing — recoverStuckWebhookDeliveries re-enqueues it past its lease:`,
         err
       );
-      await deliver(record);
     }
   };
 

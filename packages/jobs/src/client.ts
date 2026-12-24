@@ -16,13 +16,25 @@ import {
   type PluginTenancyOptions,
   type QueueAdapter,
 } from "@honocube/contracts";
-import { createJobRunner, type JobRunner, type JobRunnerOptions } from "./runner.js";
+import {
+  assertKnownOptions,
+  createJobRunner,
+  JOB_RUNNER_TUNING_KEYS,
+  type JobRunner,
+  type JobRunnerTuningOptions,
+} from "./runner.js";
 
-export interface CreateJobsOptions
-  extends Pick<
-    JobRunnerOptions,
-    "onDeadLetter" | "onResult" | "idempotencyStore" | "unknownJob" | "random"
-  > {
+/**
+ * Runner tuning (`onDeadLetter`, `onResult`, `idempotencyStore`,
+ * `unknownJob`, `random`) given here reaches the consumer:
+ * the in-memory adapter's in-process dispatch (bound automatically),
+ * and this client's `runner`/`dispatch` — which is what
+ * `createCloudflareQueueHandler(jobs)` and custom-transport
+ * consumers should dispatch through. An adapter that can bind a
+ * registry but cannot receive tuning makes `createJobs` throw
+ * rather than silently dropping the options.
+ */
+export interface CreateJobsOptions extends JobRunnerTuningOptions {
   /**
    * Queue transport — required; there is no implicit in-memory default.
    * Pass `createCloudflareQueueAdapter(env.JOBS)`,
@@ -52,6 +64,19 @@ export interface JobsClient extends Jobs {
 }
 
 export function createJobs(options: CreateJobsOptions): JobsClient {
+  assertKnownOptions("createJobs", options, [
+    "adapter",
+    "jobs",
+    "registry",
+    "tenancy",
+    "now",
+    ...JOB_RUNNER_TUNING_KEYS,
+  ]);
+  if (options?.registry && options?.jobs) {
+    throw new Error(
+      "createJobs: pass either registry or jobs, not both — one of them would be silently ignored."
+    );
+  }
   if (!options?.adapter || typeof options.adapter.send !== "function") {
     throw new Error(
       `createJobs: adapter is required — there is no implicit in-memory default. ` +
@@ -71,12 +96,38 @@ export function createJobs(options: CreateJobsOptions): JobsClient {
   });
 
   // The in-memory adapter dispatches in-process; hand it the registry
-  // so enqueue → handler works without separate wiring. Other adapters
-  // consume through their transport's own handler surface.
+  // AND the runner tuning so enqueue → handler works with the
+  // dead-letter/dedupe behaviour configured here, not just on
+  // `jobs.runner`. An adapter that binds a registry but cannot
+  // receive tuning would silently drop those options — fail loud.
+  // Other adapters consume through their transport's own handler
+  // surface, dispatching through this client's runner (Cloudflare:
+  // `createCloudflareQueueHandler(jobs)`).
+  const tuning: JobRunnerTuningOptions = {
+    onDeadLetter: options.onDeadLetter,
+    onResult: options.onResult,
+    idempotencyStore: options.idempotencyStore,
+    unknownJob: options.unknownJob,
+    random: options.random,
+  };
+  const hasTuning = JOB_RUNNER_TUNING_KEYS.some((key) => tuning[key] !== undefined);
   const bindable = adapter as QueueAdapter & {
     bindRegistry?: (registry: JobRegistry) => void;
+    bindRunner?: (registry: JobRegistry, tuning: JobRunnerTuningOptions) => void;
   };
-  bindable.bindRegistry?.(registry);
+  if (bindable.bindRunner) {
+    bindable.bindRunner(registry, tuning);
+  } else if (bindable.bindRegistry) {
+    if (hasTuning) {
+      throw new Error(
+        `createJobs: adapter "${adapter.name}" binds a registry but cannot receive ` +
+          `runner options (onDeadLetter/idempotencyStore/unknownJob/…), so they ` +
+          `would silently not reach its consumer. Pass them to the adapter/consumer ` +
+          `directly, or use an adapter with bindRunner (the in-memory adapter has one).`
+      );
+    }
+    bindable.bindRegistry(registry);
+  }
 
   const build = (item: EnqueueBatchItem<any>) => {
     // A bare name resolves through the registry when possible, so the

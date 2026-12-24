@@ -28,7 +28,12 @@ import {
   type QueueSendBatchEntry,
   type QueueSendResult,
 } from "@honocube/contracts";
-import { createJobRunner, type JobRunnerOptions } from "./runner.js";
+import {
+  assertKnownOptions,
+  createJobRunner,
+  type JobRunner,
+  type JobRunnerOptions,
+} from "./runner.js";
 
 /** Structural view of a Workers queue producer binding. */
 export interface CloudflareQueueBinding {
@@ -85,6 +90,7 @@ export function createCloudflareQueueAdapter(
   queue: CloudflareQueueBinding,
   options: CloudflareQueueAdapterOptions = {}
 ): QueueAdapter {
+  assertKnownOptions("createCloudflareQueueAdapter", options, ["contentType"]);
   if (!queue || typeof queue.send !== "function") {
     throw new Error(
       "createCloudflareQueueAdapter: a queue binding with send() is required (env.<QUEUE_BINDING>)."
@@ -122,27 +128,42 @@ export function createCloudflareQueueAdapter(
 }
 
 /**
- * Builds the Workers `queue` consumer handler:
+ * Builds the Workers `queue` consumer handler. Pass the `createJobs`
+ * client so the runner options configured there (`onDeadLetter`,
+ * `idempotencyStore`, `unknownJob`, …) are the ones the consumer
+ * actually runs with — one wiring point, no second options object
+ * to drift:
  *
  * ```ts
+ * const jobs = createJobs({
+ *   adapter: createCloudflareQueueAdapter(env.JOBS),
+ *   jobs: [sendWelcome],
+ *   onDeadLetter: async (result) => { await env.JOBS_DLQ.send(result.envelope); },
+ * });
  * export default {
  *   fetch: app.fetch,
- *   queue: createCloudflareQueueHandler({ jobs: [sendWelcome] }),
+ *   queue: createCloudflareQueueHandler(jobs),
  * };
  * ```
+ *
+ * A plain `JobRunnerOptions` object is still accepted for a
+ * consumer-only process that never enqueues.
  *
  * Each message is acked/retried individually from its dispatch
  * outcome; one poison message never fails the batch. The returned
  * outcomes are for logging/tests — Workers ignores the return value.
  */
 export function createCloudflareQueueHandler(
-  options: JobRunnerOptions
+  options: JobRunnerOptions | { runner: JobRunner }
 ): (
   batch: CloudflareQueueBatch,
   env?: unknown,
   ctx?: unknown
 ) => Promise<JobDispatchResult[]> {
-  const runner = createJobRunner(options);
+  const runner =
+    options && typeof options === "object" && "runner" in options && options.runner
+      ? options.runner
+      : createJobRunner(options as JobRunnerOptions);
   return (batch) =>
     runner.dispatchBatch(
       batch.messages.map((message) => ({

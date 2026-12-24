@@ -30,7 +30,8 @@ export interface JobsPluginOptions extends CreateJobsOptions {
 export type JobsPlugin = Plugin & JobsClient;
 
 export function createJobsPlugin(options: JobsPluginOptions): JobsPlugin {
-  const client = createJobs(options);
+  const { runtime: _runtime, state: _state, ...clientOptions } = options ?? ({} as JobsPluginOptions);
+  const client = createJobs(clientOptions);
   const assertAdapter = (runtime?: RuntimeKind, state?: RuntimeStateConfig) =>
     assertStoreChoice({
       concern: "jobs.queue",
