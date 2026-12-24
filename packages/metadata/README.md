@@ -80,8 +80,14 @@ into your migration — Honocube never creates them):
   them.
 - Routes: `/metadata/definitions*`, `/metadata/validate`,
   `/metadata/:resource/:recordId` (GET/PUT/PATCH/DELETE values).
-  A `metadata` object in a `metadata: true` resource's payload is
-  validated on write; persisting it is explicit via routes/service.
+  A `metadata` object in a `metadata: true` resource's
+  create/update payload is validated **and persisted** through the
+  explicit value store in the same transaction/driver batch as the
+  record (create replaces, update merges, `null` removes) — no
+  second call. The Drizzle store joins the transaction/batch;
+  memory/custom stores defer to after-commit. `metadata: true` is
+  authoritative both ways: a store for a composed resource without
+  it fails assembly, as does enabling it without a store.
 - Existing tables with different property names work via
   `columns: { recordId: "poId", tenantId: "orgId", values: "payload" }`.
 - `seed` definitions register into the store at boot (same id

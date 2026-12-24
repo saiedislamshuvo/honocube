@@ -111,6 +111,26 @@ export function createWritePipeline(deps: any) {
   ];
 
   /**
+   * A payload `metadata` object on a metadata-enabled resource is
+   * payload-owned plugin data: validated in prepare, stripped from
+   * the record write, and persisted through the writeSink seam in
+   * the same transaction/batch (see write-effects persistUnitWrite).
+   * Before prepare the payload still lives on unit.data; afterwards
+   * on unit.rawData (the client's original, authoritative values).
+   */
+  const hasMetadataPayload = (unit: any): boolean => {
+    if (config.metadata !== true) return false;
+    const payload = unit.rawData ?? unit.data;
+    return (
+      payload !== null &&
+      typeof payload === "object" &&
+      "metadata" in payload &&
+      payload.metadata !== undefined &&
+      payload.metadata !== null
+    );
+  };
+
+  /**
    * Kernel-managed ("system-only") fields: values the kernel itself
    * stamps or owns, never the client — `hidden` fields (projection
    * discipline: always stripped, no opt-in), the soft-delete stamp,
@@ -264,6 +284,7 @@ export function createWritePipeline(deps: any) {
     const dryRun = options.dryRun === true;
     unit.data = unit.data ? { ...unit.data } : {};
     const rawData = { ...unit.data };
+    unit.rawData = rawData;
 
     // 1. Per-record authorize + parent lock.
     if (unit.authorize !== false && (unit.existing || unit.kind === "create")) {
@@ -319,11 +340,12 @@ export function createWritePipeline(deps: any) {
         : validationTenancy?.tenantVal) ??
       ctx.appContext?.tenantId ??
       ctx.appContext?.user?.tenantId;
+    unit.metadataTenantId =
+      validationTenantRaw === undefined || validationTenantRaw === null || validationTenantRaw === ""
+        ? null
+        : String(validationTenantRaw);
     await runWriteValidation(data, unit.kind, {
-      tenantId:
-        validationTenantRaw === undefined || validationTenantRaw === null || validationTenantRaw === ""
-          ? null
-          : String(validationTenantRaw),
+      tenantId: unit.metadataTenantId,
       appContext: ctx.appContext,
     });
 
@@ -405,10 +427,15 @@ export function createWritePipeline(deps: any) {
 
     // 8. Post-validation re-sanitize: FLAC + tenant + workflow + status.
     validated = await resanitize(ctx, unit, validated);
+    // Payload metadata is not a record column: it persists through
+    // the writeSink seam, never through the resource table. A hook or
+    // validator reintroducing it does not change the authoritative
+    // client payload captured on unit.rawData.
+    if (config.metadata === true) delete validated.metadata;
 
     // 9. Unchanged detection (import): compared before timestamps/version
     //    mutation, against the validated payload.
-    if (unit.detectUnchanged && unit.kind === "update" && !unit.hasRelations) {
+    if (unit.detectUnchanged && unit.kind === "update" && !unit.hasRelations && !hasMetadataPayload(unit)) {
       const keys = Object.keys(validated).filter((k) => k !== versionControl?.field);
       // Type-aware: Date vs ISO string, decimal "1.50" vs 1.5 and
       // bigint-string vs payload must not read as "changed".
@@ -660,6 +687,7 @@ export function createWritePipeline(deps: any) {
         ? typeof tx.insertManyStmt !== "function"
         : typeof tx.insertMany !== "function") return false;
       if (hasRelationData(unit)) return false;
+      if (hasMetadataPayload(unit)) return false;
       if (effects.shouldOutboxUnit(unit)) return false;
       const hasClientId = unit.data?.id !== undefined && unit.data?.id !== null;
       if (!caps.returning && !hasClientId) return false;
@@ -693,6 +721,7 @@ export function createWritePipeline(deps: any) {
                 "Multi-row insert did not return every written record; " +
                 "refusing to report success.");
             }
+            await effects.persistUnitWrite(ctx, chunkUnit, record, tx);
             chunkUnit.outboxEntry = await effects.persistUnitOutbox(ctx, chunkUnit, record, tx);
             if (chunkUnit.afterHook) await chunkUnit.afterHook(tx, record);
             written.push({ unit: chunkUnit, record });
@@ -717,7 +746,7 @@ export function createWritePipeline(deps: any) {
           record = result.record;
         } else {
           // Empty-data update: no write, no outbox/audit/event effects.
-          unit.noop = !hasRelationData(unit) && !unit.workflow?.matchingTransition?.cascade?.length;
+          unit.noop = !hasRelationData(unit) && !hasMetadataPayload(unit) && !unit.workflow?.matchingTransition?.cascade?.length;
           record = unit.existing;
         }
         for (const stmt of await relationStmts(ctx, unit, tx, unit.id)) await stmt;
@@ -736,6 +765,7 @@ export function createWritePipeline(deps: any) {
         record = unit.existing;
       }
       if (!unit.noop) {
+        await effects.persistUnitWrite(ctx, unit, record, tx);
         unit.outboxEntry = await effects.persistUnitOutbox(ctx, unit, record, tx);
       }
       // Transactional posting: after update + relations + cascade +
@@ -811,15 +841,18 @@ export function createWritePipeline(deps: any) {
         for (const chunk of chunks) {
           const stmtIndex = stmts.length;
           stmts.push(tx.insertManyStmt(config.table, chunk.map((u: any) => u.data)));
-          chunk.forEach((chunkUnit: any, rowOffset: number) => {
+          for (const [rowOffset, chunkUnit] of chunk.entries()) {
             slots.push({ unit: chunkUnit, stmtIndex, rowOffset, chunkUnits: chunk });
-          });
+            await effects.persistUnitWrite(
+              ctx, chunkUnit, chunkUnit.data, tx, stmts, chunkUnit.data?.id
+            );
+          }
         }
         i += chunks.reduce((n, chunk) => n + chunk.length, 0);
         continue;
       }
       const needsParentId = unit.kind === "create" &&
-        (relationNames().some((n) => Array.isArray(unit.relationsData?.[n])) || effects.shouldOutboxUnit(unit));
+        (relationNames().some((n) => Array.isArray(unit.relationsData?.[n])) || effects.shouldOutboxUnit(unit) || hasMetadataPayload(unit));
       const batchParentId = unit.data?.id ?? (needsParentId ? tx.parentIdExpression?.(config.table) : undefined);
       if (needsParentId && batchParentId === undefined) return null;
 
@@ -833,7 +866,7 @@ export function createWritePipeline(deps: any) {
           stmtIndex = stmts.length;
           stmts.push(tx.updateStmt(config.table, unit.id, unit.data, updatePredicate(ctx, unit, tx)));
         } else {
-          unit.noop = !hasRelationData(unit) && !unit.workflow?.matchingTransition?.cascade?.length;
+          unit.noop = !hasRelationData(unit) && !hasMetadataPayload(unit) && !unit.workflow?.matchingTransition?.cascade?.length;
         }
         stmts.push(...await relationStmts(ctx, unit, tx, unit.id));
         stmts.push(...await cascadeStmts(ctx, unit, tx));
@@ -851,6 +884,12 @@ export function createWritePipeline(deps: any) {
       }
       const slot: any = { unit, stmtIndex };
       if (!unit.noop) {
+        await effects.persistUnitWrite(
+          ctx, unit,
+          unit.kind === "create" ? { ...unit.data, id: batchParentId } : unit.existing,
+          tx, stmts,
+          unit.kind === "create" ? batchParentId : unit.id
+        );
         // Outbox sinks may enlist a statement in this batch (or defer to
         // after-commit); entries are created only after every unit
         // prepared successfully.
@@ -994,10 +1033,10 @@ export function createWritePipeline(deps: any) {
       const hasNestedChildren = relationNames().some(
         (n) => Array.isArray(unit.relationsData?.[n]) && unit.relationsData[n].length > 0
       );
-      if (!hasNestedChildren && !effects.shouldOutboxUnit(unit)) continue;
+      if (!hasNestedChildren && !effects.shouldOutboxUnit(unit) && !hasMetadataPayload(unit)) continue;
       throw new ApiError(500, "D1_NESTED_TRANSACTION_UNSUPPORTED",
         "Nested create without a client-generated id is not supported on D1 " +
-        "(the same applies when an outbox entry needs the generated id): " +
+        "(the same applies when an outbox entry or payload metadata needs the generated id): " +
         "D1 executes batches atomically but has no interactive transaction, so " +
         "the generated parent id cannot be read back for its children inside " +
         "one atomic unit. Supply a client-generated UUID as `id` in the " +
@@ -1015,7 +1054,7 @@ export function createWritePipeline(deps: any) {
     if (casRoute(ctx, units)) return true;
     return units.some((unit) =>
       unit.kind === "create" && unit.data?.id == null &&
-      (relationNames().some((n) => Array.isArray(unit.relationsData?.[n])) || effects.shouldOutboxUnit(unit)) &&
+      (relationNames().some((n) => Array.isArray(unit.relationsData?.[n])) || effects.shouldOutboxUnit(unit) || hasMetadataPayload(unit)) &&
       !ctx.adapter.parentIdExpression?.(config.table)
     );
   };
@@ -1052,8 +1091,18 @@ export function createWritePipeline(deps: any) {
           assertD1NestedSupported(ctx, [unit]);
           const casForceTx = casRoute(ctx, [unit]);
           // Transactional posting forces a real transaction whatever
-          // the strategy/guard routing said.
-          const forceTxUnit = casForceTx || isTransactionalUnit(unit);
+          // the strategy/guard routing said. Metadata-enabled writes
+          // that will run in a real transaction also prepare outside
+          // it: validateWrite reads definitions through the plugin's
+          // store, which single-connection drivers cannot serve while
+          // the transaction is open. (Batch-routed metadata writes
+          // keep batch assembly + enlistment.)
+          const metadataPrepareOutside =
+            config.metadata === true &&
+            (needsForcedTransaction(ctx, [unit]) ||
+              resolveStrategy(ctx.adapter) === "transaction");
+          const forceTxUnit =
+            casForceTx || isTransactionalUnit(unit) || metadataPrepareOutside;
           let unitWritten: Array<{ unit: any; record: any }>;
           if (forceTxUnit) {
             // Batch-strategy CAS / transactional posting routed to a
@@ -1117,7 +1166,11 @@ export function createWritePipeline(deps: any) {
     // Transactional units prepare outside and execute imperatively
     // inside one forced real transaction — all units and hooks
     // together — whatever the configured strategy or write-guard.
-    const prepareOutsideTx = casForceTx || units.some(isTransactionalUnit);
+    const prepareOutsideTx =
+      casForceTx ||
+      units.some(isTransactionalUnit) ||
+      (config.metadata === true &&
+        (forceTx || resolveStrategy(ctx.adapter) === "transaction"));
     let written: Array<{ unit: any; record: any }>;
     if (prepareOutsideTx) {
       // Prepare outside the transaction, execute inside it (see partial

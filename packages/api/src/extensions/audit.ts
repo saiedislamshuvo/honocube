@@ -154,6 +154,13 @@ export function createAuditSeams(globalConfig: any, config: any) {
       globalConfig?.outbox?.enabledByDefault !== false)
   );
 
+  const getAllPlugins = (): Plugin[] => [
+    ...new Set<Plugin>([
+      ...((globalConfig?.plugins as Plugin[] | undefined) ?? []),
+      ...(((config as any).plugins as Plugin[] | undefined) ?? []),
+    ]),
+  ];
+
   // Write-validation seam (RFC 0003 Phase 3.3): plugins validate payloads
   // before the write; a `{ valid: false }` result rejects with 422.
   const runWriteValidation = async (
@@ -161,18 +168,35 @@ export function createAuditSeams(globalConfig: any, config: any) {
     action: string,
     context?: { tenantId?: string | null; appContext?: any }
   ) => {
-    const all = new Set<Plugin>([
-      ...((globalConfig?.plugins as Plugin[] | undefined) ?? []),
-      ...(((config as any).plugins as Plugin[] | undefined) ?? []),
-    ]);
+    const all = getAllPlugins();
+    // metadata: true is authoritative in both directions. Assembly
+    // already refuses a composed metadata resource without the plugin;
+    // this covers a resource mounted standalone (no defineApi), where
+    // payload metadata would otherwise be stripped and silently lost.
+    if (
+      config.metadata === true &&
+      !all.some((f) => f.name === "metadata" && typeof f.writeSink === "function")
+    ) {
+      throw new ApiError(
+        500,
+        "METADATA_PLUGIN_REQUIRED",
+        `Resource '${config.name}' enables metadata: true but no metadata plugin ` +
+          "with an explicit value store is installed. Add " +
+          "createMetadataPlugin({ definitions, values: { " +
+          `${config.name}: <value store> } }) from @honocube/metadata to ` +
+          "createApp/defineApi plugins, or remove metadata: true from the resource. " +
+          "Nothing was written."
+      );
+    }
     for (const plugin of all) {
       if (typeof plugin.validateWrite !== "function") continue;
       const res = await plugin.validateWrite(data, {
         resource: config.name,
         action,
         // Tenant the write belongs to (C4), so tenant-scoped validators
-        // (metadata) never apply another tenant's definitions.
+        // (metadata values) never apply another tenant's values.
         tenantId: context?.tenantId ?? null,
+        metadataEnabled: config.metadata === true,
         appContext: context?.appContext,
       });
       if (res && res.valid === false) {
@@ -182,6 +206,63 @@ export function createAuditSeams(globalConfig: any, config: any) {
           "Write validation failed.",
           res.errors
         );
+      }
+    }
+  };
+
+  /**
+   * Write-persistence seam: plugins persist payload-owned data (the
+   * metadata plugin's payload `metadata` object through its explicit
+   * per-resource value store) inside the mutation transaction, or
+   * enlist a statement in the driver batch. A sink that cannot enlist
+   * is deferred to after-commit in batch mode — never run during
+   * batch assembly, which would persist orphans for a failed batch.
+   */
+  const persistWritePlugins = async (
+    data: any,
+    context: {
+      action: string;
+      source?: string;
+      recordId: unknown;
+      tenantId?: string | null;
+      appContext?: any;
+    },
+    tx: DatabaseAdapter<any, any, any>,
+    c: Context,
+    stmts?: any[]
+  ) => {
+    const plugins = getAllPlugins().filter(
+      (f) => typeof f.writeSink === "function"
+    );
+    if (plugins.length === 0) return;
+    const batch = Array.isArray(stmts);
+    const enlistment = {
+      batch,
+      enlist: (stmt: any) => { if (batch) stmts!.push(stmt); },
+      defer: (task: () => void | Promise<void>) => registerAfterCommit(tx, task),
+    };
+    for (const plugin of plugins) {
+      const run = () =>
+        plugin.writeSink!(
+          data,
+          {
+            resource: config.name,
+            action: context.action,
+            source: context.source,
+            recordId: context.recordId,
+            tenantId: context.tenantId ?? null,
+            metadataEnabled: config.metadata === true,
+            appContext: context.appContext,
+          },
+          tx as any,
+          c as any,
+          context.appContext,
+          enlistment as any
+        );
+      if (batch && (plugin as any).writeSinkEnlists !== true) {
+        registerAfterCommit(tx, run);
+      } else {
+        await run();
       }
     }
   };
@@ -337,6 +418,7 @@ export function createAuditSeams(globalConfig: any, config: any) {
     getOutboxPlugins,
     isOutboxEnabled,
     runWriteValidation,
+    persistWritePlugins,
     shouldRecordOutboxEvent,
     createOutboxEntry,
     persistOutboxEntry,

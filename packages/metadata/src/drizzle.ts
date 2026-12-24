@@ -143,6 +143,12 @@ export function createDrizzleMetadataDefinitionStore<TDb = any, TTable = any>(
   };
 
   return {
+    inTransaction(tx) {
+      return createDrizzleMetadataDefinitionStore({
+        ...options,
+        db: typeof tx?.getDb === "function" ? tx.getDb() : tx,
+      });
+    },
     async list(scope, resource) {
       // Resource equality in SQL (perf B); JS filters stay as backstop.
       const conds: any[] = [tenantCond(scope)];
@@ -274,6 +280,48 @@ export function createDrizzleMetadataValueStore<TDb = any, TTable = any>(
 
   return {
     resource,
+    inTransaction(tx) {
+      // Same table/mapping, bound to the mutation transaction's db so
+      // payload metadata commits or rolls back with the record.
+      return createDrizzleMetadataValueStore({
+        ...options,
+        db: typeof tx?.getDb === "function" ? tx.getDb() : tx,
+      });
+    },
+    enlistSetStatement(scope, recordId, values, tx) {
+      // One upsert statement for the driver batch: insert, or update
+      // values/updated_at on the gist's unique (record_id, tenant_id)
+      // index (created_at and id of the existing row are kept).
+      const batchDb = typeof tx?.getDb === "function" ? tx.getDb() : db;
+      const now = Date.now();
+      const tenantId = scope.mode === "system" ? "" : scope.tenantId;
+      const insertValues = mapper.toDbValues({
+        id: `mdv_${now}_${Math.random().toString(36).substring(2, 9)}`,
+        recordId: typeof recordId === "string" ? recordId : String(recordId),
+        tenantId,
+        values: shapeJsonForColumn(col("values"), { ...values }),
+        createdAt: now,
+        updatedAt: now,
+      });
+      // A SQL parent-id expression must reach the statement as-is,
+      // not stringified (batch create with a generated id).
+      if (recordId !== null && typeof recordId === "object") {
+        insertValues[mapper.property("recordId")] = recordId;
+      }
+      const updateValues = mapper.toDbValues({
+        values: shapeJsonForColumn(col("values"), { ...values }),
+        updatedAt: now,
+      });
+      const insert = batchDb.insert(table).values(insertValues);
+      if (typeof insert.onDuplicateKeyUpdate === "function") {
+        // MySQL (simulated/SQL-generation in tests; no live harness).
+        return insert.onDuplicateKeyUpdate({ set: updateValues });
+      }
+      return insert.onConflictDoUpdate({
+        target: [col("recordId"), col("tenantId")],
+        set: updateValues,
+      });
+    },
     async get(scope, recordId) {
       return getRaw(scope, recordId);
     },

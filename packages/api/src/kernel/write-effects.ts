@@ -19,6 +19,7 @@ import { projectSystemRecord, systemDiffSets } from "./project-system.js";
 export function createWriteEffects(deps: any) {
   const {
     config, globalConfig, shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry,
+    persistWritePlugins,
     shouldAuditAction, resolveActorId, dispatchAudit, auditConfigObj,
     auditExcludeFields, auditMaskFields, auditMaskString,
     emitEvent, invalidateCache,
@@ -99,6 +100,46 @@ export function createWriteEffects(deps: any) {
     const entry = createOutboxEntry(action, recordId, payload, tenantVal);
     await persistOutboxEntry(entry, tx, ctx.c, ctx.appContext, stmts);
     return entry;
+  };
+
+  /**
+   * Payload-owned plugin persistence for one unit (payload `metadata`
+   * through the metadata plugin's explicit store). Called inside the
+   * write transaction, or with the batch statement list so the sink
+   * can enlist in the same atomic batch. Only create/update units
+   * carry a payload; `recordId` is the written record's id (a SQL
+   * parent-id expression in batch mode when the caller supplies one).
+   */
+  const persistUnitWrite = async (
+    ctx: any,
+    unit: any,
+    record: any,
+    tx: any,
+    stmts?: any[],
+    recordIdOverride?: unknown
+  ) => {
+    if (unit.kind !== "create" && unit.kind !== "update") return;
+    if (!persistWritePlugins) return;
+    const tenantVal =
+      unit.metadataTenantId !== undefined
+        ? unit.metadataTenantId
+        : tenantValueFor(ctx, unit);
+    await persistWritePlugins(
+      unit.rawData ?? {},
+      {
+        action: unit.kind,
+        source: unit.source,
+        recordId: recordIdOverride ?? record?.id ?? unit.id ?? unit.data?.id,
+        tenantId:
+          tenantVal === undefined || tenantVal === null || tenantVal === ""
+            ? null
+            : String(tenantVal),
+        appContext: ctx.appContext,
+      },
+      tx,
+      ctx.c,
+      stmts
+    );
   };
 
   /** Search virtual-table sync for one written unit (after commit). */
@@ -205,6 +246,7 @@ export function createWriteEffects(deps: any) {
     shouldAuditUnit,
     shouldOutboxUnit,
     persistUnitOutbox,
+    persistUnitWrite,
     syncUnitSearch,
     dispatchUnitAudits,
     runPostCommitEffects,

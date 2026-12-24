@@ -99,6 +99,13 @@ export interface MetadataDefinitionStore {
   ): (MetadataFieldDefinition | undefined) | Promise<MetadataFieldDefinition | undefined>;
   delete(id: string, scope: PluginTenantScope): boolean | Promise<boolean>;
   clear(scope: PluginTenantScope): void | Promise<void>;
+  /**
+   * Rebinds the store to the mutation's active database transaction
+   * (Drizzle store), so definition reads inside the writeSink do not
+   * go through a second connection while the transaction is open
+   * (single-connection drivers refuse that outright).
+   */
+  inTransaction?(tx: any): MetadataDefinitionStore;
 }
 
 export function createMemoryMetadataDefinitionStore(
@@ -184,6 +191,27 @@ export interface MetadataValueStore {
   ): MetadataRecord | Promise<MetadataRecord>;
   delete(scope: PluginTenantScope, recordId: string): boolean | Promise<boolean>;
   clear(scope: PluginTenantScope): void | Promise<void>;
+  /**
+   * Rebinds the store to the mutation's active database transaction
+   * (Drizzle store), so payload metadata written through the kernel
+   * writeSink commits or rolls back with the record. Stores without
+   * this (memory/custom) are deferred to after-commit by the plugin —
+   * never written during an open transaction/batch they cannot join.
+   */
+  inTransaction?(tx: any): MetadataValueStore;
+  /**
+   * Builds (does not execute) the upsert statement for one values
+   * row, bound to the mutation's db, so the kernel can enlist it in
+   * the same atomic driver batch as the record write. Requires the
+   * gist's unique `(record_id, tenant_id)` index. `recordId` may be a
+   * SQL parent-id expression in batch mode.
+   */
+  enlistSetStatement?(
+    scope: PluginTenantScope,
+    recordId: string | unknown,
+    values: MetadataValues,
+    tx: any
+  ): any;
 }
 
 export function createMemoryMetadataValueStore(resource: string): MetadataValueStore {

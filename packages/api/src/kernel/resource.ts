@@ -134,7 +134,7 @@ export function defineResourceRouter<
   const {
     shouldAuditAction, auditConfigObj, auditExcludeFields,
     auditMaskFields, auditMaskString, resolveActorId, dispatchAudit,
-    runWriteValidation,
+    runWriteValidation, persistWritePlugins,
     shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry, assertBatchOutboxEnlistment,
   } = createAuditSeams(globalConfig, config);
 
@@ -461,6 +461,7 @@ export function defineResourceRouter<
     generateSeriesNumber, getTimestampFields, resolveStrategy,
     runTransaction, versionControl,
     shouldRecordOutboxEvent, createOutboxEntry, persistOutboxEntry, assertBatchOutboxEnlistment,
+    persistWritePlugins,
     shouldAuditAction, resolveActorId, dispatchAudit, auditConfigObj,
     auditExcludeFields, auditMaskFields, auditMaskString,
     emitEvent, invalidateCache,

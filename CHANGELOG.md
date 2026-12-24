@@ -74,10 +74,20 @@ keeps installing as one train.
   PostgreSQL/D1 where scratch drivers exist, MySQL
   SQL-generation (simulated, labelled).
 - **Surface.** `/metadata/definitions*` CRUD, `/metadata/validate`,
-  `/metadata/:resource/:recordId` value get/set/patch/delete, a
-  standalone `createMetadataService` for code registration, and
-  write-seam validation of a payload `metadata` object. Tenant-scoped
-  and fail-closed throughout; UI unbound; auth untouched.
+  `/metadata/:resource/:recordId` value get/set/patch/delete, and a
+  standalone `createMetadataService` for code registration.
+  Tenant-scoped values, fail-closed throughout; UI unbound; auth
+  untouched.
+- **Payload metadata persists on write (P1).** A `metadata` object in
+  a `metadata: true` resource's create/update payload (batch and
+  import included) is validated and persisted through the explicit
+  per-resource value store in the same transaction/driver batch as
+  the record via the new kernel `writeSink` plugin seam — create
+  replaces, update merges (`null` removes), no second call. The
+  Drizzle store is tx/enlist-capable (generated-id creates on D1
+  need a client id, like nested creates); memory/custom stores
+  defer to after-commit. `metadata: true` is authoritative in both
+  directions at assembly.
 
 ### Examples and deploy guides
 

@@ -14,8 +14,10 @@ table. It is the one thing formerly called "custom fields" — see the
 Rules that shape the design:
 
 - **Opt-in per resource.** `metadata: true` on the resource config,
-  default off. Enabling it without the plugin — or without an explicit
-  value store for that resource — fails app assembly loudly. There is
+  default off, and authoritative in both directions. Enabling it
+  without the plugin — or without an explicit value store for that
+  resource — fails app assembly loudly, and so does registering a
+  value store for a composed resource that did not opt in. There is
   no implicit in-memory store.
 - **The developer owns the tables.** Copy the per-dialect gist from
   the [feature-tables guide](./feature-tables.md) into your schema
@@ -150,16 +152,32 @@ only through these routes/service — it is never projected into
 resource list/detail responses, so it cannot leak past the resource's
 own permissions; your `authorize` hook decides who may read/write it.
 
-## Payload validation
+## Payload metadata: validated and persisted on write
 
 On a `metadata: true` resource, a `metadata` object in a
-create/update payload is validated against the writing tenant's
-definitions through the kernel write seam: required fields bite on
-create (even with no `metadata` object), supplied keys are checked on
-update, unknown keys are rejected. Persisting payload metadata is
-deliberately not implicit — after the record exists, write its values
-through the routes or service so the record id and tenant are
-explicit.
+create/update payload is validated against the definitions through
+the kernel write seam and **persisted through the resource's
+explicit value store in the same write** — no second call. Required
+fields bite on create (even with no `metadata` object), supplied
+keys are checked on update, unknown keys are rejected. Create
+replaces the record's values; update merges the supplied keys over
+the stored values (`null` removes a key), so a metadata-only PATCH
+works. Batch-create, batch-update, and import rows behave the same
+per record.
+
+Atomicity follows the write: with the Drizzle value store, payload
+metadata runs inside the mutation transaction or enlists its upsert
+in the driver batch, so it commits or rolls back with the record
+(a generated-id create on D1 needs a client-generated id, exactly
+like nested creates; otherwise it refuses loudly before writing).
+Memory/custom stores cannot join a transaction or batch, so the
+plugin defers them to after-commit — a failed write leaves no
+orphan values, but atomicity requires a tx/enlist-capable store.
+`metadata: true` is authoritative in both directions: enabling it
+without the plugin or without that resource's value store fails
+assembly, and a value store registered for a composed resource
+without `metadata: true` fails assembly too. The routes/service
+remain for explicit reads and writes outside resource payloads.
 
 ## Table shape: why one JSON row per record
 
