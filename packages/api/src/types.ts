@@ -29,6 +29,8 @@ import type {
   OutboxEvent,
   OutboxStatus,
   OutboxRecord,
+  OutboxStore,
+  OutboxEnlistment,
   WebhookEndpointConfig,
   WebhookEndpoint,
   WebhookDeliveryRecord,
@@ -70,6 +72,8 @@ export type {
   OutboxEvent,
   OutboxStatus,
   OutboxRecord,
+  OutboxStore,
+  OutboxEnlistment,
   WebhookEndpointConfig,
   WebhookEndpoint,
   WebhookDeliveryRecord,
@@ -1432,14 +1436,7 @@ export interface AppOutboxConfig<
     tx: DatabaseAdapter<any, any, any>,
     c: Context<{ Bindings: Env }>,
     appContext: AppContext,
-    enlistment?: {
-      /** True when the write runs as a driver batch (no real tx). */
-      batch: boolean;
-      /** Enlist a statement in the same atomic batch. */
-      enlist: (stmt: any) => void;
-      /** Run after this request's write commits (discarded on failure). */
-      defer: (task: () => void | Promise<void>) => void;
-    }
+    enlistment?: OutboxEnlistment
   ) => Promise<void> | void) & {
     /**
      * Declare that this sink enlists its insert in the write batch via

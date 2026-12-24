@@ -14,6 +14,7 @@
 
 import type {
   OutboxRecord,
+  OutboxStore,
   WebhookDeliveryRecord,
   WebhookEndpoint,
   WebhookDeliveryFilter,
@@ -27,28 +28,9 @@ import {
   assertTenantImmutable,
 } from "@honocube/contracts";
 
-export interface OutboxStore {
-  record(entry: OutboxRecord): OutboxRecord | Promise<OutboxRecord>;
-  /**
-   * Rebind a store to the mutation's active database transaction when the
-   * backing adapter is Drizzle. Other ports do not require this optional seam.
-   */
-  inTransaction?(tx: any): OutboxStore;
-  /**
-   * Builds (does not execute) the insert statement for an entry, bound
-   * to the mutation's db, so the kernel can enlist it in the same
-   * atomic driver batch (P0.2 / H23). Stores without this (memory) are
-   * deferred to after-commit by the plugin.
-   */
-  enlistStatement?(entry: OutboxRecord, tx: any): any;
-  /** Pending entries whose nextRetryAt is due (or never set). System/dispatch path. */
-  listDue?(limit?: number): OutboxRecord[] | Promise<OutboxRecord[]>;
-  updateStatus?(
-    id: string,
-    patch: { status: string; attempts?: number; lastError?: string | null; nextRetryAt?: string | null }
-  ): void | Promise<void>;
-  clear?(scope: PluginTenantScope): void | Promise<void>;
-}
+
+/** The outbox port is defined once in contracts; re-exported here. */
+export type { OutboxStore } from "@honocube/contracts";
 
 export interface DeliveryStore {
   record(delivery: WebhookDeliveryRecord): void | Promise<void>;
