@@ -158,6 +158,48 @@ commits the offset on `ack` and re-produces with `attempt + 1` (or
 seeks back) on `retry`. Adapter rules: durably accept or throw, honour
 `delayMs` or throw for delays you cannot do, never silently drop.
 
+## First users: webhooks and email (opt-in)
+
+`@honocube/webhooks` and `@honocube/email` can run on jobs. Both
+depend only on the contracts `Jobs` interface — no dependency on this
+package — and both keep their existing behaviour exactly when no
+`jobs` client is configured (webhooks: inline delivery + outbox poll;
+email: inline send / 501 without a sender).
+
+```typescript
+import { createJobs } from "@honocube/jobs";
+import { createWebhookPlugin, createWebhookDeliveryJob } from "@honocube/webhooks";
+import { createEmailPlugin, createEmailSendJob } from "@honocube/email";
+
+const webhookDelivery = { endpointStore, deliveryStore, outboxStore };
+const jobs = createJobs({
+  adapter,
+  jobs: [
+    createWebhookDeliveryJob(webhookDelivery),
+    createEmailSendJob({ sender }), // sender: your EmailPort adapter
+  ],
+});
+
+const plugins = [
+  createWebhookPlugin({ ...webhookDelivery, jobs }),
+  createEmailPlugin({ store: emailTemplateStore, jobs }),
+];
+```
+
+- `webhooks.deliver` — one job per outbox record, tenant stamped,
+  idempotency key `webhooks.deliver:<outboxId>`, retry mapped exactly
+  from the plugin's `maxAttempts`/`retryBackoffMs`. 408/429/5xx and
+  transport errors retry; other 4xx and blocked outbound URLs
+  dead-letter. Enqueue failure falls back to inline delivery.
+- `email.send` — the rendered message snapshot, tenant stamped,
+  caller-supplied `idempotencyKey` propagated. Transient sender
+  failures retry; permanent ones (4xx except 408/429, explicit
+  `retryable: false`) dead-letter. Enqueue failure answers 502.
+
+Match tenancy on both sides: single-tenant deployments pass
+`tenancy: { mode: "single" }` to `createJobs` as well as to the
+plugins.
+
 ## Plugin mounting (optional)
 
 ```typescript

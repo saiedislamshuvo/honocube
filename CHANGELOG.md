@@ -34,6 +34,19 @@ keeps installing as one train.
   single-tenant opt-in). Delivery is at-least-once on every transport;
   retry/backoff, non-retryable errors, dead-letter reasons and
   idempotency-key dedupe semantics are documented in the guide.
+- **First users, opt-in**: `@honocube/webhooks` and `@honocube/email`
+  accept an explicit `jobs` client (contracts `Jobs` interface only —
+  no dependency on `@honocube/jobs`). With it, webhook delivery
+  (`webhooks.deliver`, one job per outbox record, tenant +
+  `webhooks.deliver:<outboxId>` idempotency key, retry mapped exactly
+  from `maxAttempts`/`retryBackoffMs`) and email sending
+  (`email.send`, rendered snapshot, caller idempotency key) enqueue
+  jobs whose handlers the developer registers in their runner;
+  retryable vs non-retryable failures map per package (webhooks:
+  408/429/5xx + transport retry, other 4xx/blocked URL dead-letter;
+  email: transient sender errors retry, permanent 4xx dead-letter).
+  Without `jobs`, behaviour is unchanged: webhooks inline + outbox
+  poll, email inline / 501 without a sender.
 
 ### Metadata (`@honocube/metadata`) — custom-fields folded in
 

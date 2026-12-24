@@ -232,6 +232,86 @@ duplicate job names fail composition, and the in-memory adapter warns
 `createApp`, is equally supported; enqueue from hooks and outbox
 consumers the same way.
 
+## First users: webhooks and email
+
+Webhooks and email are the first opt-in users of jobs. Both plugins
+take an explicit `jobs` client; without one their behaviour is
+unchanged (webhooks deliver inline after commit with the outbox poll
+for retries; email sends inline, or answers 501 without a sender).
+Both depend only on the contracts `Jobs` interface, so any
+`QueueAdapter` works and there is no dependency cycle. You register
+their handlers in your registry/runner like any other job:
+
+```ts
+import { createJobs } from "@honocube/jobs";
+import { createWebhookPlugin, createWebhookDeliveryJob } from "@honocube/webhooks";
+import { createEmailPlugin, createEmailSendJob } from "@honocube/email";
+
+const webhookDelivery = { endpointStore, deliveryStore, outboxStore };
+const jobs = createJobs({
+  adapter,
+  jobs: [
+    createWebhookDeliveryJob(webhookDelivery),
+    createEmailSendJob({ sender }), // sender: your EmailPort adapter
+  ],
+});
+
+const plugins = [
+  createWebhookPlugin({ ...webhookDelivery, jobs }),
+  createEmailPlugin({ store: emailTemplateStore, jobs }),
+];
+```
+
+Match tenancy on both sides: the jobs are tenant-required and the
+tenant is stamped into the envelope at enqueue, so a single-tenant
+deployment passes `tenancy: { mode: "single" }` to `createJobs` as
+well as to the plugins.
+
+### `webhooks.deliver`
+
+One job per outbox record. The outbox row is still recorded in the
+mutation's transaction/batch first; after commit the plugin enqueues
+instead of delivering inline (`mode` then governs awaiting the
+enqueue, not the delivery). The payload is the outbox record snapshot
+— endpoints are matched at delivery time against the endpoint store,
+and endpoint secrets never travel in the payload. Idempotency key:
+`webhooks.deliver:<outboxId>`. Retry maps exactly from the plugin's
+existing knobs: `maxAttempts` total attempts, delay after failed
+attempt `n` is `min(1h, retryBackoffMs * 2^(n-1))`, no jitter.
+
+The handler writes the same delivery records and outbox status
+transition as inline delivery. Failure mapping: 408/429/5xx and
+transport errors (DNS, timeout, reset) are retryable; other 4xx/3xx
+answers and blocked outbound URLs (egress policy) are non-retryable
+and dead-letter immediately, failing the outbox row. A tenant
+mismatch between payload and envelope dead-letters without
+delivering. With jobs configured, do not also run the outbox poller
+for retries — the queue owns them. If enqueueing itself fails, the
+plugin logs and falls back to inline delivery rather than losing the
+event (the mutation already committed). The `/webhooks/test` ping
+stays inline. Delivery remains at-least-once: a retry re-delivers to
+every matching endpoint, including ones that already succeeded (the
+same semantics as the outbox retry), so receivers should dedupe on
+the outbox record id.
+
+### `email.send`
+
+The send route renders the template and enqueues the rendered
+snapshot (`to`/`subject`/`html`/`text`), answering
+`{ success: true, queued: true, jobId }`. What was rendered at send
+time is what gets delivered, even if the template changes before the
+job runs — and the rendered content therefore travels through your
+queue. Pass `idempotencyKey` in the send body to dedupe where your
+transport/runner can. The producer plugin needs no `sender` in jobs
+mode; the handler sends through the `EmailPort` you registered it
+with. Retry: `maxAttempts`/`retryBackoffMs` on the plugin (defaults
+3 / 1000ms, same doubling curve, 1h cap) — email had no retry knobs
+before jobs, so they only apply in jobs mode. Failure mapping:
+transient sender errors retry; an HTTP-ish 4xx (except 408/429) or an
+explicit `retryable: false` dead-letters. An enqueue failure answers
+502 — nothing was queued, retry the request — instead of silently
+sending inline.
+
 ## Testing jobs
 
 The memory adapter takes an injectable clock and scheduler, so delay
