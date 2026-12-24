@@ -26,7 +26,16 @@
  *
  * then call the seed helper below (or run the equivalent upsert).
  */
-import { mysqlTable, varchar, bigint, int, primaryKey, check } from "drizzle-orm/mysql-core";
+import { mysqlTable, varchar, bigint, int, primaryKey, check, index, mediumtext } from "drizzle-orm/mysql-core";
+import {
+  createSqlIdempotencyStorage,
+  normalizeIdempotencyArgs,
+  type IdempotencyAdapterOptions,
+  type IdempotencyStorageOptions,
+  type SqlIdempotencyStorage,
+} from "./idempotency.js";
+import type { TableExecutor } from "./table-executor.js";
+import { assertSqlIdentifier } from "@honocube/contracts";
 import { errorChainMatches } from "../utils/errors.js";
 import { sql } from "drizzle-orm";
 
@@ -78,4 +87,58 @@ export async function seedMysqlNamingCounter(
       where tenant_id = ${seed.tenantId ?? ""} and series = ${seed.series}`;
     await run.call(executor, update);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Shipped MySQL idempotency storage (contracts IdempotencyStorage port)
+// ---------------------------------------------------------------------------
+
+/**
+ * Declares the idempotency table for `createMysqlIdempotencyStorage`.
+ * Include it in your Drizzle schema/migrations (or copy the gist from
+ * the feature-tables guide); the store never creates tables itself.
+ *
+ * MySQL shapes: the key is `varchar(191)` (indexed-string rule — never
+ * `TEXT PRIMARY KEY`); keys longer than 191 chars are stored hashed by
+ * the adapter (see `./idempotency.ts`). Epoch-ms columns are `bigint`
+ * (mode number); response body/headers are `mediumtext` JSON text.
+ * The expiry index backs `cleanupExpired` and reclaim scans.
+ */
+export function declareMysqlIdempotencyTable(name = "honocube_idempotency") {
+  assertSqlIdentifier(name);
+  return mysqlTable(name, {
+    key: varchar("key", { length: 191 }).primaryKey(),
+    fingerprint: varchar("fingerprint", { length: 191 }).notNull(),
+    status: varchar("status", { length: 32 }).notNull(), // 'in_flight' | 'completed'
+    claimToken: varchar("claim_token", { length: 191 }),
+    responseStatus: int("response_status"),
+    responseHeaders: mediumtext("response_headers"), // JSON text
+    responseBody: mediumtext("response_body"), // JSON text (string bodies stay strings)
+    createdAt: bigint("created_at", { mode: "number" }).notNull(), // epoch ms
+    expiresAt: bigint("expires_at", { mode: "number" }).notNull(), // epoch ms
+  }, (t) => [index(`${name}_expires_at_idx`).on(t.expiresAt)]);
+}
+
+export type MysqlIdempotencyTable = ReturnType<typeof declareMysqlIdempotencyTable>;
+export type MysqlIdempotencyExecutor = TableExecutor;
+export type MysqlIdempotencyStorageOptions =
+  IdempotencyStorageOptions<MysqlIdempotencyTable>;
+export type MysqlIdempotencyStorage = SqlIdempotencyStorage;
+
+/**
+ * Shipped shared idempotency storage over MySQL. Claim uses
+ * `INSERT ... ON DUPLICATE KEY UPDATE` with a conditional reclaim and
+ * claim-token read-back (MySQL has no RETURNING). Semantics and table
+ * ownership are documented in `./idempotency.ts`. Accepts either
+ * `(executor, options)` or `({ db, table, columns, transforms, now })`.
+ */
+export function createMysqlIdempotencyStorage(
+  executorOrOptions:
+    | MysqlIdempotencyExecutor
+    | (() => MysqlIdempotencyExecutor | Promise<MysqlIdempotencyExecutor>)
+    | IdempotencyAdapterOptions<any, MysqlIdempotencyTable>,
+  options: MysqlIdempotencyStorageOptions = {}
+): MysqlIdempotencyStorage {
+  const normalized = normalizeIdempotencyArgs(executorOrOptions as any, options);
+  return createSqlIdempotencyStorage("mysql", normalized.executor, normalized.options);
 }

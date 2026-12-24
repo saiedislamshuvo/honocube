@@ -30,10 +30,12 @@ import {
 import {
   declarePostgresWriteGuardTable,
   declarePostgresNamingCounterTable,
+  declarePostgresIdempotencyTable,
 } from "./postgres.js";
 import {
   declareMysqlWriteGuardTable,
   declareMysqlNamingCounterTable,
+  declareMysqlIdempotencyTable,
 } from "./mysql.js";
 
 export interface TableGist {
@@ -361,6 +363,8 @@ export function deriveTableGist(
 export function kernelTableGists(): TableGist[] {
   return [
     deriveTableGist("idempotency", "sqlite", "declareSqliteIdempotencyTable", declareSqliteIdempotencyTable()),
+    deriveTableGist("idempotency", "postgresql", "declarePostgresIdempotencyTable", declarePostgresIdempotencyTable()),
+    deriveTableGist("idempotency", "mysql", "declareMysqlIdempotencyTable", declareMysqlIdempotencyTable()),
     deriveTableGist("naming-counter", "sqlite", "declareSqliteNamingCounterTable", declareSqliteNamingCounterTable()),
     deriveTableGist("naming-counter", "postgresql", "declarePostgresNamingCounterTable", declarePostgresNamingCounterTable()),
     deriveTableGist("naming-counter", "mysql", "declareMysqlNamingCounterTable", declareMysqlNamingCounterTable()),

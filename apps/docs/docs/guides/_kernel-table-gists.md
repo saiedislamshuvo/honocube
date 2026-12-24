@@ -37,6 +37,76 @@ CREATE TABLE "honocube_idempotency" (
 CREATE INDEX "honocube_idempotency_expires_at_idx" ON "honocube_idempotency" ("expires_at");
 ```
 
+#### PostgreSQL — `declarePostgresIdempotencyTable`
+
+```ts
+import { bigint, index, integer, pgTable, text } from "drizzle-orm/pg-core";
+
+export const honocubeIdempotency = pgTable("honocube_idempotency", {
+  key: text("key").primaryKey(),
+  fingerprint: text("fingerprint").notNull(),
+  status: text("status").notNull(),
+  claimToken: text("claim_token"),
+  responseStatus: integer("response_status"),
+  responseHeaders: text("response_headers"),
+  responseBody: text("response_body"),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
+}, (t) => [
+  index("honocube_idempotency_expires_at_idx").on(t.expiresAt),
+]);
+```
+
+```sql
+CREATE TABLE "honocube_idempotency" (
+  "key" text PRIMARY KEY,
+  "fingerprint" text NOT NULL,
+  "status" text NOT NULL,
+  "claim_token" text,
+  "response_status" integer,
+  "response_headers" text,
+  "response_body" text,
+  "created_at" bigint NOT NULL,
+  "expires_at" bigint NOT NULL
+);
+CREATE INDEX "honocube_idempotency_expires_at_idx" ON "honocube_idempotency" ("expires_at");
+```
+
+#### MySQL — `declareMysqlIdempotencyTable`
+
+```ts
+import { bigint, index, int, mediumtext, mysqlTable, varchar } from "drizzle-orm/mysql-core";
+
+export const honocubeIdempotency = mysqlTable("honocube_idempotency", {
+  key: varchar("key", { length: 191 }).primaryKey(),
+  fingerprint: varchar("fingerprint", { length: 191 }).notNull(),
+  status: varchar("status", { length: 32 }).notNull(),
+  claimToken: varchar("claim_token", { length: 191 }),
+  responseStatus: int("response_status"),
+  responseHeaders: mediumtext("response_headers"),
+  responseBody: mediumtext("response_body"),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
+}, (t) => [
+  index("honocube_idempotency_expires_at_idx").on(t.expiresAt),
+]);
+```
+
+```sql
+CREATE TABLE `honocube_idempotency` (
+  `key` varchar(191) PRIMARY KEY,
+  `fingerprint` varchar(191) NOT NULL,
+  `status` varchar(32) NOT NULL,
+  `claim_token` varchar(191),
+  `response_status` int,
+  `response_headers` mediumtext,
+  `response_body` mediumtext,
+  `created_at` bigint NOT NULL,
+  `expires_at` bigint NOT NULL
+);
+CREATE INDEX `honocube_idempotency_expires_at_idx` ON `honocube_idempotency` (`expires_at`);
+```
+
 ### honocube_naming_counter
 
 #### SQLite / Cloudflare D1 — `declareSqliteNamingCounterTable`

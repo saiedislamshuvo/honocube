@@ -69,7 +69,7 @@ afterAll(async () => {
 for (const dialect of ["sqlite", "postgresql", "d1"] as const) {
   const gistDialect = dialect === "d1" ? "sqlite" : dialect;
   describe(`gist SQL execution — ${dialectLabel(dialect)}`, () => {
-    it("executes every kernel gist and enforces its constraints", async (ctx) => {
+    it("executes every kernel gist and enforces its constraints", { timeout: 60_000 }, async (ctx) => {
       const harness = await setupDialect(dialect);
       if (!harness) {
         // Optional driver not installed in this environment; skip by

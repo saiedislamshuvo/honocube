@@ -16,3 +16,4 @@ export * from "./schema/sqlite.js";
 export * from "./schema/postgres.js";
 export * from "./schema/mysql.js";
 export * from "./schema/gists.js";
+export * from "./schema/idempotency.js";
