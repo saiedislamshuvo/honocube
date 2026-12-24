@@ -12,6 +12,23 @@ export function invalidSearchConfig(message: string): ApiError {
   return new ApiError(500, "INVALID_SEARCH_CONFIG", message);
 }
 
+const SEARCH_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Validates an identifier that will be spliced into search SQL (FTS5
+ * virtual-table name, FTS column names). These come from developer
+ * config, never request input, but a typo'd or crafted name must fail
+ * loudly as INVALID_SEARCH_CONFIG instead of reaching raw SQL.
+ */
+export function assertSearchIdentifier(name: string, kind: string): string {
+  if (typeof name !== "string" || !SEARCH_IDENTIFIER.test(name)) {
+    throw invalidSearchConfig(
+      `Invalid search ${kind} "${String(name)}": expected a plain SQL identifier.`
+    );
+  }
+  return name;
+}
+
 /**
  * Sanitizes a raw user search string into a valid SQLite / D1 FTS5 query.
  *
@@ -94,6 +111,12 @@ export function resolveSearchStrategy(
         `Fix search.strategy for this dialect; refusing to silently degrade to LIKE search.`
       );
     }
+    if (requested === "fts5" && config.virtualTable?.tableName) {
+      assertSearchIdentifier(config.virtualTable.tableName, "virtual table name");
+      for (const field of config.fields ?? []) {
+        assertSearchIdentifier(String(field), "field name");
+      }
+    }
     if (requested === "fts5" && !config.virtualTable?.tableName) {
       throw invalidSearchConfig(
         `Search strategy "fts5" requires search.virtualTable.tableName (the FTS5 virtual table). ` +
@@ -105,6 +128,7 @@ export function resolveSearchStrategy(
 
   // Auto-detect based on dialect and declared backing structure.
   if (dialect === "sqlite" && config.virtualTable?.tableName) {
+    assertSearchIdentifier(config.virtualTable.tableName, "virtual table name");
     return "fts5";
   }
   if (dialect === "postgresql" && config.tsvector) {
@@ -153,8 +177,6 @@ export function buildLikeCondition(
   return sqlTag`${column} ${sqlTag.raw(operator)} ${pattern} ${sqlTag.raw(escapeClause)}`;
 }
 
-const FTS5_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
 /**
  * Restricts an FTS5 MATCH query to the columns the caller may search
  * (H16). When some configured fields are denied for this caller, the
@@ -172,7 +194,11 @@ export function buildFts5MatchQuery(
   // No configured field list: nothing to restrict against (externally
   // trigger-synced tables configured without fields keep working).
   if (fields.length === 0) return sanitizedQ;
-  const allowed = allowedFields.filter((f) => FTS5_IDENTIFIER.test(f));
+  // Configured fields are developer config: invalid names are loud.
+  // The allowed subset may derive from caller field policy, so
+  // non-identifier entries there are filtered, never spliced (H16).
+  for (const field of fields) assertSearchIdentifier(field, "field name");
+  const allowed = allowedFields.filter((f) => SEARCH_IDENTIFIER.test(f));
   if (allowed.length === 0) return "";
   const coversAll = fields.every((f) => allowed.includes(f));
   if (coversAll) return sanitizedQ;
@@ -192,6 +218,7 @@ function buildBm25Sql(
   allowedFields: string[],
   sqlTag: any
 ): any {
+  assertSearchIdentifier(tableName, "virtual table name");
   if (fields.length === 0 || !weights) {
     return sqlTag`bm25(${sqlTag.raw(tableName)})`;
   }
@@ -221,6 +248,7 @@ export function buildFts5OrderExpression(
   colId: any,
   sqlTag: any
 ): any {
+  assertSearchIdentifier(tableName, "virtual table name");
   if (!sanitizedQ) return undefined;
 
   const weightsList = fields.length > 0 && weights
@@ -253,6 +281,7 @@ export function buildFts5Subquery(
   sqlTag: any,
   allowedFields: string[] = fields
 ): any {
+  assertSearchIdentifier(tableName, "virtual table name");
   const matchQuery = buildFts5MatchQuery(sanitizedQ, fields, allowedFields);
   if (!matchQuery) return sqlTag`SELECT NULL WHERE 1 = 0`;
   return sqlTag`SELECT rowid FROM ${sqlTag.raw(tableName)} WHERE ${sqlTag.raw(tableName)} MATCH ${matchQuery}`;
@@ -281,6 +310,7 @@ export function buildFts5RankedIdQuery(params: {
 }): any {
   const { table, idColumn, tableName, sanitizedQ, weights, fields, condition, limit, offset, sqlTag } = params;
   const allowedFields = params.allowedFields ?? fields;
+  assertSearchIdentifier(tableName, "virtual table name");
   const matchQuery = buildFts5MatchQuery(sanitizedQ, fields, allowedFields);
   const bm25Sql = buildBm25Sql(tableName, weights, fields, allowedFields, sqlTag);
   const conditionSql = condition ? sqlTag`AND (${condition})` : sqlTag``;
@@ -298,6 +328,16 @@ export function buildTsvectorCondition(
   sqlTag: any
 ): any {
   const lang = tsvectorConfig?.language || "english";
+  // A configured column absent from the table falls back to the
+  // dynamic expression below (documented behaviour); configured
+  // fields, by contrast, must exist.
+  for (const field of fields) {
+    if (!cols[field]) {
+      throw invalidSearchConfig(
+        `Search field "${field}" is not a column on this resource's table.`
+      );
+    }
+  }
 
   if (tsvectorConfig?.column && cols[tsvectorConfig.column]) {
     return sqlTag`${cols[tsvectorConfig.column]} @@ websearch_to_tsquery(${lang}, ${q})`;
@@ -339,6 +379,13 @@ export function buildFulltextCondition(
   cols: Record<string, any>,
   sqlTag: any
 ): any {
+  for (const field of fields) {
+    if (!cols[field]) {
+      throw invalidSearchConfig(
+        `Search field "${field}" is not a column on this resource's table.`
+      );
+    }
+  }
   const sanitized = sanitizeFulltextQuery(q);
   if (!sanitized || fields.length === 0) return null;
   const colList = sqlTag.join(fields.map((f) => sqlTag`${cols[f]}`), sqlTag`, `);
@@ -509,6 +556,10 @@ export async function syncVirtualTableRecord(
   }
   const tableName = virtualTableConfig.tableName;
   if (!tableName) return;
+  // Config identifiers spliced into raw SQL: validate loudly (a bad
+  // name is a deployment bug, not a transient sync failure to warn on).
+  assertSearchIdentifier(tableName, "virtual table name");
+  for (const field of fields) assertSearchIdentifier(field, "field name");
 
   const id = record?.id;
   if (id == null) return;

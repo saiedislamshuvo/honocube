@@ -11,6 +11,7 @@ export * from "./utils/openapi.js";
 export * from "./realtime/event-bus.js";
 export * from "./notifications/rules.js";
 export * from "./search/engine.js";
+export * from "./search/gists.js";
 export * from "./kernel/method-registry.js";
 export * from "./schema/sqlite.js";
 export * from "./schema/postgres.js";

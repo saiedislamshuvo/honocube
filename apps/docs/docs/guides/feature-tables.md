@@ -53,6 +53,42 @@ Naming: kernel tables keep the `honocube_` prefix
 
 <KernelTableGists />
 
+## Search structures
+
+Full-text search assumes a backing structure you create in your
+migration. Generate the DDL from the same table/field names your
+resource declares with `searchGists({ table, fields })` (or
+`fts5SearchGist` / `tsvectorSearchGist` / `fulltextSearchGist`), so
+gist and config cannot drift. For a `posts` table searching `title`
+and `body`:
+
+**SQLite / D1 — FTS5** (standalone virtual table, kept in sync by
+`sync: "hooks"`; FTS5 joins on the integer `rowid`, so the resource
+needs an integer primary key — UUID/text-PK resources use
+`strategy: "like"` or an integer surrogate):
+
+```sql
+CREATE VIRTUAL TABLE "posts_fts" USING fts5(
+  "title", "body"
+);
+```
+
+**PostgreSQL — tsvector** (generated column + GIN index; declare the
+JS property name, `searchVector`, in config):
+
+```sql
+ALTER TABLE "posts" ADD COLUMN "search_vector" tsvector
+  GENERATED ALWAYS AS (to_tsvector('english', coalesce("title", '') || ' ' || coalesce("body", ''))) STORED;
+CREATE INDEX "posts_search_vector_idx" ON "posts" USING GIN ("search_vector");
+```
+
+**MySQL — FULLTEXT** (the index column list must match
+`search.fields` exactly):
+
+```sql
+ALTER TABLE `posts` ADD FULLTEXT INDEX `ft_posts_search` (`title`, `body`);
+```
+
 ## Plugin tables
 
 Plugin table gists (audit, webhooks, custom-fields, notifications,
