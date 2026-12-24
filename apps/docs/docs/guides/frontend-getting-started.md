@@ -249,10 +249,51 @@ The views bind to the backend contract, not to guesses:
   under `metadata` on the wire. Endpoint bases default to
   `/metadata` and `/audit-logs` and are configurable per collection
   (`metadataEndpoint`, `auditEndpoint`).
-- **Audit** activity in the detail side panel and `AuditTrailView`
-  fetches the record's real trail from the audit plugin when not
-  controlled by props. Comments/attachments have no backend
-  contract yet and stay controlled/local.
+- **Audit** activity in the detail side panel fetches the record's
+  real trail when not controlled by props. Comments/attachments have
+  no backend contract yet and stay controlled/local.
+
+## Plugin screens are opt-in imports
+
+`@honocube/app` depends only on `@honocube/core` + `@honocube/ui`.
+Plugin screens live in the owning plugin package behind a `./ui`
+subpath — one package per plugin, shared contract, API code and UI
+code separate inside it:
+
+```tsx
+import { AuditTrailView, createAuditClient } from "@honocube/audit/ui";
+import { WebhookManagerDialog, createWebhooksClient } from "@honocube/webhooks/ui";
+import { MediaLibrary, mediaFieldRenderers } from "@honocube/media/ui";
+import { ImportButton } from "@honocube/import/ui";
+import { MetricCard, scannerFieldRenderers } from "@honocube/ui-extras";
+```
+
+Available: `audit`, `webhooks`, `automation`, `notifications`,
+`email`, `domains`, `media`, `metadata`, `import` (each `./ui`).
+Screens are controlled (props in, callbacks out); each package's
+`create<Plugin>Client(apiClient)` wires those callbacks to the
+plugin's real routes — pass e.g. `onSaveRule={client.saveRule}`.
+Where the backend has no route (webhook delivery retry, automation
+log clearing, single notification mark-read, binary media upload),
+there is deliberately no client function and no fake success state:
+the affordance renders only when the host supplies its own handler.
+Import is the exception that proves the rule: it mounts no routes of
+its own, and its dialog runs through the resource binding
+(`POST /<resource>/import`, opt-in per resource).
+
+Plugin field types render in generic forms only when registered:
+
+```tsx
+<FormView
+  collection={products}
+  fieldRenderers={{ ...mediaFieldRenderers, ...scannerFieldRenderers }}
+/>
+```
+
+Unregistered image/media/barcode/qrcode fields fall back to a plain
+input preserving the stored value. Chart cards and scanner widgets
+come from `@honocube/ui-extras`; ERP widgets from `@honocube/pack-erp`;
+neither is imported by core/app. There is no jobs admin screen.
 
 ## Permissions: grants in, presentation out
 

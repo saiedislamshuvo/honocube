@@ -33,7 +33,6 @@ import {
   type CollectionListSelection,
   type CollectionListVisibility,
 } from "@honocube/core";
-import { ImportButton } from "./import-button.js";
 
 export interface TableToolbarProps<TCollection extends Collection<any>> {
   collection: TCollection;
@@ -47,6 +46,12 @@ export interface TableToolbarProps<TCollection extends Collection<any>> {
   showColumnSelector?: boolean;
   showImport?: boolean;
   onImport?: () => void;
+  /**
+   * Host-supplied import control, e.g. <ImportButton collection={...} />
+   * from "@honocube/import/ui". The generic toolbar imports no plugin;
+   * showImport without onImport/importAction renders nothing.
+   */
+  importAction?: React.ReactNode;
   /** Trash view toggle; rendered only when restore is presentable. */
   trash?: {
     trashed: boolean;
@@ -68,6 +73,7 @@ export function TableToolbar<TCollection extends Collection<any>>({
   showColumnSelector = true,
   showImport = false,
   onImport,
+  importAction,
   trash,
   actions,
 }: TableToolbarProps<TCollection>): React.JSX.Element {
@@ -241,7 +247,7 @@ export function TableToolbar<TCollection extends Collection<any>>({
                 <span>Import</span>
               </Button>
             ) : (
-              <ImportButton collection={collection} />
+              importAction ?? null
             )
           )}
           {actions}

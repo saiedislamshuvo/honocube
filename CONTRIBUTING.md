@@ -26,7 +26,7 @@ yarn install
 | `packages/contracts` | Shared types, ports and pure helpers (zero runtime deps) |
 | `packages/audit`, `webhooks`, `automation`, `notifications`, `email`, `media`, `metadata`, `currency`, `domains`, `import` | Opt-in plugin packages |
 | `packages/cli` | `honocube generate` schema-DDL CLI |
-| `packages/core`, `packages/app` | Headless admin data layer; turnkey admin UI |
+| `packages/core`, `packages/app` | Headless admin data layer; generic workspace UI (core/ui only; plugin screens in each plugin's `./ui`) |
 | `packages/ui`, `packages/ui-extras`, `packages/pack-erp` | UI primitives, extras, ERP domain pack |
 | `apps/docs` | Docusaurus documentation site (port 4000) |
 | `packages/eslint-config`, `packages/typescript-config` | Shared tooling config (private) |

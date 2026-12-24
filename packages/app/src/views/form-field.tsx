@@ -16,7 +16,6 @@ import {
   Textarea,
 } from "@honocube/ui";
 import { toHumanLabel, type FormFieldProps } from "@honocube/core";
-import { ImagePickerField } from "../media/image-picker-field.js";
 import { MaskedNumericInput } from "./masked-numeric-input.js";
 import { DateRangePicker } from "./date-range-picker.js";
 import { PhoneInputField } from "./phone-input-field.js";
@@ -24,8 +23,6 @@ import { ColorPickerField } from "./color-picker-field.js";
 import { IconPickerField } from "./icon-picker-field.js";
 import { TagsInputField } from "./tags-input-field.js";
 import { SlugInputField } from "./slug-input-field.js";
-import { BarcodeField } from "./barcode-field.js";
-import { QRCodeField } from "./qr-code-field.js";
 import { SignaturePad } from "./signature-pad.js";
 import { RichTextEditor } from "./rich-text-editor.js";
 import { AsyncCombobox } from "./async-combobox.js";
@@ -146,6 +143,7 @@ export function FormField({
   disabled = false,
   className = "",
   values,
+  fieldRenderers,
 }: FormFieldProps): React.JSX.Element | null {
   if (fieldState.visible === false) {
     return null;
@@ -191,6 +189,22 @@ export function FormField({
 
       {/* Canonical shadcn Field Input Control */}
       {(() => {
+        // Host-registered plugin field renderers win (media, barcode/QR,
+        // charts are opt-in packages; the generic form imports none).
+        const Registered = fieldRenderers?.[field.type];
+        if (Registered) {
+          return (
+            <Registered
+              name={name}
+              field={field}
+              value={fieldState.value}
+              onChange={onChange}
+              disabled={isDisabled}
+              values={values}
+              hasError={Boolean(errorMessage)}
+            />
+          );
+        }
         switch (field.type) {
           case "textarea":
             return (
@@ -366,17 +380,19 @@ export function FormField({
 
           case "image":
           case "media":
+            // Plugin field type with no renderer registered: plain input
+            // preserving the stored value. Register e.g.
+            // mediaFieldRenderers from "@honocube/media/ui" or
+            // scannerFieldRenderers from "@honocube/ui-extras".
             return (
-              <ImagePickerField
+              <Input
                 id={name}
-                value={fieldState.value}
-                onChange={onChange}
-                multiple={Boolean((field as any).multiple)}
-                accept={(field as any).accept || (field.type === "image" ? "image/*" : undefined)}
-                maxSize={(field as any).maxSize}
+                name={name}
+                value={fieldState.value ?? ""}
+                onChange={(e) => onChange(e.target.value)}
                 disabled={isDisabled}
                 placeholder={field.placeholder}
-                hasError={Boolean(errorMessage)}
+                className={errorMessage ? "border-destructive focus-visible:ring-destructive" : ""}
               />
             );
 
@@ -471,42 +487,39 @@ export function FormField({
             );
           }
 
-          case "barcode": {
-            const barcodeConfig = field as any;
+          case "barcode":
+            // Plugin field type with no renderer registered: plain input
+            // preserving the stored value. Register e.g.
+            // mediaFieldRenderers from "@honocube/media/ui" or
+            // scannerFieldRenderers from "@honocube/ui-extras".
             return (
-              <BarcodeField
+              <Input
                 id={name}
                 name={name}
-                value={fieldState.value}
-                onChange={onChange}
+                value={fieldState.value ?? ""}
+                onChange={(e) => onChange(e.target.value)}
                 disabled={isDisabled}
                 placeholder={field.placeholder}
-                format={barcodeConfig.format}
-                displayValue={barcodeConfig.displayValue}
-                width={barcodeConfig.width}
-                height={barcodeConfig.height}
-                hasError={Boolean(errorMessage)}
+                className={errorMessage ? "border-destructive focus-visible:ring-destructive" : ""}
               />
             );
-          }
 
-          case "qrcode": {
-            const qrConfig = field as any;
+          case "qrcode":
+            // Plugin field type with no renderer registered: plain input
+            // preserving the stored value. Register e.g.
+            // mediaFieldRenderers from "@honocube/media/ui" or
+            // scannerFieldRenderers from "@honocube/ui-extras".
             return (
-              <QRCodeField
+              <Input
                 id={name}
                 name={name}
-                value={fieldState.value}
-                onChange={onChange}
+                value={fieldState.value ?? ""}
+                onChange={(e) => onChange(e.target.value)}
                 disabled={isDisabled}
                 placeholder={field.placeholder}
-                size={qrConfig.size}
-                level={qrConfig.level}
-                includeMargin={qrConfig.includeMargin}
-                hasError={Boolean(errorMessage)}
+                className={errorMessage ? "border-destructive focus-visible:ring-destructive" : ""}
               />
             );
-          }
 
           case "signature": {
             const sigConfig = field as any;

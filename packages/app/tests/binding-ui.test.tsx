@@ -11,8 +11,6 @@ import {
 } from "@honocube/core";
 import { TableView } from "../src/views/table-view.js";
 import { FormView } from "../src/views/form-view.js";
-import { ImportButton } from "../src/views/import-button.js";
-import { AuditTrailView } from "../src/views/audit-trail-view.js";
 import { SidePanel } from "../src/views/side-panel.js";
 
 function render(node: React.ReactNode, collection: any, seed?: (qc: QueryClient) => void) {
@@ -101,31 +99,6 @@ describe("binding UI (phase 4)", () => {
     expect(html).not.toContain("Search Docs");
   });
 
-  it("permissions presentation: import hide by default, disable and show are configurable", () => {
-    const methods = ["list", "detail", "create", "update", "delete", "import"];
-    const denied = { import: false };
-    const hidden = docsCollection({ methods, permissions: denied });
-    expect(render(<ImportButton collection={hidden} />, hidden)).not.toContain("import-button");
-
-    const disabled = docsCollection({
-      methods,
-      permissions: denied,
-      permissionPresentation: { import: "disable" },
-    });
-    const disabledHtml = render(<ImportButton collection={disabled} />, disabled);
-    expect(disabledHtml).toContain("import-button");
-    expect(disabledHtml).toContain("disabled");
-
-    const shown = docsCollection({
-      methods,
-      permissions: denied,
-      permissionPresentation: { import: "show" },
-    });
-    const shownHtml = render(<ImportButton collection={shown} />, shown);
-    expect(shownHtml).toContain("import-button");
-    expect(shownHtml).not.toContain('disabled=""');
-  });
-
   it("form submit follows create presentation", () => {
     const hidden = docsCollection({ permissions: { create: false } });
     expect(render(<FormView collection={hidden} mode="create" />, hidden)).not.toContain("form-submit");
@@ -139,7 +112,7 @@ describe("binding UI (phase 4)", () => {
     expect(html).toContain("disabled");
   });
 
-  it("audit trail and side panel fetch real entries when uncontrolled", () => {
+  it("side panel fetches real audit entries when uncontrolled", () => {
     const collection = docsCollection();
     const seed = (qc: QueryClient) => {
       qc.setQueryData(queryKeys.collection.audit("docs", 1), [
@@ -154,12 +127,6 @@ describe("binding UI (phase 4)", () => {
         },
       ]);
     };
-    const trail = render(
-      <AuditTrailView collection={collection} recordId={1} />,
-      collection,
-      seed
-    );
-    expect(trail).toContain("1 entry");
     const panel = render(
       <SidePanel collection={collection} recordId={1} />,
       collection,

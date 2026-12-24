@@ -164,3 +164,31 @@ internals (adapter, write pipeline, tenancy) and is an **internal**
 extension, not part of the public contract. Third-party plugins must not
 depend on it; if you need import-like behavior, build on the public seams
 above or open an issue describing the capability you need.
+
+## Shipping UI with your plugin
+
+One package per plugin — do not publish a separate `your-plugin-ui`
+package. Put screens behind a `./ui` subpath export in the same
+package, sharing the contract types with the API code, and keep the
+API entry free of React so server consumers never pull UI:
+
+```jsonc
+"exports": {
+  ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+  "./ui": { "types": "./dist/ui/index.d.ts", "import": "./dist/ui/index.js" }
+},
+"peerDependencies": {
+  "react": "^18.0.0 || ^19.0.0",
+  "@honocube/core": "*",
+  "@honocube/ui": "*",
+  "lucide-react": "^1.66.0"
+},
+"peerDependenciesMeta": { /* each UI peer: { "optional": true } */ }
+```
+
+Screens stay controlled (props in, callbacks out) and ship a small
+data client (`createYourPluginClient(apiClient)`) wiring those
+callbacks to your plugin's real routes. If a route does not exist,
+do not fake the action in the UI — hide the affordance until the
+host supplies a handler. Frontend configuration stays separate from
+the backend; importing your `./ui` is the host's explicit opt-in.

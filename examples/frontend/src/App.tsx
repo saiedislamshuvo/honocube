@@ -7,6 +7,7 @@ import {
 } from "@honocube/app";
 import type { ApiClientOptions } from "@honocube/core";
 import { createFrontendApp } from "./honocube.js";
+import { AuditPage } from "./AuditPage.js";
 
 export interface ReferenceAppProps {
   /** API origin; defaults to same-origin (Vite proxy in dev). */
@@ -68,11 +69,17 @@ export function ReferenceApp({
         clientOptions={fetchOverride ? { fetch: fetchOverride } : undefined}
       >
         <WorkspaceShell app={app} pathname={pathname} onNavigate={navigate}>
-          <WorkspacePage
-            app={app}
-            params={{ slug }}
-            onNavigate={navigate}
-          />
+          {pathname === "/audit" ? (
+            // Opt-in plugin screen (see AuditPage.tsx): imported from
+            // @honocube/audit/ui, not from @honocube/app.
+            <AuditPage />
+          ) : (
+            <WorkspacePage
+              app={app}
+              params={{ slug }}
+              onNavigate={navigate}
+            />
+          )}
         </WorkspaceShell>
       </AppProvider>
     </ThemeProvider>

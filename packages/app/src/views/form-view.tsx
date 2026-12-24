@@ -51,6 +51,7 @@ export function FormView<TCollection extends Collection<any>>({
   floatingSaveBar = true,
   unsavedChangesGuard = true,
   revisionConflictDialog = true,
+  fieldRenderers,
 }: FormViewProps<TCollection>): React.JSX.Element {
   // 1. Initialize Headless Collection Form Engine
   const formReturn = useCollectionForm(inputCollection, {
@@ -145,6 +146,7 @@ export function FormView<TCollection extends Collection<any>>({
         onChange={(val) => setFieldValue(fieldKey as any, val)}
         disabled={isFormDisabled}
         values={formReturn.values}
+        fieldRenderers={fieldRenderers}
       />
     );
   };
