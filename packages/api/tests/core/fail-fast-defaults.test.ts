@@ -202,8 +202,9 @@ describe("fail-fast defaults (P0.6)", () => {
       .toThrow(/store is required/);
     expect(() => createEmailPlugin({ runtime: "workers" } as any))
       .toThrow(/HONOCUBE_MEMORY_STORE_EMAIL_STORE/);
+    // Media store is explicit/required (Phase 3).
     expect(() => createMediaPlugin({ runtime: "node-multi" } as any))
-      .toThrow(/HONOCUBE_MEMORY_STORE_MEDIA_STORE/);
+      .toThrow(/store is required/);
     // Notifications stores are explicit/required (Phase 3).
     expect(() => createNotificationsPlugin({ runtime: "workers" } as any))
       .toThrow(/store and ruleStore are required/);

@@ -19,14 +19,17 @@ npm install @honocube/media
 
 ```typescript
 import { createMediaPlugin } from "@honocube/media";
+import { createDrizzleMediaAssetStore } from "@honocube/media/drizzle";
+import { declareMediaAssetTable } from "@honocube/media/schema/postgres";
 
 const app = createApp({
   adapter,
-  runtime: "node-single",
   plugins: [
     createMediaPlugin({
+      // A store is required — there is no implicit default. Memory
+      // (createMemoryMediaAssetStore) is an explicit dev/test choice.
+      store: createDrizzleMediaAssetStore({ db, table: declareMediaAssetTable() }),
       authorize: (c, ctx) => !!ctx?.user,
-      // store: createDrizzleMediaAssetStore from "@honocube/media/drizzle"
     }),
   ],
 });
@@ -36,7 +39,7 @@ const app = createApp({
 
 - Assets are tenant-scoped; single-tenant deployments opt in with `tenancy: { mode: "single" }`. Unsafe URLs (`javascript:`, `data:text/html`, …) are rejected.
 - This package manages asset metadata and bulk ZIP ingest; binary storage itself stays behind your storage port/CDN.
-- Schema DDL: `honocube generate media` (sqlite), or `declareMediaAssetTable`.
+- Table: copy the per-dialect gist (Drizzle definition + SQL, side by side) from the [feature-tables guide](https://honocube.com/docs/guides/feature-tables) into your schema/migration — Honocube never creates it. The `declareMediaAssetTable` factory from `@honocube/media/schema/<dialect>` declares the same table in code; an existing table with different property names works via `columns: { tenantId: "orgId" }`. `size` is `bigint` on PostgreSQL/MySQL. There is no attachments table yet: `collection`/`record_id` carry the record link.
 
 Docs: [honocube.com](https://honocube.com) ·
 [`apps/docs`](https://github.com/saiedislamshuvo/honocube/tree/main/apps/docs)

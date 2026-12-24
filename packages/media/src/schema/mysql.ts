@@ -1,0 +1,42 @@
+/**
+ * MySQL table factory for media asset metadata.
+ * The single column contract — `schema/mysql.sql` and the docs gist
+ * are generated from this factory (scripts/generate-table-gists.mjs).
+ * Indexed/key strings are varchar (never TEXT PRIMARY KEY); long
+ * values (filename/url/path) are text. Attachments are deliberately
+ * not a table here yet — `collection`/`record_id` carry the link.
+ */
+
+import {
+  mysqlTable,
+  varchar,
+  text,
+  bigint,
+  timestamp,
+  index,
+} from "drizzle-orm/mysql-core";
+
+export function declareMediaAssetTable(name = "media_assets") {
+  return mysqlTable(name, {
+    id: varchar("id", { length: 64 }).primaryKey(),
+    filename: text("filename").notNull(),
+    mimeType: varchar("mime_type", { length: 128 }).notNull(),
+    // Byte size: bigint mode-number (files pass 2 GiB).
+    size: bigint("size", { mode: "number" }).notNull().default(0),
+    url: text("url").notNull(),
+    path: text("path"),
+    checksum: varchar("checksum", { length: 128 }),
+    recordId: varchar("record_id", { length: 64 }),
+    collection: varchar("collection", { length: 191 }),
+    tenantId: varchar("tenant_id", { length: 64 }),
+    createdAt: timestamp("created_at"),
+    updatedAt: timestamp("updated_at"),
+  }, (table) => [
+    // Asset list: tenant + collection/record filters (perf B); the
+    // collection/record index serves system-scope collection lookups.
+    index(`${name}_tenant_collection_record_idx`).on(table.tenantId, table.collection, table.recordId),
+    index(`${name}_record_idx`).on(table.collection, table.recordId),
+  ]);
+}
+
+export type MediaAssetTable = ReturnType<typeof declareMediaAssetTable>;

@@ -56,7 +56,7 @@ describe("media — fflate zip ingest, stores, routes (Issue #246)", () => {
   });
 
   it("serves /media admin routes and guards them", async () => {
-    const app = createApp({ adapter: {} as any, plugins: [createMediaPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => true })] });
+    const app = createApp({ adapter: {} as any, plugins: [createMediaPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => true, store: createMemoryMediaAssetStore() })] });
     const api = app.defineApi({});
     const create = await api.request("/media", {
       method: "POST",
@@ -67,7 +67,7 @@ describe("media — fflate zip ingest, stores, routes (Issue #246)", () => {
     expect(((await (await api.request("/media")).json()) as any).data).toHaveLength(1);
     expect((await api.request("/media/med_1")).status).toBe(404); // generated id differs
 
-    const denyApp = createApp({ adapter: {} as any, plugins: [createMediaPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => false })] });
+    const denyApp = createApp({ adapter: {} as any, plugins: [createMediaPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => false, store: createMemoryMediaAssetStore() })] });
     expect((await denyApp.defineApi({}).request("/media")).status).toBe(403);
   });
 

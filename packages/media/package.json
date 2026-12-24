@@ -1,7 +1,7 @@
 {
   "name": "@honocube/media",
   "version": "0.1.0",
-  "description": "Media asset metadata and bulk ZIP ingest for HonoCube — port-first.",
+  "description": "Media asset metadata and bulk ZIP ingest for HonoCube \u2014 port-first.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
@@ -17,7 +17,19 @@
       "import": "./dist/schema/sqlite.js",
       "default": "./dist/schema/sqlite.js"
     },
+    "./schema/postgres": {
+      "types": "./dist/schema/postgres.d.ts",
+      "import": "./dist/schema/postgres.js",
+      "default": "./dist/schema/postgres.js"
+    },
+    "./schema/mysql": {
+      "types": "./dist/schema/mysql.d.ts",
+      "import": "./dist/schema/mysql.js",
+      "default": "./dist/schema/mysql.js"
+    },
     "./schema/sqlite.sql": "./schema/sqlite.sql",
+    "./schema/postgres.sql": "./schema/postgres.sql",
+    "./schema/mysql.sql": "./schema/mysql.sql",
     "./drizzle": {
       "types": "./dist/drizzle.d.ts",
       "import": "./dist/drizzle.js",
