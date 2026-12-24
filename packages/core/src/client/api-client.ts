@@ -236,6 +236,18 @@ export function createApiClient(options: ApiClientOptions | AppInstance | AppCon
       return responseData as ApiResponse<T>;
     }
 
+    // Plugin routes (metadata, audit) answer `{ data, total }`
+    // without the kernel `success` flag; that is still an envelope,
+    // not a payload to wrap again.
+    if (
+      responseData &&
+      typeof responseData === "object" &&
+      !Array.isArray(responseData) &&
+      "data" in responseData
+    ) {
+      return { success: true, ...responseData } as ApiResponse<T>;
+    }
+
     return {
       success: true,
       data: responseData as T,

@@ -161,4 +161,19 @@ describe("createApiClient", () => {
     const resDel = await del("/api/items/1");
     expect(resDel.data).toEqual({ id: 99 });
   });
+  it("treats plugin { data, total } responses as envelopes, not payloads", async () => {
+    const mockFetch = vi.fn().mockImplementation(async () => {
+      return new Response(JSON.stringify({ data: [{ id: 1 }], total: 1 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    const client = createApiClient({
+      apiBaseUrl: "https://api.example.com",
+      fetch: mockFetch as any,
+    });
+    const res: any = await client.get("/metadata/definitions", { resource: "posts" });
+    expect(res.data).toEqual([{ id: 1 }]);
+    expect(res.total).toBe(1);
+  });
 });

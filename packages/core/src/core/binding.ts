@@ -314,12 +314,18 @@ export function createResourceBinding<TCollection extends Collection<any>>(
     async aggregate(params = {}) {
       assertMethodMounted(collection, "aggregate");
       const { metrics, groupBy, filters, ...rest } = params;
-      return client.get(`${endpoint}/aggregate`, {
+      const response = await client.get(`${endpoint}/aggregate`, {
         ...rest,
         ...(metrics && metrics.length > 0 ? { metrics: metrics.join(",") } : {}),
         ...(groupBy ? { groupBy } : {}),
         ...(filters ? { filters } : {}),
       } as QueryParams);
+      // Without groupBy the backend answers one metric object;
+      // normalize to a one-row array so consumers render uniformly.
+      if (response.data && !Array.isArray(response.data)) {
+        return { ...response, data: [response.data] } as any;
+      }
+      return response as any;
     },
 
     async importRows(rows, options = {}) {
