@@ -39,7 +39,7 @@ export function MetadataFormSection({
               className={`flex flex-col gap-1.5 ${
                 cf.type === "textarea" ? "sm:col-span-2" : ""
               }`}
-              data-testid={`custom-field-container-${cf.name}`}
+              data-testid={`metadata-field-container-${cf.name}`}
             >
               <label className="text-xs font-medium text-foreground flex items-center gap-1">
                 <span>{cf.label}</span>
@@ -55,7 +55,7 @@ export function MetadataFormSection({
                   disabled={disabled}
                   onChange={(e) => onChange(cf.name, e.target.value)}
                   className="h-8 text-xs"
-                  data-testid={`custom-field-input-${cf.name}`}
+                  data-testid={`metadata-field-input-${cf.name}`}
                 />
               )}
 
@@ -70,7 +70,7 @@ export function MetadataFormSection({
                     onChange(cf.name, e.target.value === "" ? "" : Number(e.target.value))
                   }
                   className="h-8 text-xs"
-                  data-testid={`custom-field-input-${cf.name}`}
+                  data-testid={`metadata-field-input-${cf.name}`}
                 />
               )}
 
@@ -82,7 +82,7 @@ export function MetadataFormSection({
                   disabled={disabled}
                   onChange={(e) => onChange(cf.name, e.target.value)}
                   className="h-8 text-xs"
-                  data-testid={`custom-field-input-${cf.name}`}
+                  data-testid={`metadata-field-input-${cf.name}`}
                 />
               )}
 
@@ -93,7 +93,7 @@ export function MetadataFormSection({
                     checked={Boolean(val)}
                     disabled={disabled}
                     onCheckedChange={(checked) => onChange(cf.name, checked)}
-                    data-testid={`custom-field-input-${cf.name}`}
+                    data-testid={`metadata-field-input-${cf.name}`}
                   />
                   <span className="text-xs text-muted-foreground">
                     {val ? "Enabled" : "Disabled"}
@@ -108,7 +108,7 @@ export function MetadataFormSection({
                   disabled={disabled}
                   onChange={(e) => onChange(cf.name, e.target.value)}
                   className="w-full h-8 rounded-md border border-input bg-background px-2 text-xs"
-                  data-testid={`custom-field-input-${cf.name}`}
+                  data-testid={`metadata-field-input-${cf.name}`}
                 >
                   <option value="">Select an option...</option>
                   {(cf.options || []).map((opt) => (
@@ -128,7 +128,7 @@ export function MetadataFormSection({
                   rows={2}
                   onChange={(e) => onChange(cf.name, e.target.value)}
                   className="text-xs font-sans"
-                  data-testid={`custom-field-input-${cf.name}`}
+                  data-testid={`metadata-field-input-${cf.name}`}
                 />
               )}
 
@@ -136,7 +136,7 @@ export function MetadataFormSection({
               {error && (
                 <span
                   className="text-[11px] text-destructive font-medium"
-                  data-testid={`custom-field-error-${cf.name}`}
+                  data-testid={`metadata-field-error-${cf.name}`}
                 >
                   {error}
                 </span>

@@ -113,6 +113,16 @@ export function AuditTrailView({
             <span>Delete</span>
           </Badge>
         );
+      case "restore":
+        return (
+          <Badge
+            variant="outline"
+            className="bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-200 dark:border-teal-800 flex items-center gap-1 font-medium text-xs"
+          >
+            <History className="h-3 w-3" />
+            <span>Restore</span>
+          </Badge>
+        );
       case "transition":
         return (
           <Badge

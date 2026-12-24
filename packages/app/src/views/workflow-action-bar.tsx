@@ -3,6 +3,7 @@ import { Loader2, Lock } from "lucide-react";
 import { Button, cn } from "@honocube/ui";
 import {
   useCollectionWorkflow,
+  canUseMethod,
   type Collection,
   type WorkflowActionBarProps,
 } from "@honocube/core";
@@ -18,11 +19,11 @@ export function WorkflowActionBar<TCollection extends Collection<any>>({
   onTransitionError,
   className = "",
 }: WorkflowActionBarProps<TCollection>): React.JSX.Element | null {
-  if (!collection.workflow) {
-    return null;
-  }
-
+  // Hooks run unconditionally, before any early return: workflow config
+  // may appear/disappear between renders.
   const [executingTransition, setExecutingTransition] = useState<string | null>(null);
+  const [pendingReason, setPendingReason] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
 
   const {
     availableTransitions,
@@ -40,6 +41,10 @@ export function WorkflowActionBar<TCollection extends Collection<any>>({
       onTransitionError?.(err);
     },
   });
+
+  if (!collection.workflow || !canUseMethod(collection, "transition")) {
+    return null;
+  }
 
   if (availableTransitions.length === 0) {
     if (isLocked) {
@@ -92,9 +97,19 @@ export function WorkflowActionBar<TCollection extends Collection<any>>({
             disabled={isExecuting}
             className={cn("gap-1.5 h-8 text-xs font-medium", extraClasses)}
             onClick={async () => {
+              if (transition.requireReason && pendingReason !== transition.name) {
+                setPendingReason(transition.name);
+                setReason("");
+                return;
+              }
               setExecutingTransition(transition.name);
               try {
-                await executeTransition(transition.name);
+                await executeTransition(
+                  transition.name,
+                  transition.requireReason ? { reason } : undefined
+                );
+                setPendingReason(null);
+                setReason("");
               } catch (e) {
                 // Caught by onError option in useCollectionWorkflow
               }
@@ -107,6 +122,37 @@ export function WorkflowActionBar<TCollection extends Collection<any>>({
           </Button>
         );
       })}
+      {pendingReason ? (
+        <span className="flex items-center gap-1.5">
+          <input
+            data-testid="workflow-reason-input"
+            className="h-8 rounded border border-border bg-background px-2 text-xs"
+            placeholder="Reason required"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-8 text-xs"
+            disabled={!reason.trim() || isExecuting}
+            onClick={async () => {
+              const name = pendingReason;
+              setExecutingTransition(name);
+              try {
+                await executeTransition(name, { reason });
+                setPendingReason(null);
+                setReason("");
+              } catch (e) {
+                // Caught by onError option in useCollectionWorkflow
+              }
+            }}
+          >
+            Confirm
+          </Button>
+        </span>
+      ) : null}
     </div>
   );
 }

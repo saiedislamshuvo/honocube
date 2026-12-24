@@ -9,7 +9,6 @@ const VIEW_CONFIGS: Record<ViewType, { label: string; icon: React.ComponentType<
   calendar: { label: "Calendar", icon: Calendar },
   list: { label: "List", icon: List },
   grid: { label: "Grid", icon: LayoutGrid },
-  gantt: { label: "Gantt", icon: Calendar },
   tree: { label: "Tree", icon: FolderTree },
   spreadsheet: { label: "Spreadsheet", icon: FileSpreadsheet },
 };

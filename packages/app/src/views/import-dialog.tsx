@@ -34,6 +34,10 @@ import {
 import {
   useApiClient,
   toHumanLabel,
+  canUseMethod,
+  collectionEndpoint,
+  systemFieldsOf,
+  writePayload,
   type Collection,
 } from "@honocube/core";
 import {
@@ -89,10 +93,12 @@ export function ImportDialog<TCollection extends Collection<any>>({
   // 1. Resolve Available Target Fields
   const fieldKeys: string[] = useMemo(() => {
     const rawKeys = collection.getFieldKeys ? collection.getFieldKeys() : Object.keys(collection.fields || {});
-    return rawKeys.map(String);
+    // Kernel-managed fields are not import targets.
+    const system = systemFieldsOf(collection);
+    return rawKeys.map(String).filter((key) => !system.has(key));
   }, [collection]);
 
-  const endpoint = collection.endpoint || `/${collection.name}`;
+  const endpoint = collectionEndpoint(collection);
 
   // 2. Reset State when closed
   const handleOpenChange = (nextOpen: boolean) => {
@@ -187,9 +193,9 @@ export function ImportDialog<TCollection extends Collection<any>>({
           mappedRecord[targetField] = row[sourceHeader];
         }
       }
-      return mappedRecord;
+      return writePayload(collection, mappedRecord, { mode: "create" });
     });
-  }, [parsed, columnMapping]);
+  }, [parsed, columnMapping, collection]);
 
   // 6. Preview Step Handler
   const handleProceedToPreview = async () => {
@@ -270,7 +276,7 @@ export function ImportDialog<TCollection extends Collection<any>>({
     }
   };
 
-  if (!open) return null;
+  if (!open || !canUseMethod(collection, "import")) return null;
 
   // SSR Static Fallback for unit testing and server rendering environments
   if (typeof document === "undefined") {

@@ -14,6 +14,7 @@ describe("In-Table Instant Boolean Toggle (Issue #148)", () => {
   const users = defineCollection({
     name: "users",
     label: "Users",
+    methods: ["list", "detail", "create", "update", "delete", "batch-update"],
     fields: {
       id: { type: "text", label: "ID" },
       name: { type: "text", label: "Full Name" },

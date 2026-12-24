@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { UploadCloud } from "lucide-react";
 import { Button } from "@honocube/ui";
-import type { Collection } from "@honocube/core";
+import { canUseMethod, type Collection } from "@honocube/core";
 import { ImportDialog } from "./import-dialog.js";
 
 export interface ImportButtonProps<TCollection extends Collection<any>> {
@@ -22,8 +22,14 @@ export function ImportButton<TCollection extends Collection<any>>({
   label = "Import",
   onSuccess,
   maxRowsPerRequest,
-}: ImportButtonProps<TCollection>): React.JSX.Element {
+}: ImportButtonProps<TCollection>): React.JSX.Element | null {
   const [open, setOpen] = useState(false);
+
+  // Import is an opt-in backend method: no button when it is not
+  // mounted or the permissions mirror hides it.
+  if (!canUseMethod(collection, "import")) {
+    return null;
+  }
 
   return (
     <>

@@ -10,6 +10,7 @@ describe("Declarative CSV & TSV Import Dialog Engine", () => {
   const dummyCollection = defineCollection({
     name: "products",
     label: "Products",
+    methods: ["list", "detail", "create", "update", "delete", "import"],
     fields: {
       name: f.text({ label: "Product Name" }),
       sku: f.text({ label: "SKU" }),

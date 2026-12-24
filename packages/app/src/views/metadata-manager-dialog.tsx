@@ -143,7 +143,7 @@ export function MetadataManagerDialog({
                   <div
                     key={cf.id}
                     className="flex items-center justify-between p-2.5 hover:bg-muted/30"
-                    data-testid={`custom-field-row-${cf.name}`}
+                    data-testid={`metadata-field-row-${cf.name}`}
                   >
                     <div>
                       <div className="flex items-center gap-2">
@@ -289,7 +289,7 @@ export function MetadataManagerDialog({
                 size="sm"
                 onClick={handleAddField}
                 disabled={!label.trim() || !name.trim() || (type === "select" && !optionsStr.trim()) || isLoading}
-                data-testid="add-custom-field-button"
+                data-testid="add-metadata-field-button"
                 className="gap-1.5 h-8"
               >
                 <Plus className="h-3.5 w-3.5" />
