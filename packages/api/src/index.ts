@@ -18,3 +18,4 @@ export * from "./schema/mysql.js";
 export * from "./schema/gists.js";
 export * from "./schema/idempotency.js";
 export * from "./schema/naming-counter.js";
+export * from "./schema/write-guard.js";

@@ -18,6 +18,10 @@ import {
 } from "./multi-row-insert.js";
 import { createRequestContext, flushAfterCommit, discardAfterCommit } from "../data/post-commit.js";
 import { isRecordIndependentFieldRule } from "../policy/access/field.js";
+import {
+  resolveWriteGuardShape,
+  type WriteGuardShape,
+} from "../schema/write-guard.js";
 
 /**
  * The shared write pipeline (epic #384 phase 3).
@@ -490,10 +494,26 @@ export function createWritePipeline(deps: any) {
 
   const isCasUnit = (unit: any) => unit.kind !== "create" && !unit.unchanged;
 
+  const guardConfig = () =>
+    config.atomicity?.writeGuard ?? globalConfig?.atomicity?.writeGuard;
+
   const guardTable = (): string | undefined => {
-    const guard = config.atomicity?.writeGuard ?? globalConfig?.atomicity?.writeGuard;
+    const guard = guardConfig();
     if (!guard) return undefined;
-    return typeof guard === "object" ? guard.table ?? "honocube_write_guard" : "honocube_write_guard";
+    if (typeof guard === "object" && typeof guard.table === "string") {
+      return guard.table;
+    }
+    return guardShape().tableName;
+  };
+
+  /** Resolved guard table/column names (mapping-aware). */
+  const guardShape = (adapter?: any): WriteGuardShape => {
+    const guard = guardConfig();
+    const dialect = adapter?.getDialect?.() ?? "sqlite";
+    return resolveWriteGuardShape(
+      dialect,
+      typeof guard === "object" ? guard : {}
+    );
   };
 
   /**
@@ -731,7 +751,7 @@ export function createWritePipeline(deps: any) {
       guardToken = typeof crypto !== "undefined" && crypto.randomUUID
         ? crypto.randomUUID()
         : Math.random().toString(36).slice(2) + Date.now().toString(36);
-      stmts.push(tx.guardStatement(guard, guardToken, casUnits.map((unit) => ({
+      stmts.push(tx.guardStatement(guardShape(tx), guardToken, casUnits.map((unit) => ({
         table: config.table, id: unit.id, predicate: casPredicate(ctx, unit, tx),
       }))));
     }
@@ -807,7 +827,7 @@ export function createWritePipeline(deps: any) {
     }
 
     if (guard && guardToken && typeof tx.guardCleanupStatement === "function") {
-      stmts.push(tx.guardCleanupStatement(guard, guardToken));
+      stmts.push(tx.guardCleanupStatement(guardShape(tx), guardToken));
     }
 
     let results: any[];

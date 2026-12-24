@@ -240,12 +240,15 @@ export interface DatabaseAdapter<TTable = unknown, TSelect = unknown, TInsert = 
    * loudly instead of writing non-atomically.
    */
   guardStatement?(
-    guardTable: string,
+    guardTable: string | { tableName: string; idColumn: string; okColumn: string },
     token: string,
     checks: Array<{ table: TTable; id: string | number; predicate?: unknown }>
   ): any;
   /** Removes the guard row inserted by `guardStatement` (same batch). */
-  guardCleanupStatement?(guardTable: string, token: string): any;
+  guardCleanupStatement?(
+    guardTable: string | { tableName: string; idColumn: string; okColumn: string },
+    token: string
+  ): any;
 
   /**
    * Updates a single row.

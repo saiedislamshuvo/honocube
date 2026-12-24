@@ -42,6 +42,7 @@ import {
   type SqlIdempotencyStorage,
 } from "./idempotency.js";
 import type { TableExecutor } from "./table-executor.js";
+import { writeGuardConstraintName } from "./write-guard.js";
 import {
   createSqlNamingCounter,
   normalizeNamingCounterArgs,
@@ -60,13 +61,15 @@ function assertTableIdentifier(name: string): string {
 }
 
 export function declareSqliteWriteGuardTable(name = "honocube_write_guard") {
+  assertTableIdentifier(name);
   return sqliteTable(name, {
     id: text("id").primaryKey(),
     ok: integer("ok").notNull(),
-  }, (t) => [check("honocube_write_guard_ok", sql`${t.ok} = 1`)]);
+  }, (t) => [check(writeGuardConstraintName(name), sql`${t.ok} = 1`)]);
 }
 
 export function declareSqliteNamingCounterTable(name = "honocube_naming_counter") {
+  assertTableIdentifier(name);
   return sqliteTable(name, {
     tenantId: text("tenant_id").notNull().default(""),
     series: text("series").notNull(),

@@ -105,8 +105,7 @@ describe("naming-counter factories", () => {
 });
 
 /**
- * Seed helpers: INSERT, and on a unique conflict (however deeply the
- * driver wraps it) an UPDATE that only ever RAISES the floor —
+ * Seed helpers: one atomic upsert that only ever RAISES the floor —
  * re-running a seed must never lower the counter and reuse numbers.
  * Values are bound parameters, never interpolated.
  */
@@ -115,50 +114,50 @@ const seedCases = [
     name: "postgres", seed: seedPostgresNamingCounter,
     render: (q: any) => new PgDialect().sqlToQuery(q),
     tableSql: '"honocube_naming_counter"',
+    columnsSql: '("tenant_id", "series", "value")',
+    raiseSql: "case when",
+    seedParams: ["", "INV-", 41],
   },
   {
     name: "mysql", seed: seedMysqlNamingCounter,
     render: (q: any) => new MySqlDialect().sqlToQuery(q),
     tableSql: "`honocube_naming_counter`",
+    columnsSql: "(`tenant_id`, `series`, `value`)",
+    raiseSql: "greatest(`value`, ?)",
+    seedParams: ["", "INV-", 41, 41],
   },
   {
     name: "sqlite", seed: seedSqliteNamingCounter,
     render: (q: any) => new SQLiteSyncDialect().sqlToQuery(q),
     tableSql: '"honocube_naming_counter"',
+    columnsSql: '("tenant_id", "series", "value")',
+    raiseSql: "case when",
+    seedParams: ["", "INV-", 41],
   },
 ] as const;
 
-describe.each(seedCases)("seed $name naming counter", ({ seed, render, tableSql }) => {
+describe.each(seedCases)("seed $name naming counter", ({ seed, render, tableSql, columnsSql, raiseSql, seedParams }) => {
   it("inserts with bound values and the default tenant", async () => {
     const calls: any[] = [];
     const executor = { queryRaw: vi.fn(async (q: any) => { calls.push(q); return []; }) };
     await seed(executor, { series: "INV-", value: 41 });
     expect(calls).toHaveLength(1);
     const { sql, params } = render(calls[0]);
-    expect(sql).toContain(`insert into ${tableSql} (tenant_id, series, value)`);
-    expect(params).toEqual(["", "INV-", 41]);
+    expect(sql).toContain(`insert into ${tableSql} ${columnsSql}`);
+    expect(sql.toLowerCase()).toContain(raiseSql);
+    expect(params).toEqual(seedParams);
     expect(sql).not.toContain("INV-");
   });
 
-  it("conflict (wrapped in a cause chain) raises the floor, never lowers it", async () => {
+  it("is one atomic statement (no insert-then-update race)", async () => {
     const calls: any[] = [];
     const executor = {
-      execute: vi.fn(async (q: any) => {
-        calls.push(q);
-        if (calls.length === 1) {
-          const inner = new Error("duplicate key value violates unique constraint");
-          throw new Error("Failed query", { cause: inner });
-        }
-        return [];
-      }),
+      execute: vi.fn(async (q: any) => { calls.push(q); return []; }),
     };
     await seed(executor, { tenantId: "t1", series: "INV-", value: 100 });
-    expect(calls).toHaveLength(2);
-    const update = render(calls[1]);
-    expect(update.sql).toContain("update");
-    expect(update.sql).toContain("case when value <");
-    expect(update.sql).toContain("else value end");
-    expect(update.params).toEqual([100, 100, "t1", "INV-"]);
+    expect(calls).toHaveLength(1);
+    const { sql } = render(calls[0]);
+    expect(sql.toLowerCase()).toContain(raiseSql);
   });
 
   it("non-conflict errors rethrow without an update attempt", async () => {
@@ -188,9 +187,9 @@ describe.each(seedCases)("seed $name naming counter", ({ seed, render, tableSql 
 
   it("executor without a callable seam fails loudly", async () => {
     await expect(seed({}, { series: "INV-", value: 1 }))
-      .rejects.toThrow(/Seed executor must be/);
+      .rejects.toThrow(/naming counter executor must be/);
     await expect(seed(undefined, { series: "INV-", value: 1 }))
-      .rejects.toThrow(/Seed executor must be/);
+      .rejects.toThrow(/naming counter executor must be/);
   });
 
   it("queryRaw wins over execute/run/all and keeps its this-binding", async () => {

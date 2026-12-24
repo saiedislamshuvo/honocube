@@ -35,6 +35,7 @@ import {
   type SqlIdempotencyStorage,
 } from "./idempotency.js";
 import type { TableExecutor } from "./table-executor.js";
+import { writeGuardConstraintName } from "./write-guard.js";
 import {
   createSqlNamingCounter,
   normalizeNamingCounterArgs,
@@ -47,13 +48,15 @@ import { errorChainMatches } from "../utils/errors.js";
 import { sql } from "drizzle-orm";
 
 export function declareMysqlWriteGuardTable(name = "honocube_write_guard") {
+  assertSqlIdentifier(name);
   return mysqlTable(name, {
     id: varchar("id", { length: 191 }).primaryKey(),
     ok: int("ok").notNull(),
-  }, (t) => [check("honocube_write_guard_ok", sql`${t.ok} = 1`)]);
+  }, (t) => [check(writeGuardConstraintName(name), sql`${t.ok} = 1`)]);
 }
 
 export function declareMysqlNamingCounterTable(name = "honocube_naming_counter") {
+  assertSqlIdentifier(name);
   return mysqlTable(name, {
     tenantId: varchar("tenant_id", { length: 191 }).notNull().default(""),
     series: varchar("series", { length: 191 }).notNull(),
