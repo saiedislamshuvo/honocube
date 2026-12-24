@@ -61,7 +61,7 @@ await client.execute(`
 `);
 
 // 3. App. Declare your runtime: in-memory defaults (rate limit,
-//    idempotency, event bus, plugin stores) are correct on one
+//    idempotency, event bus) are correct on one
 //    long-lived process and throw at startup under "workers" /
 //    "node-multi" unless you pass shared stores — see
 //    "Fail-fast defaults" below. Forwarded headers are ignored
@@ -112,9 +112,11 @@ export default api;
 Notes on the choices in that snippet — each one is deliberate:
 
 - **You own the schema.** Honocube imposes no tables; the
-  `CREATE TABLE` is yours to turn into a migration. Plugin packages
-  that own tables ship DDL you copy with `honocube generate`
-  (see [Packages](../guides/packages.md)).
+  `CREATE TABLE` is yours to turn into a migration. For plugin
+  packages that own tables, copy the per-dialect gist (Drizzle
+  definition + SQL, side by side) from the
+  [feature-tables guide](../guides/feature-tables.md) into your
+  schema/migration — Honocube never creates tables for you.
 - **Access is fail-closed.** A resource with no `roles`,
   `permissions`, or `authorize` policy denies every operation, and
   docs answer 403 — unless you explicitly opt out with
@@ -126,7 +128,9 @@ Notes on the choices in that snippet — each one is deliberate:
   restore) mount only when named in `methods`. Config presence alone
   mounts nothing.
 - **Declare `runtime`.** In-memory defaults (rate limit, idempotency,
-  event bus, plugin stores) are correct on one long-lived process.
+  event bus) are correct on one long-lived process. Table-owning
+  plugin stores are never implicit: you pass the store you mean
+  (a memory store is a deliberate dev/test choice).
   Under `runtime: "workers"` or `"node-multi"` an *implicit*
   in-memory default throws at startup instead of silently splitting
   state per isolate/instance; pass shared stores, or explicitly opt

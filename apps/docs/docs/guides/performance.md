@@ -129,8 +129,8 @@ CREATE INDEX order_items_tenant_order_idx
 
 The table-owning plugins (webhooks, notifications, automation, audit,
 custom-fields, email, media, domains) ship these indexes in their
-schema factories (`declare*Table`) and in the checked-in
-`schema/<dialect>.sql` that `honocube generate` emits — for example
+schema factories (`declare*Table`), the checked-in
+`schema/<dialect>.sql`, and the [feature-tables gists](./feature-tables.md) — for example
 `webhook_outbox_status_retry_idx (status, next_retry_at)` for the
 due-work poll and `notifications_tenant_read_created_idx
 (tenant_id, read, created_at)` for the inbox list and unread count.

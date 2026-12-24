@@ -142,17 +142,79 @@ const auditPlugin = createAuditPlugin({
 });
 ```
 
-An existing table with different property names needs no fork —
-map the canonical fields onto your properties (and use `transforms`
-for differing storage shapes):
+### Bring your own table: column mapping, end to end
+
+An existing table with different property names — or different
+storage shapes — needs no fork and no port implementation. Say
+your PostgreSQL audit table predates Honocube: the tenant column
+is `org_id`, the timestamp is epoch milliseconds in a `bigint`,
+and the JSON payloads already live in `jsonb`:
 
 ```typescript
-const store = createDrizzleAuditLogStore({
-  db,
-  table: legacyAuditLogs,
-  columns: { tenantId: "orgId", timestamp: "createdAt" },
+import { bigint, jsonb, pgTable, text } from "drizzle-orm/pg-core";
+
+// Your table, exactly as it already exists in your schema.
+export const legacyAuditLogs = pgTable("legacy_audit_logs", {
+  id: text("id").primaryKey(),
+  resource: text("resource").notNull(),
+  recordId: text("record_id").notNull(),
+  action: text("action").notNull(),
+  actorId: text("actor_id"),
+  impersonatorId: text("impersonator_id"),
+  origin: text("origin"),
+  orgId: text("org_id"),
+  diff: jsonb("diff"),
+  oldData: jsonb("old_data"),
+  newData: jsonb("new_data"),
+  metadata: jsonb("metadata"),
+  ip: text("ip"),
+  userAgent: text("user_agent"),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
 });
 ```
+
+Map the canonical fields onto your JS property names with
+`columns`, and bridge the one storage-shape difference (epoch ms
+vs the port's ISO timestamp) with a `transforms` pair. The
+`jsonb` fields need nothing — the adapter shapes JSON by the
+declared column:
+
+```typescript
+import { createAuditPlugin } from "@honocube/audit";
+import { createDrizzleAuditLogStore } from "@honocube/audit/drizzle";
+
+const auditPlugin = createAuditPlugin({
+  store: createDrizzleAuditLogStore({
+    db,
+    table: legacyAuditLogs,
+    columns: { tenantId: "orgId", source: "origin", timestamp: "createdAt" },
+    transforms: {
+      timestamp: {
+        toDb: (iso: string) => Date.parse(iso),
+        fromDb: (epochMs: number) => new Date(epochMs).toISOString(),
+      },
+    },
+  }),
+  authorize: (c, appContext) => appContext.user?.role === "admin",
+});
+```
+
+Rules of the mapping, same for every adapter on this page:
+
+- `columns` maps canonical field → **JS property name** on your
+  table object (not the SQL column name). Unmapped fields use
+  their canonical name.
+- Construction fails fast — not at first query — when a required
+  field has no column, a mapping points at a missing property, or
+  two fields map to the same property.
+- `transforms` are per-field `toDb`/`fromDb` pairs for storage
+  shapes the adapter cannot shape by column type alone (epoch ms,
+  `0`/`1` booleans, JSON text in a plain text column).
+- Tenant scoping is unchanged: the mapped tenant column is what
+  every read/write is scoped by, so a BYO table keeps the same
+  fail-closed isolation as the gist table.
+- A runnable end-to-end wiring (factory table + gist migration +
+  typed store + plugin) lives in `examples/api-node`.
 
 ### Audit (`@honocube/audit`)
 

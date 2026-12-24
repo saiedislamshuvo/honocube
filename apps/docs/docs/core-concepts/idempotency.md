@@ -8,7 +8,7 @@ Honocube's idempotency engine makes mutations (`POST`, `PUT`, `PATCH`, `DELETE`)
 
 ## Configuration
 
-Enable it at app level (all resources) or per resource. The storage port is the decision that matters: the implicit default is in-memory, which is correct on one long-lived process (`runtime: "node-single"`) and throws at startup under `runtime: "workers"` / `"node-multi"`, where per-isolate/per-instance maps would split the key space. For shared deployments a SQLite/D1 store ships in the box:
+Enable it at app level (all resources) or per resource. The storage port is the decision that matters: the implicit default is in-memory, which is correct on one long-lived process (`runtime: "node-single"`) and throws at startup under `runtime: "workers"` / `"node-multi"`, where per-isolate/per-instance maps would split the key space. For shared deployments a store ships in the box for every dialect (`createSqliteIdempotencyStorage`, `createPostgresIdempotencyStorage`, `createMysqlIdempotencyStorage` — gists in the [feature-tables guide](../guides/feature-tables.md)):
 
 ```typescript
 import { createApp, createSqliteIdempotencyStorage } from "@honocube/api";

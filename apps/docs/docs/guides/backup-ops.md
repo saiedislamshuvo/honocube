@@ -46,7 +46,7 @@ sqlite3 ./local.db ".backup ./backups/local-$(date +%F).db"
 
 ## What honocube *does* give you
 
-- **The schema is yours** — `honocube generate` emits DDL into your migrations folder; your backups cover it like any other table.
+- **The schema is yours** — plugin tables come from the [feature-tables gists](./feature-tables.md) copied into your migrations; your backups cover them like any other table.
 - **Ports, not lock-in** — every store adapter points at your database; no honocube-internal blob formats.
 - **The outbox is in your DB** — webhook deliveries and jobs live in tables you back up.
 

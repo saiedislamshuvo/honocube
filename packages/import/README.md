@@ -38,7 +38,7 @@ const products = app.defineResource({
 
 - One route: `POST /import { rows, dryRun?, mode? }`, JSON only — CSV/TSV parsing is the client's job (helpers are exported). Rows are capped by `import.maxRowsPerRequest` (default 100); chunk larger imports.
 - `dryRun: true` is the preview: full validation, no writes/hooks/audit/naming consumption. Each row succeeds or fails independently with a per-row error report; field/tenant/workflow policy is enforced per row exactly like single creates.
-- This package owns no tables, so `honocube generate import` has nothing to emit.
+- This package owns no tables — nothing to add to your schema (table-owning plugins use the [feature-tables gists](https://honocube.com/docs/guides/feature-tables)).
 
 Docs: [honocube.com](https://honocube.com) ·
 [`apps/docs`](https://github.com/saiedislamshuvo/honocube/tree/main/apps/docs)
