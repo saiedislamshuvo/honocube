@@ -15,8 +15,15 @@ import {
   EmailTemplatesManager,
   type EmailTemplate,
 } from "../src/index.js";
+import * as appExports from "../src/index.js";
 
 describe("Customizable Transactional Email Templates (Issue #149)", () => {
+  it("re-exports only the template engine, not the email plugin or its stores", () => {
+    expect(appExports).not.toHaveProperty("createEmailPlugin");
+    expect(appExports).not.toHaveProperty("createMemoryEmailTemplateStore");
+    expect(appExports.renderEmailTemplate).toBeTypeOf("function");
+  });
+
   describe("Token Extraction & Syntax Validation", () => {
     it("extracts unique dynamic tokens from template strings", () => {
       const template = `
