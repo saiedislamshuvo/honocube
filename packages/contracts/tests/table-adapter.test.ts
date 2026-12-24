@@ -194,3 +194,38 @@ describe("column shaping helpers (Phase 2)", () => {
     expect(parseBooleanColumn(null)).toBeUndefined();
   });
 });
+
+describe("createColumnMapper optional fields", () => {
+  it("tolerates absent optional columns, uses present ones, mapped means required", () => {
+    const legacy = { id: { name: "id" } };
+    const mapper = createColumnMapper({
+      table: legacy,
+      fields: ["id", "source"] as const,
+      optionalFields: ["source"],
+      owner: "test store",
+    });
+    expect(mapper.has("id")).toBe(true);
+    expect(mapper.has("source")).toBe(false);
+    expect(mapper.toDbValues({ id: "1", source: "manual" })).toEqual({ id: "1" });
+    expect(mapper.fromDbRow({ id: "1" })).toEqual({ id: "1" });
+
+    const present = createColumnMapper({
+      table: { id: { name: "id" }, origin: { name: "origin" } },
+      fields: ["id", "source"] as const,
+      optionalFields: ["source"],
+      columns: { source: "origin" },
+    });
+    expect(present.has("source")).toBe(true);
+    expect(present.toDbValues({ source: "manual" })).toEqual({ origin: "manual" });
+
+    expect(() =>
+      createColumnMapper({
+        table: legacy,
+        fields: ["id", "source"] as const,
+        optionalFields: ["source"],
+        columns: { source: "origin" },
+        owner: "test store",
+      })
+    ).toThrow(/missing required column/);
+  });
+});

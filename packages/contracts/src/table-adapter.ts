@@ -87,6 +87,8 @@ export interface TableColumnLike {
 export interface ColumnMapper<TField extends string> {
   /** Canonical fields this mapper was built for, in declared order. */
   readonly fields: readonly TField[];
+  /** Whether the table actually has a column for this field. */
+  has(field: TField): boolean;
   /** JS property name on the table for a canonical field. */
   property(field: TField): string;
   /** The table's column object for a canonical field. */
@@ -116,6 +118,13 @@ export interface ColumnMapperOptions<TField extends string> {
   table: Record<string, any>;
   /** Canonical fields the adapter needs, in declared order. */
   fields: readonly TField[];
+  /**
+   * Fields the adapter uses when present but tolerates absent (legacy
+   * tables predating a column). An optional field the developer maps
+   * explicitly via `columns` becomes required — a mapping pointing at
+   * a missing property is a configuration error, not a legacy table.
+   */
+  optionalFields?: readonly TField[];
   /** Canonical field -> JS property name on `table`, for renamed columns. */
   columns?: ColumnMapping<TField>;
   /** Per-field value transformers for differing storage shapes. */
@@ -134,7 +143,17 @@ export interface ColumnMapperOptions<TField extends string> {
 export function createColumnMapper<TField extends string>(
   options: ColumnMapperOptions<TField>
 ): ColumnMapper<TField> {
-  const { table, fields, columns, transforms } = options;
+  const { table, columns, transforms } = options;
+  const optional = new Set<TField>(
+    (options.optionalFields ?? []).filter((field) => !columns?.[field])
+  );
+  const fields = options.fields.filter((field) => {
+    if (!optional.has(field)) return true;
+    const column = table[columns?.[field] ?? field];
+    return Boolean(
+      column && typeof column === "object" && typeof column.name === "string"
+    );
+  });
   const owner = options.owner ?? "table adapter";
   if (!table || typeof table !== "object") {
     throw new Error(`${owner}: a Drizzle table object is required.`);
@@ -188,6 +207,7 @@ export function createColumnMapper<TField extends string>(
 
   return {
     fields,
+    has: (field) => properties.has(field),
     property: propertyOf,
     column(field) {
       return table[propertyOf(field)];
