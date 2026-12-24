@@ -265,17 +265,21 @@ describe("dialect correctness", () => {
     expect(myLabel).toContain("%x-W%v");
   });
 
-  it("error cause chain: seed helper and guard mapping see wrapped messages", async () => {
+  it("error cause chain: wrapped messages match; seed is one atomic upsert", async () => {
     const wrapped = new Error("Failed query", {
       cause: new Error("driver", { cause: new Error("UNIQUE constraint failed: honocube_naming_counter") }),
     } as any);
     expect(errorChainMatches(wrapped, /unique/i)).toBe(true);
+    // Seed no longer inserts-then-updates on conflict (table-ports
+    // Phase 1): one atomic raise-floor upsert, errors rethrow as-is.
     let calls = 0;
     const executor = {
-      queryRaw: async () => { calls++; if (calls === 1) throw wrapped; return []; },
+      queryRaw: async () => { calls++; throw wrapped; },
     };
-    await seedSqliteNamingCounter(executor, { series: "INV-", value: 5 });
-    expect(calls).toBe(2); // fell through to the raise-floor UPDATE
+    await expect(
+      seedSqliteNamingCounter(executor, { series: "INV-", value: 5 })
+    ).rejects.toBe(wrapped);
+    expect(calls).toBe(1);
   });
 
   it("import unchanged equality is type-aware", () => {
