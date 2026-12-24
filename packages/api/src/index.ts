@@ -15,3 +15,4 @@ export * from "./kernel/method-registry.js";
 export * from "./schema/sqlite.js";
 export * from "./schema/postgres.js";
 export * from "./schema/mysql.js";
+export * from "./schema/gists.js";
