@@ -3,6 +3,9 @@ title: Feature Tables (Ports, Gists, Adapters)
 ---
 
 import KernelTableGists from './_kernel-table-gists.md';
+import AuditTableGists from './_audit-table-gists.md';
+import WebhooksTableGists from './_webhooks-table-gists.md';
+import CustomFieldsTableGists from './_custom-fields-table-gists.md';
 
 # Feature tables: ports, gists, adapters
 
@@ -111,7 +114,67 @@ table** — they are vendor-port-only, like auth:
 
 ## Plugin tables
 
-Plugin table gists (audit, webhooks, custom-fields, notifications,
-automation, media, email, domains, currency) land here as each plugin
-is converted to this pattern. Until then, each plugin's README
-documents its current schema factories.
+Audit, webhooks and custom-fields follow the full pattern: typed
+port, gist per dialect below, typed reference adapter with column
+mapping, explicit store choice (no implicit in-memory default —
+memory stores are a deliberate dev/test choice). The remaining
+plugins (notifications, automation, media, email, domains, currency)
+land here as each is converted; until then their READMEs document
+their current schema factories.
+
+Wiring is the same shape for each — declare (or copy) the table,
+pass it with your `db` to the adapter, pass the store to the plugin:
+
+```typescript
+import { createAuditPlugin } from "@honocube/audit";
+import { createDrizzleAuditLogStore } from "@honocube/audit/drizzle";
+import { declareAuditTable } from "@honocube/audit/schema/postgres";
+
+const auditPlugin = createAuditPlugin({
+  store: createDrizzleAuditLogStore({ db, table: declareAuditTable() }),
+  authorize: (c, appContext) => appContext.user?.role === "admin",
+});
+```
+
+An existing table with different property names needs no fork —
+map the canonical fields onto your properties (and use `transforms`
+for differing storage shapes):
+
+```typescript
+const store = createDrizzleAuditLogStore({
+  db,
+  table: legacyAuditLogs,
+  columns: { tenantId: "orgId", timestamp: "createdAt" },
+});
+```
+
+### Audit (`@honocube/audit`)
+
+JSON fields (`diff`, `oldData`, `newData`, `metadata`) are native
+`jsonb`/`json` values on PostgreSQL/MySQL and JSON text on
+SQLite/D1; the adapter shapes by the declared column and reads
+legacy JSON-string rows tolerantly.
+
+<AuditTableGists />
+
+### Webhooks (`@honocube/webhooks`)
+
+All three stores (`endpointStore`, `outboxStore`, `deliveryStore`)
+are required. **Check your tables** if you ran older shipped
+PostgreSQL/MySQL SQL: it was sqlite-derived (`attempt BOOLEAN` on
+PostgreSQL, `TEXT PRIMARY KEY` on MySQL) and does not match the
+factories — recreate or alter those columns to the gist shape.
+
+<WebhooksTableGists />
+
+### Custom fields (`@honocube/custom-fields`)
+
+One definition per (collection, name, tenant), enforced by the
+unique index in the gist; `tenant_id` is `NOT NULL` with `''` as the
+sentinel for unstamped (legacy/global) definitions so the index
+covers them. **Check your table** if you ran older shipped SQL:
+backfill `tenant_id = ''` where NULL, make it NOT NULL, and add the
+unique index. `defaultValue` is JSON-encoded so its type
+round-trips (number `12`, string `"5"`, boolean, object).
+
+<CustomFieldsTableGists />

@@ -244,7 +244,7 @@ ids cannot collide across tenants.
 Single-tenant deployments opt out explicitly, per plugin:
 
 ```typescript
-createWebhookPlugin({ tenancy: { mode: "single" } })
+createWebhookPlugin({ tenancy: { mode: "single" }, endpointStore, outboxStore, deliveryStore })
 ```
 
 That maps every request to one bucket (and is the only mode where
