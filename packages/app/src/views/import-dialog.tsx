@@ -36,7 +36,6 @@ import {
   toHumanLabel,
   useMethodPresentation,
   createResourceBinding,
-  collectionEndpoint,
   systemFieldsOf,
   writePayload,
   type Collection,
@@ -99,7 +98,6 @@ export function ImportDialog<TCollection extends Collection<any>>({
     return rawKeys.map(String).filter((key) => !system.has(key));
   }, [collection]);
 
-  const endpoint = collectionEndpoint(collection);
 
   // 2. Reset State when closed
   const handleOpenChange = (nextOpen: boolean) => {
