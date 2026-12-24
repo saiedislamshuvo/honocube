@@ -2,7 +2,7 @@ import { useState, useMemo, useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Collection, InferRecord } from "../types/collection.js";
 import { queryKeys } from "../query/keys.js";
-import { canUseMethod } from "../core/contract.js";
+import { hasMethod } from "../core/contract.js";
 import { useResourceBinding } from "../query/use-resource.js";
 import {
   getCurrentWorkflowState,
@@ -69,7 +69,7 @@ export function useCollectionWorkflow<
       if (!workflow) {
         throw new Error(`Collection '${collection.name}' does not have a workflow defined.`);
       }
-      if (!canUseMethod(collection, "transition")) {
+      if (!hasMethod(collection, "transition")) {
         throw new Error(
           `Collection '${collection.name}' does not expose the opt-in 'transition' method; declare it in the collection methods mirror.`
         );

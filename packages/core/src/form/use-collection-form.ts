@@ -64,6 +64,10 @@ export function useCollectionForm<TCollection extends Collection<any>>(
   const query = useCollectionQuery({
     collection,
     id: isEdit ? (id as string | number) : "__honocube_disabled_query__",
+    // Trashed records open too when restore is mounted (the server
+    // ignores the flag without restore permission, so live records
+    // are unaffected).
+    params: { trashed: true },
     queryOptions: {
       enabled: Boolean(isEdit && autoFetch),
     },

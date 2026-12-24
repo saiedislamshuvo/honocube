@@ -258,7 +258,6 @@ export function AsyncCombobox({
             ...filterParams,
           };
           if (queryText.trim()) {
-            params.search = queryText.trim();
             params.q = queryText.trim();
           }
 
@@ -305,7 +304,7 @@ export function AsyncCombobox({
             setOptionsList(mapped);
           }
 
-          const paginationMeta = metaData?.pagination;
+          const paginationMeta = metaData?.pagination ?? metaData;
           if (paginationMeta) {
             setTotalCount(paginationMeta.total);
             if (typeof paginationMeta.hasNext === "boolean") {

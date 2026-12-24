@@ -18,19 +18,37 @@ import {
 import { Button, Badge } from "@honocube/ui";
 import {
   formatRelativeTime,
+  useAuditTrail,
   type AuditTrailViewProps,
   type AuditEntry,
   type AuditFieldDiff,
+  type Collection,
 } from "@honocube/core";
 
 export function AuditTrailView({
-  entries = [],
+  entries: controlledEntries,
+  collection,
   resource,
   recordId,
   onClearAudit,
-  isLoading = false,
+  isLoading: isLoadingProp = false,
   className = "",
 }: AuditTrailViewProps): React.JSX.Element {
+  // Uncontrolled: fetch the record trail from the audit plugin.
+  const effectiveCollection =
+    collection ||
+    (resource ? ({ name: resource } as Collection<any>) : undefined);
+  const auditQuery = useAuditTrail(
+    (effectiveCollection || { name: "" }) as Collection<any>,
+    recordId,
+    {
+      enabled: Boolean(
+        controlledEntries === undefined && effectiveCollection && recordId !== undefined
+      ),
+    }
+  );
+  const entries = controlledEntries ?? auditQuery.data ?? [];
+  const isLoading = isLoadingProp || auditQuery.isLoading;
   const [filterAction, setFilterAction] = useState<
     "all" | "create" | "update" | "delete" | "transition"
   >("all");

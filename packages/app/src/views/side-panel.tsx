@@ -24,6 +24,7 @@ import {
 } from "@honocube/ui";
 import {
   formatFileSize,
+  useAuditTrail,
   type Collection,
   type SidePanelProps,
   type AuditActivity,
@@ -36,8 +37,8 @@ import {
  * real-time comments with user mentions, and file attachment management.
  */
 export function SidePanel<TCollection extends Collection<any> = Collection<any>>({
-  collection: _collection,
-  recordId: _recordId,
+  collection,
+  recordId,
   activities: controlledActivities,
   comments: controlledComments,
   attachments: controlledAttachments,
@@ -51,6 +52,15 @@ export function SidePanel<TCollection extends Collection<any> = Collection<any>>
   onClose,
   className = "",
 }: SidePanelProps<TCollection>): React.JSX.Element | null {
+  // Real audit activity when not controlled: fetched from the audit
+  // plugin trail for this record. Comments/attachments stay
+  // controlled/local — there is no backend contract for them yet.
+  const auditQuery = useAuditTrail(
+    (collection || { name: "" }) as Collection<any>,
+    recordId,
+    { enabled: Boolean(collection && recordId !== undefined && !controlledActivities) }
+  );
+
   if (!isOpen) {
     return null;
   }
@@ -74,7 +84,19 @@ export function SidePanel<TCollection extends Collection<any> = Collection<any>>
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Activities state
-  const activities: AuditActivity[] = controlledActivities || [];
+  const activities: AuditActivity[] =
+    controlledActivities ||
+    (auditQuery.data || []).map((entry) => ({
+      id: String(entry.id),
+      actor: { name: entry.actorId ? String(entry.actorId) : "System" },
+      action: entry.action,
+      timestamp: entry.timestamp,
+      diffs: entry.diff?.map((change: any) => ({
+        field: change.field,
+        from: change.from,
+        to: change.to,
+      })),
+    }));
 
   // 1. Submit Comment Handler
   const handleCommentSubmit = async (e?: React.FormEvent) => {

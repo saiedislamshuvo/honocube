@@ -154,6 +154,8 @@ export interface BulkAction {
   name: string;
   label: string;
   icon?: string;
+  /** Denied-but-discoverable presentation (`disable`). */
+  disabled?: boolean;
   execute: (ctx: { selectedIds: (string | number)[]; api?: any }) => Promise<void> | void;
 }
 

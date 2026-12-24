@@ -3,7 +3,7 @@ import { Loader2, Lock } from "lucide-react";
 import { Button, cn } from "@honocube/ui";
 import {
   useCollectionWorkflow,
-  canUseMethod,
+  useMethodPresentation,
   type Collection,
   type WorkflowActionBarProps,
 } from "@honocube/core";
@@ -42,9 +42,11 @@ export function WorkflowActionBar<TCollection extends Collection<any>>({
     },
   });
 
-  if (!collection.workflow || !canUseMethod(collection, "transition")) {
+  const presentation = useMethodPresentation(collection, "transition");
+  if (!collection.workflow || presentation === "hide") {
     return null;
   }
+  const transitionsDisabled = presentation === "disable";
 
   if (availableTransitions.length === 0) {
     if (isLocked) {
@@ -94,7 +96,7 @@ export function WorkflowActionBar<TCollection extends Collection<any>>({
             data-testid={`workflow-transition-${transition.name}`}
             variant={buttonVariant}
             size="sm"
-            disabled={isExecuting}
+            disabled={isExecuting || transitionsDisabled}
             className={cn("gap-1.5 h-8 text-xs font-medium", extraClasses)}
             onClick={async () => {
               if (transition.requireReason && pendingReason !== transition.name) {
@@ -136,7 +138,7 @@ export function WorkflowActionBar<TCollection extends Collection<any>>({
             size="sm"
             variant="outline"
             className="h-8 text-xs"
-            disabled={!reason.trim() || isExecuting}
+            disabled={!reason.trim() || isExecuting || transitionsDisabled}
             onClick={async () => {
               const name = pendingReason;
               setExecutingTransition(name);

@@ -35,7 +35,7 @@ export function TablePagination({
     pagination;
 
   const from = total === 0 ? 0 : (page - 1) * limit + 1;
-  const to = Math.min(page * limit, total);
+  const to = total !== undefined ? Math.min(page * limit, total) : page * limit;
 
   const selectedCount = selection
     ? Object.keys(selection.selectedRowIds).filter((k) => selection.selectedRowIds[k]).length
@@ -48,9 +48,11 @@ export function TablePagination({
       {/* 1. Left: Selection & Results Counter */}
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
         {selectedCount > 0 ? (
-          <span>{`${selectedCount} of ${total} row${total === 1 ? "" : "s"} selected.`}</span>
-        ) : (
+          <span>{`${selectedCount} row${selectedCount === 1 ? "" : "s"} selected.`}</span>
+        ) : total !== undefined ? (
           <span>{`Showing ${from} to ${to} of ${total} results`}</span>
+        ) : (
+          <span>{`Showing ${from} to ${to} results`}</span>
         )}
       </div>
 
@@ -82,7 +84,9 @@ export function TablePagination({
 
         {/* Page indicator */}
         <div className="flex items-center justify-center text-sm font-medium whitespace-nowrap">
-          {`Page ${page} of ${Math.max(totalPages, 1)}`}
+          {totalPages !== undefined
+            ? `Page ${page} of ${Math.max(totalPages, 1)}`
+            : `Page ${page}`}
         </div>
 
         {/* Pagination action buttons */}
@@ -112,7 +116,7 @@ export function TablePagination({
             size="icon"
             className="h-8 w-8 p-0"
             onClick={() => setPage(page + 1)}
-            disabled={!hasNext || page >= totalPages}
+            disabled={!hasNext || (totalPages !== undefined && page >= totalPages)}
             aria-label="Go to next page"
           >
             <ChevronRight className="h-4 w-4" />
@@ -121,8 +125,8 @@ export function TablePagination({
             variant="outline"
             size="icon"
             className="h-8 w-8 p-0"
-            onClick={() => setPage(totalPages)}
-            disabled={!hasNext || page >= totalPages}
+            onClick={() => totalPages !== undefined && setPage(totalPages)}
+            disabled={totalPages === undefined || !hasNext || page >= totalPages}
             aria-label="Go to last page"
           >
             <ChevronsRight className="h-4 w-4" />

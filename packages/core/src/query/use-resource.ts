@@ -67,11 +67,16 @@ export function useBoundCollection<TCollection extends Collection<any>>(
   collection: TCollection,
   options: { enabled?: boolean } = {}
 ): BoundCollection<TCollection> {
-  const binding = useResourceBinding(collection);
-  const enabled = Boolean(collection.metadata) && options.enabled !== false;
+  const context = useContext(AppContext);
+  const binding = useMemo(
+    () => (context ? createResourceBinding(collection, context.client) : null),
+    [collection, context]
+  );
+  const enabled =
+    Boolean(collection.metadata) && options.enabled !== false && binding !== null;
   const query = useQuery({
     queryKey: queryKeys.collection.metadataDefinitions(collection.name),
-    queryFn: () => binding.metadataDefinitions(),
+    queryFn: () => binding!.metadataDefinitions(),
     enabled,
     staleTime: 60_000,
   });
@@ -104,18 +109,22 @@ export function useCollectionAggregate<TCollection extends Collection<any>>(
   params: AggregateParams = {},
   options: { enabled?: boolean } = {}
 ): UseQueryResult<Array<Record<string, unknown>>> {
-  const binding = useResourceBinding(collection);
+  const context = useContext(AppContext);
+  const binding = useMemo(
+    () => (context ? createResourceBinding(collection, context.client) : null),
+    [collection, context]
+  );
   const presentation = useMethodPresentation(collection, "aggregate");
   // Granted, or denied-but-shown (server answers); hide/disable and
   // unmounted never query.
-  const enabled = options.enabled !== false && presentation === "show";
+  const enabled = options.enabled !== false && presentation === "show" && binding !== null;
   return useQuery({
     queryKey: queryKeys.collection.aggregate(
       collection.name,
       params as Record<string, unknown>
     ),
     queryFn: async () => {
-      const response = await binding.aggregate(params);
+      const response = await binding!.aggregate(params);
       return Array.isArray(response.data) ? response.data : [];
     },
     enabled,
@@ -132,11 +141,16 @@ export function useAuditTrail<TCollection extends Collection<any>>(
   recordId: string | number | undefined,
   options: { enabled?: boolean; limit?: number } = {}
 ): UseQueryResult<AuditEntry[]> {
-  const binding = useResourceBinding(collection);
+  const context = useContext(AppContext);
+  const binding = useMemo(
+    () => (context ? createResourceBinding(collection, context.client) : null),
+    [collection, context]
+  );
   return useQuery({
     queryKey: queryKeys.collection.audit(collection.name, recordId),
-    queryFn: () => binding.auditTrail(recordId as string | number, options),
+    queryFn: () => binding!.auditTrail(recordId as string | number, options),
     enabled:
+      binding !== null &&
       options.enabled !== false &&
       recordId !== undefined &&
       recordId !== null &&

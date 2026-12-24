@@ -47,6 +47,12 @@ export interface TableToolbarProps<TCollection extends Collection<any>> {
   showColumnSelector?: boolean;
   showImport?: boolean;
   onImport?: () => void;
+  /** Trash view toggle; rendered only when restore is presentable. */
+  trash?: {
+    trashed: boolean;
+    setTrashed: (trashed: boolean) => void;
+    disabled?: boolean;
+  };
   actions?: React.ReactNode;
 }
 
@@ -62,6 +68,7 @@ export function TableToolbar<TCollection extends Collection<any>>({
   showColumnSelector = true,
   showImport = false,
   onImport,
+  trash,
   actions,
 }: TableToolbarProps<TCollection>): React.JSX.Element {
   const [filterField, setFilterField] = useState<string>("");
@@ -82,7 +89,16 @@ export function TableToolbar<TCollection extends Collection<any>>({
     }
   };
 
-  const fieldKeys = collection.getFieldKeys ? collection.getFieldKeys() : Object.keys(collection.fields || {});
+  const allFieldKeys = collection.getFieldKeys ? collection.getFieldKeys() : Object.keys(collection.fields || {});
+  const visibleFieldKeys = allFieldKeys.filter(
+    (key) => collection.getField(String(key))?.visible !== false
+  );
+  // Filter controls offer only fields the backend allowlist accepts;
+  // a filter the server ignores is a dead control.
+  const filterFieldKeys = collection.filter?.allow
+    ? visibleFieldKeys.filter((key) => collection.filter!.allow!.includes(String(key)))
+    : visibleFieldKeys;
+  const fieldKeys = visibleFieldKeys;
 
   return (
     <div className="flex flex-col gap-3">
@@ -129,7 +145,7 @@ export function TableToolbar<TCollection extends Collection<any>>({
                       <SelectValue placeholder="Select field..." />
                     </SelectTrigger>
                     <SelectContent>
-                      {fieldKeys.map((key) => (
+                      {filterFieldKeys.map((key) => (
                         <SelectItem key={String(key)} value={String(key)} className="text-xs">
                           {collection.getField(String(key))?.label || toHumanLabel(String(key))}
                         </SelectItem>
@@ -198,6 +214,21 @@ export function TableToolbar<TCollection extends Collection<any>>({
 
         {/* Custom Actions (e.g. + New, Import) */}
         <div className="flex items-center gap-2">
+          {trash && (
+            <Button
+              type="button"
+              variant={trash.trashed ? "default" : "outline"}
+              size="sm"
+              className="gap-1.5 h-9"
+              data-testid="trash-toggle"
+              aria-pressed={trash.trashed}
+              disabled={trash.disabled}
+              onClick={() => trash.setTrashed(!trash.trashed)}
+            >
+              <Trash2 className="h-4 w-4" />
+              <span>{trash.trashed ? "Trash" : "View trash"}</span>
+            </Button>
+          )}
           {showImport && (
             onImport ? (
               <Button
@@ -265,6 +296,8 @@ export function TableToolbar<TCollection extends Collection<any>>({
                 size="sm"
                 variant="outline"
                 className="h-8 gap-1.5 text-xs"
+                data-testid={`bulk-action-${action.name}`}
+                disabled={action.disabled}
                 onClick={() =>
                   action.execute({
                     selectedIds: Object.keys(selection.selectedRowIds).filter(

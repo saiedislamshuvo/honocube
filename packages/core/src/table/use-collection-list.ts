@@ -166,7 +166,9 @@ export function useCollectionList<TCollection extends Collection<any>>(
 
   // Flat wire meta (meta.total/page/…), legacy nesting accepted.
   const paginationMeta = paginationMetaOf(queryResult.data);
-  const total = paginationMeta.total;
+  // Before the first response total is 0 (loading/empty rendering);
+  // a response without a total is the no-total mode (undefined).
+  const total = paginationMeta.total ?? (queryResult.data ? undefined : 0);
   const totalPages =
     paginationMeta.totalPages ??
     (total !== undefined && limit > 0 ? Math.ceil(total / limit) : undefined);

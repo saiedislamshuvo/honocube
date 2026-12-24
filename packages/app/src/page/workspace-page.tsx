@@ -4,7 +4,9 @@ import { Button, cn } from "@honocube/ui";
 import {
   resolveWorkspaceRoute,
   isHonoCubeTheme,
+  methodPresentation,
   type AppInstance,
+  type ResourceMethod,
   type WorkspacePageProps,
 } from "@honocube/core";
 import { WorkspaceDashboard } from "./workspace-dashboard.js";
@@ -85,6 +87,19 @@ function WorkspacePageInner({
     }
   };
 
+  const presentationFor = (method: ResourceMethod) =>
+    route.collection
+      ? methodPresentation(route.collection, method, app.permissions?.presentation)
+      : "show";
+  const routeDenied = (method: ResourceMethod) => (
+    <div
+      data-testid="route-forbidden"
+      className="rounded-lg border border-border bg-card p-8 text-center text-sm text-muted-foreground"
+    >
+      You do not have access to {method} records in this collection.
+    </div>
+  );
+
   // 3. Render Route Type
   return (
     <div
@@ -106,7 +121,12 @@ function WorkspacePageInner({
       )}
 
       {/* Route 2: Collection List / Multi-View */}
-      {route.type === "list" && route.collection && (
+      {route.type === "list" && route.collection && presentationFor("list") !== "show" && (
+        <div data-testid="route-list" className="space-y-4 max-w-7xl mx-auto">
+          {routeDenied("list")}
+        </div>
+      )}
+      {route.type === "list" && route.collection && presentationFor("list") === "show" && (
         <div data-testid="route-list" className="space-y-4 max-w-7xl mx-auto">
           {(() => {
             const MultiViewComp =
@@ -118,8 +138,10 @@ function WorkspacePageInner({
                   handleNavigate(`/${route.collection?.name}/${rec.id}`)
                 }
                 actions={
+                  presentationFor("create") === "hide" ? undefined : (
                   <Button
-                    asChild
+                    asChild={presentationFor("create") === "show"}
+                    disabled={presentationFor("create") === "disable"}
                     size="sm"
                     className="h-8 gap-1.5 text-xs font-medium"
                   >
@@ -137,6 +159,7 @@ function WorkspacePageInner({
                       </span>
                     </a>
                   </Button>
+                  )
                 }
               />
             );
@@ -145,7 +168,10 @@ function WorkspacePageInner({
       )}
 
       {/* Route 3: Create Record Form */}
-      {route.type === "create" && route.collection && (
+      {route.type === "create" && route.collection && presentationFor("create") === "hide" && (
+        <div data-testid="route-create">{routeDenied("create")}</div>
+      )}
+      {route.type === "create" && route.collection && presentationFor("create") !== "hide" && (
         <div data-testid="route-create">
           {(() => {
             const FormPageComp =
@@ -171,7 +197,10 @@ function WorkspacePageInner({
       )}
 
       {/* Route 4: Record Detail & Editing View */}
-      {route.type === "detail" && route.collection && route.recordId !== undefined && (
+      {route.type === "detail" && route.collection && route.recordId !== undefined && presentationFor("detail") !== "show" && (
+        <div data-testid="route-detail">{routeDenied("detail")}</div>
+      )}
+      {route.type === "detail" && route.collection && route.recordId !== undefined && presentationFor("detail") === "show" && (
         <div data-testid="route-detail">
           {(() => {
             const DetailPageComp =

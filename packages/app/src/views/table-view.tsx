@@ -11,23 +11,29 @@ import {
   Checkbox,
   Switch,
   EmptyState,
+  Button,
 } from "@honocube/ui";
 import {
   useCollectionList,
   useApiClient,
+  useBoundCollection,
+  useCollectionAggregate,
+  useMethodPresentation,
+  createResourceBinding,
+  searchEnabled,
   toHumanLabel,
-  canUseMethod,
-  collectionEndpoint,
   systemFieldsOf,
+  workflowTransitions,
   type Collection,
   type BulkAction,
   type TableViewProps,
 } from "@honocube/core";
 import { TableToolbar } from "./table-toolbar.js";
 import { TablePagination } from "./table-pagination.js";
+import { WorkflowActionBar } from "./workflow-action-bar.js";
 
 export function TableView<TCollection extends Collection<any>>({
-  collection,
+  collection: inputCollection,
   options,
   onRowClick,
   showSearch = true,
@@ -43,6 +49,10 @@ export function TableView<TCollection extends Collection<any>>({
   emptyText = "No records found.",
   loadingText = "Loading records...",
 }: TableViewProps<TCollection>): React.JSX.Element {
+  // Runtime metadata fields bind in before columns/toolbar render.
+  const bound = useBoundCollection(inputCollection);
+  const collection = bound.collection;
+
   // 1. Initialize Headless Collection List Engine
   const listResult = useCollectionList(collection, {
     ...options,
@@ -59,7 +69,25 @@ export function TableView<TCollection extends Collection<any>>({
     search,
     selection,
     visibility,
+    trash,
+    refetch,
   } = listResult;
+
+  const updatePresentation = useMethodPresentation(collection, "update");
+  const batchUpdatePresentation = useMethodPresentation(collection, "batch-update");
+  const batchDeletePresentation = useMethodPresentation(collection, "batch-delete");
+  const batchTransitionPresentation = useMethodPresentation(collection, "batch-transition");
+  const restorePresentation = useMethodPresentation(collection, "restore");
+  const transitionPresentation = useMethodPresentation(collection, "transition");
+  const aggregatePresentation = useMethodPresentation(collection, "aggregate");
+
+  // Aggregate summary only when the opt-in method is mounted+shown.
+  const aggregateQuery = useCollectionAggregate(collection, {
+    metrics: collection.aggregate?.metrics,
+    groupBy: collection.aggregate?.groupBy,
+    q: search.query || undefined,
+    filters: filters.activeFilters,
+  });
 
   // 2. Resolve ApiClient safely
   let apiClient: any = null;
@@ -88,8 +116,9 @@ export function TableView<TCollection extends Collection<any>>({
         if (onToggleField) {
           await onToggleField(record, fieldKey, nextVal);
         } else if (apiClient && recordId !== undefined) {
-          const endpoint = collectionEndpoint(collection);
-          await apiClient.patch(`${endpoint}/${recordId}`, { [fieldKey]: nextVal });
+          await createResourceBinding(collection, apiClient).update(recordId, {
+            [fieldKey]: nextVal,
+          } as any);
         }
       } catch (err) {
         // Rollback on error
@@ -105,7 +134,7 @@ export function TableView<TCollection extends Collection<any>>({
         });
       }
     },
-    [onToggleField, apiClient, collection.endpoint, collection.name, optimisticOverrides]
+    [onToggleField, apiClient, collection, optimisticOverrides]
   );
 
   // 4. Resolve Bulk Actions (including automatic bulk boolean toggles)
@@ -120,10 +149,50 @@ export function TableView<TCollection extends Collection<any>>({
       }
     }
 
+    // Opt-in batch operations, only when mounted; denied-disable
+    // renders them disabled, denied-hide omits them.
+    if (batchDeletePresentation !== "hide" && !map.has("batch-delete")) {
+      map.set("batch-delete", {
+        name: "batch-delete",
+        label: "Delete selected",
+        disabled: batchDeletePresentation === "disable",
+        execute: async ({ selectedIds, api }) => {
+          const client = api || apiClient;
+          if (client) {
+            await createResourceBinding(collection, client).batchDelete(selectedIds);
+          }
+        },
+      });
+    }
+    if (
+      batchTransitionPresentation !== "hide" &&
+      collection.workflow &&
+      !trash.trashed
+    ) {
+      for (const { name, transition } of workflowTransitions(collection.workflow)) {
+        const key = `batch-transition-${name}`;
+        if (map.has(key)) continue;
+        map.set(key, {
+          name: key,
+          label: transition.label || toHumanLabel(name),
+          disabled: batchTransitionPresentation === "disable",
+          execute: async ({ selectedIds, api }) => {
+            const client = api || apiClient;
+            if (client) {
+              await createResourceBinding(collection, client).batchTransition(
+                selectedIds,
+                name
+              );
+            }
+          },
+        });
+      }
+    }
+
     // Automatically provision bulk actions for boolean fields — only
-    // when the opt-in batch-update method is actually mounted (and not
-    // hidden by the permissions mirror); otherwise no dead buttons.
-    if (enableInlineToggle && collection.fields && canUseMethod(collection, "batch-update")) {
+    // when the opt-in batch-update method is actually mounted;
+    // otherwise no dead buttons.
+    if (enableInlineToggle && collection.fields && batchUpdatePresentation !== "hide") {
       for (const [key, fieldDef] of Object.entries(collection.fields)) {
         const field: any =
           typeof (fieldDef as any)?.build === "function" ? (fieldDef as any).build() : fieldDef;
@@ -150,16 +219,17 @@ export function TableView<TCollection extends Collection<any>>({
             map.set(enableKey, {
               name: enableKey,
               label: `Enable ${label}`,
+              disabled: batchUpdatePresentation === "disable",
               execute: async ({ selectedIds, api }) => {
                 if (onBulkToggle) {
                   await onBulkToggle(selectedIds, key, true);
                 } else {
                   const client = api || apiClient;
                   if (client) {
-                    await client.patch(`${collectionEndpoint(collection)}/batch-update`, {
-                      ids: selectedIds,
-                      data: { [key]: true },
-                    });
+                    await createResourceBinding(collection, client).batchUpdate(
+                      selectedIds,
+                      { [key]: true } as any
+                    );
                   }
                 }
               },
@@ -170,16 +240,17 @@ export function TableView<TCollection extends Collection<any>>({
             map.set(disableKey, {
               name: disableKey,
               label: `Disable ${label}`,
+              disabled: batchUpdatePresentation === "disable",
               execute: async ({ selectedIds, api }) => {
                 if (onBulkToggle) {
                   await onBulkToggle(selectedIds, key, false);
                 } else {
                   const client = api || apiClient;
                   if (client) {
-                    await client.patch(`${collectionEndpoint(collection)}/batch-update`, {
-                      ids: selectedIds,
-                      data: { [key]: false },
-                    });
+                    await createResourceBinding(collection, client).batchUpdate(
+                      selectedIds,
+                      { [key]: false } as any
+                    );
                   }
                 }
               },
@@ -190,14 +261,32 @@ export function TableView<TCollection extends Collection<any>>({
     }
 
     return map;
-  }, [collection, propBulkActions, enableInlineToggle, onBulkToggle, apiClient]);
+  }, [collection, propBulkActions, enableInlineToggle, onBulkToggle, apiClient, batchUpdatePresentation, batchDeletePresentation, batchTransitionPresentation, trash.trashed]);
 
-  const activeBulkActions = Array.from(bulkActionsMap.values());
+  // After a bulk operation the page refetches and selection clears.
+  const activeBulkActions = Array.from(bulkActionsMap.values()).map((action) => ({
+    ...action,
+    execute: async (ctx: { selectedIds: (string | number)[]; api?: any }) => {
+      await action.execute({ ...ctx, api: ctx.api || apiClient });
+      selection.clearSelection();
+      await refetch();
+    },
+  }));
 
+  const showRowActions =
+    (trash.trashed && restorePresentation !== "hide") ||
+    (Boolean(collection.workflow) && transitionPresentation !== "hide" && !trash.trashed);
   const visibleLeafColumns = table.getVisibleLeafColumns();
-  const totalColSpan = enableRowSelection
-    ? visibleLeafColumns.length + 1
-    : visibleLeafColumns.length;
+  const totalColSpan =
+    visibleLeafColumns.length +
+    (enableRowSelection ? 1 : 0) +
+    (showRowActions ? 1 : 0);
+
+  const handleRestore = async (record: any) => {
+    if (!apiClient || record?.id === undefined) return;
+    await createResourceBinding(collection, apiClient).restore(record.id);
+    await refetch();
+  };
 
   return (
     <div className={`space-y-4 ${className}`}>
@@ -209,11 +298,40 @@ export function TableView<TCollection extends Collection<any>>({
         visibility={visibility}
         selection={selection}
         bulkActions={activeBulkActions}
-        showSearch={showSearch}
+        showSearch={showSearch && searchEnabled(collection)}
         showFilters={showFilters}
         showColumnSelector={showColumnSelector}
+        trash={
+          restorePresentation !== "hide"
+            ? {
+                trashed: trash.trashed,
+                setTrashed: trash.setTrashed,
+                disabled: restorePresentation === "disable",
+              }
+            : undefined
+        }
         actions={actions}
       />
+
+      {aggregatePresentation === "show" &&
+        aggregateQuery.data &&
+        aggregateQuery.data.length > 0 && (
+          <div
+            data-testid="aggregate-summary"
+            className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+          >
+            {aggregateQuery.data.flatMap((row, rowIndex) =>
+              Object.entries(row).map(([key, value]) => (
+                <span
+                  key={`${rowIndex}-${key}`}
+                  className="rounded border border-border bg-muted/40 px-2 py-1"
+                >
+                  {`${toHumanLabel(key)}: ${String(value ?? "—")}`}
+                </span>
+              ))
+            )}
+          </div>
+        )}
 
       {/* 2. Responsive Bordered Data Table */}
       <div className="rounded-md border bg-card overflow-hidden">
@@ -264,6 +382,9 @@ export function TableView<TCollection extends Collection<any>>({
                     </TableHead>
                   );
                 })}
+                {showRowActions && (
+                  <TableHead className="whitespace-nowrap text-right">Actions</TableHead>
+                )}
               </TableRow>
             ))}
           </TableHeader>
@@ -341,6 +462,7 @@ export function TableView<TCollection extends Collection<any>>({
                       const isBooleanField = field?.type === "boolean";
                       const isToggleAllowed =
                         enableInlineToggle &&
+                        updatePresentation !== "hide" &&
                         isBooleanField &&
                         !field?.readOnly &&
                         field?.inlineToggle !== false &&
@@ -368,7 +490,7 @@ export function TableView<TCollection extends Collection<any>>({
                             <div className="flex items-center gap-2">
                               <Switch
                                 size="sm"
-                                disabled={isPending}
+                                disabled={isPending || updatePresentation === "disable"}
                                 checked={currentVal}
                                 aria-label={`Toggle ${field?.label || colId} for record ${recordId}`}
                                 data-testid={`inline-toggle-${colId}-${recordId}`}
@@ -393,6 +515,32 @@ export function TableView<TCollection extends Collection<any>>({
                         </TableCell>
                       );
                     })}
+                    {showRowActions && (
+                      <TableCell
+                        className="text-sm text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {trash.trashed ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 text-xs"
+                            data-testid={`restore-${(row.original as any)?.id ?? row.id}`}
+                            disabled={restorePresentation === "disable"}
+                            onClick={() => handleRestore(row.original)}
+                          >
+                            Restore
+                          </Button>
+                        ) : (
+                          <WorkflowActionBar
+                            collection={collection}
+                            record={row.original as any}
+                            onTransitionSuccess={() => refetch()}
+                          />
+                        )}
+                      </TableCell>
+                    )}
                   </TableRow>
                 );
               })

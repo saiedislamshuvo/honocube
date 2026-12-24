@@ -69,7 +69,8 @@ describe("TableView Component", () => {
     const queryKey = queryKeys.collection.list("customers", {
       page: 1,
       limit: 10,
-      sort: "-id",
+      sort: "id",
+      order: "desc",
       search: undefined,
       filters: undefined,
     });
@@ -164,7 +165,8 @@ describe("TableView Component", () => {
     const queryKey = queryKeys.collection.list("customers", {
       page: 1,
       limit: 20,
-      sort: "-id",
+      sort: "id",
+      order: "desc",
       search: undefined,
       filters: undefined,
     });
@@ -220,7 +222,8 @@ describe("TableView Component", () => {
     const queryKey = queryKeys.collection.list("customers", {
       page: 1,
       limit: 10,
-      sort: "-id",
+      sort: "id",
+      order: "desc",
       search: undefined,
       filters: {
         status: "active",
@@ -287,7 +290,8 @@ describe("TableView Component", () => {
     const queryKey = queryKeys.collection.list("customers", {
       page: 1,
       limit: 20,
-      sort: "-id",
+      sort: "id",
+      order: "desc",
       search: undefined,
       filters: undefined,
     });
@@ -347,7 +351,8 @@ describe("TableView Component", () => {
     const queryKey = queryKeys.collection.list("customers", {
       page: 1,
       limit: 20,
-      sort: "-id",
+      sort: "id",
+      order: "desc",
       search: undefined,
       filters: undefined,
     });
