@@ -118,12 +118,25 @@ cloning the monorepo and using the workspace packages.
 - **Definitions are shared, values tenant-scoped (P1).**
   `metadata_definitions` drops its `tenant_id` column (unique
   `(resource, name)`; one definition shape for all tenants, seeded
-  in code or managed via routes gated by `authorize`), while
+  in code or managed via operator-gated routes), while
   `<resource>_metadatas` values stay tenant-scoped and fail closed.
   Definition service/store calls lose their tenant-scope argument;
   a legacy `tenantId` in a definition body is ignored. Migration
   (dedupe per-tenant definitions, replace indexes, drop the
   column) is documented in the metadata guide.
+- **Definition authorization split.** Shared definitions are
+  operator-level data, so definition writes
+  (`POST/PUT/DELETE /metadata/definitions*`) move behind a
+  separate `authorizeDefinitions` hook that **defaults to deny**:
+  the tenant-facing `authorize` hook and `public: true` no longer
+  grant them, and a tenant admin cannot redefine fields for other
+  tenants. The operator hook needs no resolved tenant and need not
+  pass `authorize`; declared permissions split into
+  `metadata:manage` + `metadata:definitions:manage`. Deployments
+  managing definitions over HTTP must add the hook (or seed in
+  code / use the service). Value routes still do not verify record
+  existence or per-record resource permissions — no kernel
+  record-access seam exists for plugins yet; gate in `authorize`.
 - **Payload metadata persists on write (P1).** A `metadata` object in
   a `metadata: true` resource's create/update payload (batch and
   import included) is validated and persisted through the explicit

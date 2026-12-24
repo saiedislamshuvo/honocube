@@ -63,11 +63,33 @@ export interface MetadataPluginOptions {
   values: Record<string, MetadataValueStore>;
   /** Seed definitions at boot (registered into the store). */
   seed?: MetadataFieldDefinition[];
-  /** Guards every /metadata route. */
+  /**
+   * Guards the tenant-facing routes: definition reads, validation,
+   * and per-record values. It does NOT grant definition writes —
+   * definitions are shared by every tenant, so redefining them is
+   * operator-level (see `authorizeDefinitions`). A tenant admin
+   * authorized here cannot redefine fields for other tenants.
+   */
   authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
+  /**
+   * Guards definition writes only (`POST/PUT/DELETE
+   * /metadata/definitions*`): creating, updating, or deleting the
+   * shared shape every tenant validates against. Operator-only by
+   * design and default-deny: when this hook is absent, definition
+   * writes answer 403 no matter what `authorize` or `public` say.
+   * When present it is the only gate on those routes (no tenant
+   * need resolve — definitions carry no tenant), and it need not
+   * also pass `authorize`. Seed definitions in code or use the
+   * service directly if definitions are never managed over HTTP.
+   */
+  authorizeDefinitions?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
   /** Value tenant isolation; default multi, `{mode:"single"}` opts out. Definitions are shared either way. */
   tenancy?: PluginTenancyOptions;
-  /** Explicitly serve routes without authorization. Default: false (fail-closed). */
+  /**
+   * Explicitly serve the tenant-facing routes without
+   * authorization. Default: false (fail-closed). Never opens
+   * definition writes; those still need `authorizeDefinitions`.
+   */
   public?: boolean;
   /** Declared deployment shape (P0.6); app-level runtime via PluginContext takes precedence. */
   runtime?: RuntimeKind;
@@ -75,6 +97,14 @@ export interface MetadataPluginOptions {
 }
 
 export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
+  for (const key of ["authorize", "authorizeDefinitions"] as const) {
+    if (options?.[key] !== undefined && typeof options[key] !== "function") {
+      throw new Error(
+        `createMetadataPlugin: ${key} must be a function ` +
+          `(c, appContext, context) => boolean; got ${typeof options[key]}.`
+      );
+    }
+  }
   // Service construction enforces the explicit-store contract loudly.
   const service: MetadataService = createMetadataService({
     definitions: options?.definitions,
@@ -130,9 +160,35 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
     assertStores(options.runtime, options.state);
   }
 
+  // One guard surface (kernel + direct registration share it), two
+  // trust levels behind it: definition writes are operator-level
+  // and default-deny, everything else is tenant-facing. The split
+  // lives here, not in a comment telling developers to sniff paths
+  // in their own hook — the unsafe wiring (one tenant-admin hook
+  // covering shared definitions) is no longer the easy wiring.
+  const isDefinitionWrite = (method: string, path: string): boolean =>
+    ["POST", "PUT", "PATCH", "DELETE"].includes(method.toUpperCase()) &&
+    /(^|\/)metadata\/definitions(\/|$)/.test(path);
   const authorization = {
-    authorize: options.authorize,
-    public: options.public,
+    authorize: async (
+      c: any,
+      appContext: any,
+      context: PluginAuthorizeContext
+    ): Promise<boolean> => {
+      if (isDefinitionWrite(context.method, context.path)) {
+        return options.authorizeDefinitions
+          ? Boolean(await options.authorizeDefinitions(c, appContext, context))
+          : false;
+      }
+      if (options.authorize) {
+        return Boolean(await options.authorize(c, appContext, context));
+      }
+      return options.public === true;
+    },
+    // The composite above already folds `public` in for the
+    // tenant-facing routes (and never for definition writes), so
+    // the shared guard must not short-circuit on it.
+    public: false,
     message: "Unauthorized to manage metadata.",
   };
 
@@ -154,7 +210,7 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
     name: "metadata",
     apiVersion: 1,
     capabilities: { routes: [{ prefix: "/metadata" }], validateWrite: true, writeSink: true },
-    permissions: ["metadata:manage"],
+    permissions: ["metadata:manage", "metadata:definitions:manage"],
     authorization,
 
     async validateWrite(data, ctx) {
@@ -371,12 +427,13 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
       }
       const api = guardPluginApp(ctx.app, authorization, "metadata");
 
-      // Every route: requireTenant first (403 unresolved). Values
-      // are tenant-scoped (another tenant's row is invisible);
-      // definitions are shared, so every tenant sees and — subject
-      // to the authorize hook — manages the same definitions. Gate
-      // definition writes in `authorize` if only operators may
-      // change the shared shape.
+      // Tenant-facing routes: requireTenant first (403 unresolved).
+      // Values are tenant-scoped (another tenant's row is
+      // invisible); definition reads serve the shared shape to
+      // every resolved tenant. Definition writes are the exception:
+      // operator-level, gated only by `authorizeDefinitions`
+      // (default-deny in the composite guard above), with no tenant
+      // to resolve — definitions carry none.
 
       api.get("/metadata/definitions", async (c: any) => {
         await seeded;
@@ -390,8 +447,6 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
 
       api.post("/metadata/definitions", async (c: any) => {
         await seeded;
-        const tenant = requireTenant(c, options.tenancy);
-        if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
         const { tenantId: _bodyTenant, ...rest } = body ?? {};
         if (rest.id && (await service.getDefinition(rest.id))) {
@@ -416,8 +471,6 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
 
       api.put("/metadata/definitions/:id", async (c: any) => {
         await seeded;
-        const tenant = requireTenant(c, options.tenancy);
-        if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
         const { tenantId: _bodyTenant, ...rest } = body ?? {};
         try {
@@ -434,8 +487,6 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
 
       api.delete("/metadata/definitions/:id", async (c: any) => {
         await seeded;
-        const tenant = requireTenant(c, options.tenancy);
-        if (!tenant.ok) return tenant.response;
         const removed = await service.deleteDefinition(c.req.param("id"));
         if (!removed) return c.json({ error: "Metadata definition not found" }, 404);
         return c.json({ success: removed });

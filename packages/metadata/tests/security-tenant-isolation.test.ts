@@ -22,7 +22,10 @@ const warranty = {
 function setup() {
   const definitions = createMemoryMetadataDefinitionStore([{ ...warranty }]);
   const plugin = createMetadataPlugin({
+    // Tenant admin: values + definition reads. Redefining the
+    // shared shape needs the operator header, via the separate hook.
     authorize: async () => true,
+    authorizeDefinitions: async (c: any) => c.req.header("x-operator") === "1",
     definitions,
     values: { purchase_orders: createMemoryMetadataValueStore("purchase_orders") },
   });
@@ -65,16 +68,17 @@ describe("metadata shared definitions, tenant-scoped values", () => {
     // Id reuse is a 409 for any tenant (one shared definition).
     const conflict = await api.request("/metadata/definitions", {
       method: "POST",
-      ...as("tenant-a"),
+      headers: { ...as("tenant-a").headers, "x-operator": "1" },
       body: JSON.stringify({ ...warranty, label: "clone" }),
     });
     expect(conflict.status).toBe(409);
 
-    // A definition created as tenant A is immediately tenant B's too;
+    // A definition created by the operator is immediately every tenant's;
     // a legacy tenantId in the body is ignored, never stored.
+    // The operator needs no tenant: definitions carry none.
     const created = await api.request("/metadata/definitions", {
       method: "POST",
-      ...as("tenant-a"),
+      headers: { "content-type": "application/json", "x-operator": "1" },
       body: JSON.stringify({
         id: "md2",
         resource: "purchase_orders",
@@ -92,6 +96,72 @@ describe("metadata shared definitions, tenant-scoped values", () => {
     ).json()) as any;
     expect(listB.data).toHaveLength(2);
     expect((await definitions.get("md2"))?.name).toBe("grade");
+  });
+
+  it("a tenant admin cannot redefine the shared shape", async () => {
+    const { api, as, definitions } = setup();
+    // authorize passes (tenant admin) but authorizeDefinitions does
+    // not: every definition write verb denies, and nothing changes.
+    for (const [method, path, body] of [
+      ["POST", "/metadata/definitions", { ...warranty, id: "mdX", name: "grade" }],
+      ["PUT", "/metadata/definitions/md1", { ...warranty, type: "text" }],
+      ["DELETE", "/metadata/definitions/md1", undefined],
+    ] as const) {
+      const res = await api.request(path, {
+        method,
+        ...as("tenant-a"),
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      expect(res.status).toBe(403);
+    }
+    expect((await definitions.get("md1"))?.type).toBe("number");
+    expect(await definitions.get("mdX")).toBeUndefined();
+    // The same tenant admin still reads definitions and writes values.
+    expect((await api.request("/metadata/definitions", as("tenant-a"))).status).toBe(200);
+    expect(
+      (
+        await api.request("/metadata/purchase_orders/9", {
+          method: "PUT",
+          ...as("tenant-a"),
+          body: JSON.stringify({ values: { warrantyMonths: 6 } }),
+        })
+      ).status
+    ).toBe(200);
+    // The operator hook alone suffices — it need not pass authorize
+    // or resolve a tenant.
+    const operator = await api.request("/metadata/definitions/md1", {
+      method: "PUT",
+      headers: { "content-type": "application/json", "x-operator": "1" },
+      body: JSON.stringify({ ...warranty, label: "Warranty (operator)" }),
+    });
+    expect(operator.status).toBe(200);
+    expect((await definitions.get("md1"))?.label).toBe("Warranty (operator)");
+
+    // Distinct, not layered: an operator who fails the tenant hook
+    // (and resolves no tenant) still manages definitions, while
+    // tenant-facing routes stay denied for them.
+    const operatorOnly = createApp({
+      adapter: {} as any,
+      getContext: () => ({}),
+      plugins: [
+        createMetadataPlugin({
+          authorize: async () => false,
+          authorizeDefinitions: async () => true,
+          definitions: createMemoryMetadataDefinitionStore([{ ...warranty }]),
+          values: {
+            purchase_orders: createMemoryMetadataValueStore("purchase_orders"),
+          },
+        }),
+      ],
+    } as any).defineApi({});
+    expect(
+      (
+        await operatorOnly.request("/metadata/definitions/md1", {
+          method: "DELETE",
+        })
+      ).status
+    ).toBe(200);
+    expect((await operatorOnly.request("/metadata/definitions")).status).toBe(403);
   });
 
   it("values are tenant-scoped: B's row is invisible and undeletable by A", async () => {
