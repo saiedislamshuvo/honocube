@@ -1,7 +1,7 @@
 {
   "name": "@honocube/media",
   "version": "0.1.0",
-  "description": "Media asset metadata and bulk ZIP ingest for HonoCube \u2014 port-first.",
+  "description": "Media asset metadata and bulk ZIP ingest for HonoCube — port-first.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",

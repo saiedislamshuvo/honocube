@@ -1,7 +1,7 @@
 {
   "name": "@honocube/currency",
   "version": "0.1.0",
-  "description": "Multi-currency catalog and FX conversion for HonoCube \u2014 port-first, honest rates.",
+  "description": "Multi-currency catalog and FX conversion for HonoCube — port-first, honest rates.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",

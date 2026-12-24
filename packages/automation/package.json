@@ -1,7 +1,7 @@
 {
   "name": "@honocube/automation",
   "version": "0.1.0",
-  "description": "Low-code workflow automation for HonoCube \u2014 port-first, opt-in.",
+  "description": "Low-code workflow automation for HonoCube — port-first, opt-in.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",

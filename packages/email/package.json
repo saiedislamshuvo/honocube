@@ -1,7 +1,7 @@
 {
   "name": "@honocube/email",
   "version": "0.1.0",
-  "description": "Transactional email templates and rendering for HonoCube \u2014 port-first.",
+  "description": "Transactional email templates and rendering for HonoCube — port-first.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
