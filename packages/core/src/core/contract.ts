@@ -1,6 +1,7 @@
 import type {
   Collection,
   CollectionPermissions,
+  PermissionPresentation,
   ResourceMethod,
 } from "../types/collection.js";
 
@@ -73,10 +74,11 @@ export function hasMethod(
 }
 
 /**
- * Whether the UI may offer this method: mounted on the backend AND, when
- * a permissions config is present, explicitly granted. A present
- * permissions config default-hides everything it does not grant; with no
- * config, mounted methods are offered and the server authorizes.
+ * Whether the method is granted to this actor: mounted on the backend
+ * AND, when a permissions config is present, explicitly granted. A
+ * present permissions config default-denies everything it does not
+ * grant; with no config, mounted methods are offered and the server
+ * authorizes. Presentation (hide/disable/show) is `methodPresentation`.
  */
 export function canUseMethod(
   collection: Pick<Collection<any>, "methods" | "permissions">,
@@ -86,6 +88,67 @@ export function canUseMethod(
   const permissions: CollectionPermissions | undefined = collection.permissions;
   if (permissions === undefined) return true;
   return permissions[method] === true;
+}
+
+/**
+ * How a method's control is presented. Granted methods show; unmounted
+ * opt-in methods always hide (no dead controls, whatever the config);
+ * denied methods follow the collection's `permissionPresentation`
+ * (per-method entry wins), then the app-level `fallback`, then the
+ * default: hide. `show` on a denied method renders it enabled and the
+ * server's 403 is the answer — presentation never grants anything.
+ */
+export function methodPresentation(
+  collection: Pick<Collection<any>, "methods" | "permissions" | "permissionPresentation">,
+  method: ResourceMethod,
+  fallback?: PermissionPresentation
+): PermissionPresentation {
+  if (!hasMethod(collection, method)) return "hide";
+  if (canUseMethod(collection, method)) return "show";
+  const configured = collection.permissionPresentation;
+  if (typeof configured === "string") return configured;
+  return configured?.[method] ?? fallback ?? "hide";
+}
+
+/**
+ * Binding-layer guard: an operation the backend did not mount is a
+ * programming error, not a request to send. Throws with the fix named
+ * (declare the opt-in in both the resource and the frontend mirror).
+ */
+export function assertMethodMounted(
+  collection: Pick<Collection<any>, "name" | "methods">,
+  method: ResourceMethod
+): void {
+  if (!hasMethod(collection, method)) {
+    throw new Error(
+      `Collection '${collection.name}' does not expose the '${method}' method. ` +
+        `It is opt-in: add it to the backend resource 'methods' and mirror it ` +
+        `in the frontend collection 'methods' before offering it.`
+    );
+  }
+}
+
+/** Whether a record is soft-deleted (its trash stamp is set). */
+export function recordIsTrashed(
+  collection: Pick<Collection<any>, "softDelete">,
+  record: Record<string, any> | null | undefined
+): boolean {
+  if (!collection.softDelete || !record) return false;
+  const stamp = record[collection.softDelete];
+  return stamp !== null && stamp !== undefined && stamp !== "";
+}
+
+/**
+ * Whether list search can work: the backend only searches when the
+ * resource configures `search.fields`; a `q` against a resource
+ * without it is silently ignored server-side, so a derived
+ * `search: false` hides the control instead of faking it. An
+ * undeclared mirror (hand-written config) keeps the caller's choice.
+ */
+export function searchEnabled(
+  collection: Pick<Collection<any>, "search">
+): boolean {
+  return collection.search !== false;
 }
 
 function fieldConfigOf(raw: unknown): Record<string, any> | undefined {

@@ -160,3 +160,111 @@ describe("frontend/backend contract", () => {
     expect(overridden.metadata).toBe(false);
   });
 });
+
+describe("permissions data layer: grants derivation + presentation", () => {
+  const resource = {
+    name: "orders",
+    table: {
+      id: { dataType: "number", primary: true },
+      title: { dataType: "string" },
+      secret: { dataType: "string" },
+      cost: { dataType: "number" },
+      deletedAt: { dataType: "date" },
+    },
+    methods: ["list", "detail", "create", "update", "delete", "restore", "aggregate"],
+    softDelete: "deletedAt",
+    search: { fields: ["title"] },
+    filter: { allow: ["title"] },
+    aggregate: { defaultMetrics: ["count", "sum:cost"] },
+    defaultSort: { field: "title", direction: "asc" },
+    pagination: { defaultLimit: 50, maxLimit: 200 },
+    hidden: ["secret"],
+    fields: {
+      cost: { read: ["admin"], write: false },
+    },
+    roles: { list: ["staff", "admin"], detail: ["staff", "admin"], create: ["admin"] },
+    permissions: { update: "orders:update", delete: "orders:delete" },
+    // restore/aggregate have no covering policy: fail-closed server-side.
+  };
+
+  it("derives grants mirroring server gates; uncovered methods denied", async () => {
+    const { derivePermissionsFromResource } = await import("../src/index.js");
+    const staff = derivePermissionsFromResource(resource, {
+      roles: ["staff"],
+      permissions: ["orders:update"],
+    });
+    expect(staff).toEqual({
+      list: true, detail: true, create: false, update: true,
+      delete: false, restore: false, aggregate: false,
+    });
+    const admin = derivePermissionsFromResource(resource, {
+      roles: ["admin"],
+      permissions: { "orders:update": true, "orders:delete": true },
+    });
+    expect(admin.create).toBe(true);
+    expect(admin.delete).toBe(true);
+    expect(admin.restore).toBe(false);
+  });
+
+  it("public resource grants; authorize unknown derives denied", async () => {
+    const { derivePermissionsFromResource } = await import("../src/index.js");
+    expect(
+      derivePermissionsFromResource({ name: "x", public: true }, {})
+    ).toEqual({ list: true, detail: true, create: true, update: true, delete: true });
+    const gated = { name: "x", authorize: () => true };
+    expect(derivePermissionsFromResource(gated, { roles: ["admin"] }).list).toBe(false);
+    expect(
+      derivePermissionsFromResource(gated, { authorize: (m) => m === "list" }).list
+    ).toBe(true);
+  });
+
+  it("defineCollection({resource, actor}) derives permissions/search/filter/softDelete; explicit wins", async () => {
+    const { methodPresentation, recordIsTrashed, searchEnabled } = await import("../src/index.js");
+    const col = defineCollection({
+      resource,
+      actor: { roles: ["staff"], permissions: ["orders:update"] },
+    } as any);
+    expect(canUseMethod(col, "list")).toBe(true);
+    expect(canUseMethod(col, "create")).toBe(false);
+    expect(methodPresentation(col, "create")).toBe("hide");
+    expect(methodPresentation(col, "create", "disable")).toBe("disable");
+    expect(methodPresentation(col, "batch-delete", "show")).toBe("hide");
+    expect(col.search).toEqual({ fields: ["title"] });
+    expect(searchEnabled(col)).toBe(true);
+    expect(col.filter).toEqual({ allow: ["title"] });
+    expect(col.softDelete).toBe("deletedAt");
+    expect(col.aggregate).toEqual({ metrics: ["count", "sum:cost"] });
+    expect(col.pagination).toEqual({ type: undefined, defaultLimit: 50, maxLimit: 200 });
+    expect(col.table?.sort).toBe("title");
+    expect(recordIsTrashed(col, { deletedAt: "2026-01-01" })).toBe(true);
+    expect(recordIsTrashed(col, { deletedAt: null })).toBe(false);
+    // Field rules: hidden + FLAC-denied fields do not render for staff.
+    expect(col.getField("secret")?.visible).toBe(false);
+    expect(col.getField("cost")?.visible).toBe(false);
+    const asAdmin = defineCollection({
+      resource,
+      actor: { roles: ["admin"] },
+    } as any);
+    expect(asAdmin.getField("cost")?.visible).not.toBe(false);
+    expect(asAdmin.getField("cost")?.readOnly).toBe(true);
+
+    const overridden = defineCollection({
+      resource,
+      actor: { roles: ["staff"] },
+      permissions: { list: true, create: true },
+      permissionPresentation: { delete: "disable" },
+      search: false,
+    } as any);
+    expect(canUseMethod(overridden, "create")).toBe(true);
+    expect(methodPresentation(overridden, "delete")).toBe("disable");
+    expect(methodPresentation(overridden, "update")).toBe("hide");
+    expect(searchEnabled(overridden)).toBe(false);
+  });
+
+  it("no search config on the resource derives search:false", () => {
+    const col = defineCollection({
+      resource: { name: "plain", table: { id: { dataType: "number" } }, public: true },
+    } as any);
+    expect(col.search).toBe(false);
+  });
+});

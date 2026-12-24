@@ -1,4 +1,4 @@
-import type { Collection } from "./collection.js";
+import type { Collection, PermissionPresentation } from "./collection.js";
 import type { HonoCubeTheme } from "../theme/theme-contract.js";
 
 export type AuthType = "bearer" | "cookie" | "custom";
@@ -72,6 +72,12 @@ export interface AppConfig {
   tenant?: TenantConfig;
   theme?: ThemeConfig | HonoCubeTheme;
   idempotency?: IdempotencyConfig;
+  /**
+   * App-wide permission presentation default for denied methods.
+   * `hide` unless set; a collection's own `permissionPresentation`
+   * wins over this.
+   */
+  permissions?: { presentation?: PermissionPresentation };
   navigation?: NavigationGroup[];
   collections?: Collection<any>[];
   extraCollections?: Collection<any>[];

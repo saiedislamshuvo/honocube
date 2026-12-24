@@ -42,6 +42,7 @@ export {
   fromResource,
   fromDrizzleTable,
   deriveContractFromResource,
+  derivePermissionsFromResource,
   deriveFieldsFromResource,
   deriveFieldsFromDrizzleTable,
   deriveFieldsFromZod,
@@ -62,6 +63,10 @@ export {
   collectionEndpoint,
   hasMethod,
   canUseMethod,
+  methodPresentation,
+  assertMethodMounted,
+  recordIsTrashed,
+  searchEnabled,
   systemFieldsOf,
   writePayload,
 } from "./core/contract.js";
@@ -306,6 +311,12 @@ export type {
   CollectionIdentifier,
   ResourceMethod,
   CollectionPermissions,
+  PermissionPresentation,
+  PermissionActor,
+  CollectionSearchConfig,
+  CollectionFilterConfig,
+  CollectionAggregateConfig,
+  CollectionPaginationConfig,
 } from "./types/collection.js";
 
 export type {

@@ -1,4 +1,10 @@
 import type { BaseFieldType, FieldConfig } from "../types/fields.js";
+import type {
+  CollectionPermissions,
+  PermissionActor,
+  ResourceMethod,
+} from "../types/collection.js";
+import { DEFAULT_METHODS, OPT_IN_METHODS } from "./contract.js";
 import { toHumanLabel } from "../utils/format.js";
 
 /**
@@ -469,7 +475,8 @@ export function unwrapResourceConfig(rawResource: any): any {
  */
 export function deriveFieldsFromResource(
   rawResource: any,
-  overrides?: Record<string, Partial<FieldConfig<any>>>
+  overrides?: Record<string, Partial<FieldConfig<any>>>,
+  actor?: PermissionActor
 ): Record<string, FieldConfig<any>> {
   const resource = unwrapResourceConfig(rawResource);
   const result: Record<string, any> = {};
@@ -499,7 +506,56 @@ export function deriveFieldsFromResource(
     }
   }
 
-  // 3. Apply manual UI overrides
+  // 3. Computed / virtual fields are server-resolved, display-only.
+  for (const source of [resource?.computed, resource?.virtualFields]) {
+    if (!source || typeof source !== "object") continue;
+    for (const key of Object.keys(source)) {
+      if (!result[key]) {
+        result[key] = {
+          type: "computed",
+          label: toHumanLabel(key),
+          readOnly: true,
+          compute: () => undefined,
+        };
+      } else {
+        result[key] = { ...result[key], readOnly: true };
+      }
+    }
+  }
+
+  // 4. Field-level access rules (backend `fields` + `hidden`): a field
+  // the server strips must not render as an editable input. Rules that
+  // need no actor (hidden, read/write `false`) always apply; role /
+  // permission / predicate rules apply when an actor is supplied, and
+  // an unevaluable predicate derives as denied (default-hide) — the
+  // frontend override below can still re-show a field deliberately.
+  const hidden = new Set<string>(
+    Array.isArray(resource?.hidden) ? resource.hidden.map(String) : []
+  );
+  const fieldRules =
+    resource?.fields && typeof resource.fields === "object" ? resource.fields : {};
+  for (const [key, field] of Object.entries(result)) {
+    const rule = fieldRules[key];
+    if (hidden.has(key) || rule?.read === false) {
+      result[key] = { ...field, visible: false, readOnly: true };
+      continue;
+    }
+    if (rule?.write === false) {
+      result[key] = { ...field, readOnly: true };
+    }
+    if (!actor || !rule) continue;
+    if (rule.read !== undefined && rule.read !== true &&
+        !fieldRuleGranted(rule.read, actor, "detail")) {
+      result[key] = { ...result[key], visible: false, readOnly: true };
+      continue;
+    }
+    if (rule.write !== undefined && rule.write !== true &&
+        !fieldRuleGranted(rule.write, actor, "update")) {
+      result[key] = { ...result[key], readOnly: true };
+    }
+  }
+
+  // 5. Apply manual UI overrides
   if (overrides && typeof overrides === "object") {
     for (const [k, userOverride] of Object.entries(overrides)) {
       if (userOverride && typeof userOverride === "object") {
@@ -515,6 +571,101 @@ export function deriveFieldsFromResource(
   return result;
 }
 
+function actorHasPermission(
+  actor: PermissionActor | undefined,
+  permission: string,
+  method: ResourceMethod
+): boolean {
+  if (!actor) return false;
+  if (typeof actor.can === "function") {
+    try {
+      return Boolean(actor.can(permission, method));
+    } catch {
+      return false;
+    }
+  }
+  if (Array.isArray(actor.permissions)) return actor.permissions.includes(permission);
+  if (actor.permissions && typeof actor.permissions === "object") {
+    return actor.permissions[permission] === true;
+  }
+  return false;
+}
+
+function fieldRuleGranted(
+  rule: unknown,
+  actor: PermissionActor,
+  method: ResourceMethod
+): boolean {
+  if (rule === true) return true;
+  if (rule === false) return false;
+  if (Array.isArray(rule)) {
+    return rule.some((role) => (actor.roles ?? []).includes(String(role)));
+  }
+  if (typeof rule === "string") return actorHasPermission(actor, rule, method);
+  // Predicate rules run server-side against the record; the frontend
+  // cannot evaluate them, so they derive as denied (default-hide).
+  return false;
+}
+
+/**
+ * Derives the frontend permission mirror from a backend resource
+ * definition plus the host-known actor — the grants data layer. The
+ * evaluation mirrors the server's access check exactly: every gate
+ * present must pass (`roles` array or per-method map, the per-method
+ * `permissions` name, and `authorize`), a method with no covering
+ * policy is denied unless the resource is `public: true`, and an
+ * `authorize` gate the host does not answer for (`actor.authorize`)
+ * derives as denied. Unknown is never granted; the result feeds
+ * `permissions` config whose denied presentation defaults to hide.
+ * Presentation only — the server authorizes every request.
+ */
+export function derivePermissionsFromResource(
+  rawResource: any,
+  actor?: PermissionActor
+): CollectionPermissions {
+  const resource = unwrapResourceConfig(rawResource) ?? {};
+  const mounted = new Set<string>(
+    Array.isArray(resource.methods) ? resource.methods : DEFAULT_METHODS
+  );
+  const permissions: CollectionPermissions = {};
+  for (const method of [...DEFAULT_METHODS, ...OPT_IN_METHODS]) {
+    if (!mounted.has(method)) continue;
+    const rolesGate: string[] | undefined = Array.isArray(resource.roles)
+      ? resource.roles
+      : resource.roles && typeof resource.roles === "object"
+        ? resource.roles[method]
+        : undefined;
+    const permissionGate: string | undefined = resource.permissions?.[method];
+    const covered =
+      resource.public === true ||
+      typeof resource.authorize === "function" ||
+      Boolean(permissionGate) ||
+      Array.isArray(resource.roles) ||
+      Boolean(rolesGate);
+    if (!covered) {
+      permissions[method] = false;
+      continue;
+    }
+    let granted = true;
+    if (rolesGate) {
+      granted = rolesGate.some((role: string) =>
+        (actor?.roles ?? []).includes(role)
+      );
+    }
+    if (granted && permissionGate) {
+      granted = actorHasPermission(actor, permissionGate, method);
+    }
+    if (granted && typeof resource.authorize === "function") {
+      granted =
+        typeof actor?.authorize === "function"
+          ? Boolean(actor.authorize(method))
+          : false;
+    }
+    permissions[method] = granted;
+  }
+  return permissions;
+}
+
 export interface DerivedCollectionDefinition<
   TFields extends Record<string, FieldConfig<any>> = Record<string, FieldConfig<any>>
 > {
@@ -528,6 +679,13 @@ export interface DerivedCollectionDefinition<
   systemFields?: string[];
   tenantField?: string;
   versionControl?: any;
+  search?: false | { fields?: string[] };
+  filter?: { allow?: string[] };
+  softDelete?: string;
+  aggregate?: { metrics?: string[] };
+  pagination?: { type?: "offset" | "cursor" | "both"; defaultLimit?: number; maxLimit?: number };
+  defaultSort?: string;
+  permissions?: CollectionPermissions;
 }
 
 /**
@@ -547,6 +705,12 @@ export function deriveContractFromResource(rawResource: any): {
   systemFields: string[];
   tenantField?: string;
   versionControl?: any;
+  search: false | { fields?: string[] };
+  filter?: { allow?: string[] };
+  softDelete?: string;
+  aggregate?: { metrics?: string[] };
+  pagination?: { type?: "offset" | "cursor" | "both"; defaultLimit?: number; maxLimit?: number };
+  defaultSort?: string;
 } {
   const resource = unwrapResourceConfig(rawResource) ?? {};
   const systemFields = new Set<string>();
@@ -576,6 +740,9 @@ export function deriveContractFromResource(rawResource: any): {
   if (resource.workflow) {
     systemFields.add(resource.workflow.field || "status");
   }
+  const defaultSort = Array.isArray(resource.defaultSort)
+    ? resource.defaultSort[0]
+    : resource.defaultSort;
   return {
     methods: Array.isArray(resource.methods) ? [...resource.methods] : undefined,
     metadata: resource.metadata === true ? true : undefined,
@@ -583,6 +750,39 @@ export function deriveContractFromResource(rawResource: any): {
     systemFields: [...systemFields],
     tenantField,
     versionControl: resource.versionControl,
+    // Search exists only when the resource configures it; deriving
+    // `false` hides a control whose `q` the server would ignore.
+    search:
+      resource.search && Array.isArray(resource.search.fields)
+        ? { fields: [...resource.search.fields] }
+        : false,
+    filter:
+      resource.filter && Array.isArray(resource.filter.allow)
+        ? { allow: [...resource.filter.allow] }
+        : undefined,
+    softDelete:
+      typeof resource.softDelete === "string" ? resource.softDelete : undefined,
+    aggregate:
+      resource.aggregate && typeof resource.aggregate === "object"
+        ? {
+            metrics: Array.isArray(resource.aggregate.defaultMetrics)
+              ? [...resource.aggregate.defaultMetrics]
+              : undefined,
+          }
+        : undefined,
+    pagination:
+      resource.pagination && typeof resource.pagination === "object"
+        ? {
+            type: resource.pagination.type,
+            defaultLimit: resource.pagination.defaultLimit,
+            maxLimit: resource.pagination.maxLimit,
+          }
+        : undefined,
+    defaultSort: defaultSort?.field
+      ? defaultSort.direction === "desc"
+        ? `-${defaultSort.field}`
+        : String(defaultSort.field)
+      : undefined,
   };
 }
 
@@ -593,7 +793,8 @@ export function fromResource<
   TFields extends Record<string, FieldConfig<any>> = Record<string, FieldConfig<any>>
 >(
   rawResource: any,
-  overrides?: Record<string, Partial<FieldConfig<any>>>
+  overrides?: Record<string, Partial<FieldConfig<any>>>,
+  actor?: PermissionActor
 ): DerivedCollectionDefinition<TFields> {
   if (!rawResource || typeof rawResource !== "object") {
     throw new Error("fromResource: Resource object is required.");
@@ -603,7 +804,7 @@ export function fromResource<
   const name = resource.name || getDrizzleTableName(resource.table) || "resource";
   const endpoint = `/api/${name}`;
   const label = toHumanLabel(name);
-  const fields = deriveFieldsFromResource(resource, overrides) as TFields;
+  const fields = deriveFieldsFromResource(resource, overrides, actor) as TFields;
   const contract = deriveContractFromResource(resource);
 
   return {
@@ -612,7 +813,10 @@ export function fromResource<
     label,
     fields,
     ...contract,
-  };
+    ...(actor
+      ? { permissions: derivePermissionsFromResource(resource, actor) }
+      : {}),
+  } as DerivedCollectionDefinition<TFields>;
 }
 
 /**
