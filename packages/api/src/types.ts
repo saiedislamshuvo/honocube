@@ -614,7 +614,7 @@ export type ResourceSchema<TSelect = any, TInsert = any> = {
       };
       output: {
         success: true;
-        data: TSelect[];
+        data: Array<TSelect & { allowedActions?: string[] }>;
         meta: PaginationMeta;
       };
       outputFormat: "json";
@@ -643,7 +643,7 @@ export type ResourceSchema<TSelect = any, TInsert = any> = {
       };
       output: {
         success: true;
-        data: TSelect;
+        data: TSelect & { allowedActions?: string[] };
       };
       outputFormat: "json";
       status: 200;

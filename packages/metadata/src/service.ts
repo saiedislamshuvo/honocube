@@ -62,6 +62,12 @@ export interface MetadataService {
     resource: string,
     recordId: string | number
   ): Promise<{ values: MetadataValues; record?: MetadataRecord }>;
+  /** Effective values for many records at once (list pages), by id. */
+  getValuesMany(
+    scope: PluginTenantScope,
+    resource: string,
+    recordIds: Array<string | number>
+  ): Promise<Record<string, MetadataValues>>;
   /** Replace a record's values (validated as a whole). */
   setValues(
     scope: PluginTenantScope,
@@ -216,6 +222,26 @@ export function createMetadataService(options: MetadataServiceOptions): Metadata
         values: effectiveMetadataValues(defs, visible?.values ?? {}),
         record: visible,
       };
+    },
+
+    async getValuesMany(scope, resource, recordIds) {
+      const store = requireValueStore(resource);
+      const defs = await listDefinitions(resource);
+      const ids = [...new Set(recordIds.map(String))];
+      const entries = await Promise.all(
+        ids.map(async (id) => {
+          const record = await store.get(scope, id);
+          const visible =
+            record && tenantScopeMatches(scope, record.tenantId)
+              ? record
+              : undefined;
+          return [
+            id,
+            effectiveMetadataValues(defs, visible?.values ?? {}),
+          ] as const;
+        })
+      );
+      return Object.fromEntries(entries);
     },
 
     async setValues(scope, resource, recordId, values) {

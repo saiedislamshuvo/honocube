@@ -506,6 +506,38 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         }
       });
 
+      // Bulk values for list pages: GET /metadata/:resource?recordIds=1,2
+      // (bounded; one request per page, never one per row).
+      api.get("/metadata/:resource", async (c: any) => {
+        await seeded;
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const raw = c.req.query("recordIds") ?? "";
+        const recordIds = raw.split(",").map((v: string) => v.trim()).filter(Boolean);
+        if (recordIds.length === 0) {
+          return c.json(
+            { error: "recordIds query parameter is required", code: "METADATA_RECORD_IDS_REQUIRED" },
+            400
+          );
+        }
+        if (recordIds.length > 100) {
+          return c.json(
+            { error: "recordIds is limited to 100 records per request", code: "METADATA_RECORD_IDS_TOO_MANY" },
+            400
+          );
+        }
+        try {
+          const values = await service.getValuesMany(
+            tenant.scope,
+            c.req.param("resource"),
+            recordIds
+          );
+          return c.json({ data: values, total: Object.keys(values).length });
+        } catch (error: any) {
+          return errorResponse(c, error);
+        }
+      });
+
       // Values: /metadata/:resource/:recordId — only for resources
       // with a registered value store (404 otherwise, no leak of
       // which resources exist beyond the caller's authorization).

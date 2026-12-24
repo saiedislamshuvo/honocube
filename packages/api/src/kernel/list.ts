@@ -11,6 +11,7 @@ import { deniedReadFields } from "../policy/access/field.js";
 import { resolveTrashedAccess } from "./trashed.js";
 import { fromBase64Url, toBase64Url } from "./cursor.js";
 import { coerceForColumn } from "./column-values.js";
+import { allowedWorkflowActions } from "../policy/workflow.js";
 
 /**
  * Dependencies for the list operation. These are the closures the factory
@@ -101,8 +102,19 @@ export async function listResources(deps: ListDeps, c: any) {
   }
 
   // Trashed reads bypass the response cache: permission to see trash can
-  // be revoked while a cached trash view would still be fresh.
-  const cacheKey = trashedOnly ? null : await getCacheKey(c, "list", undefined, appContext, tenancy.tenantVal, tenancy.isBypassed);
+  // be revoked while a cached trash view would still be fresh. So do
+  // workflow lists: each row carries caller-specific allowedActions
+  // (roles/permissions/guards), which a shared cache must not replay
+  // to another caller.
+  const attachAllowedActions = Boolean(
+    config.workflow &&
+    Array.isArray(config.methods) &&
+    config.methods.includes("transition")
+  );
+  const cacheKey =
+    trashedOnly || attachAllowedActions
+      ? null
+      : await getCacheKey(c, "list", undefined, appContext, tenancy.tenantVal, tenancy.isBypassed);
   if (cacheKey) {
     const cached = await globalConfig!.cache!.get(cacheKey);
     if (cached) return c.json(cached);
@@ -509,11 +521,26 @@ export async function listResources(deps: ListDeps, c: any) {
       : {})
   };
 
+  const projected = await finalize(resultRows, appContext, config, c, "list", tenancy, { deniedFields });
+  if (attachAllowedActions && Array.isArray(projected)) {
+    // Server-computed workflow actions per row, same evaluation as
+    // detail — list UIs render transition controls from server truth
+    // instead of duplicating the machine (or guessing from state).
+    await Promise.all(
+      projected.map(async (row: any, index: number) => {
+        if (row && typeof row === "object") {
+          row.allowedActions = await allowedWorkflowActions(
+            globalConfig, config, resultRows[index], appContext
+          );
+        }
+      })
+    );
+  }
   const response = {
     success: true,
     // One projection batch for the page: record-independent FLAC and
     // config hoists are shared, reusing the denied set computed above.
-    data: await finalize(resultRows, appContext, config, c, "list", tenancy, { deniedFields }),
+    data: projected,
     meta
   };
 
