@@ -11,7 +11,7 @@ import type {
   PluginContext,
   OutboxRecord,
   WebhookEndpoint,
-  WebhookDeliveryRecord,
+  Jobs,
   OutboundUrlOptions,
   PluginAuthorizeContext,
   PluginTenancyOptions,
@@ -27,13 +27,13 @@ import {
   assertStoreChoice,
 } from "@honocube/contracts";
 import {
-  isWebhookEventMatch,
   generateWebhookSecret,
   assertOutboundUrl,
   validateOutboundUrl,
   OutboundUrlError,
 } from "@honocube/contracts";
-import { dispatchSingleWebhook, toWebhookEndpointConfig, calculateRetryBackoff } from "./pipeline.js";
+import { dispatchSingleWebhook } from "./pipeline.js";
+import { deliverWebhookRecord, enqueueWebhookDelivery } from "./jobs.js";
 import type { OutboxStore, DeliveryStore, WebhookEndpointStore } from "./store.js";
 
 export interface WebhookPluginOptions {
@@ -70,7 +70,24 @@ export interface WebhookPluginOptions {
   outbound?: OutboundUrlOptions;
   maxAttempts?: number;
   retryBackoffMs?: number;
-  /** "async" schedules delivery after the current task; "sync" awaits it. */
+  /**
+   * Opt-in background delivery: when a jobs client is configured,
+   * `afterCommit` enqueues one `webhooks.deliver` job per outbox
+   * record instead of delivering inline, and the queue owns
+   * retry/backoff/dead-lettering (`maxAttempts`/`retryBackoffMs` map
+   * onto the job retry policy exactly). Register
+   * `createWebhookDeliveryJob(...)` — sharing these stores/config —
+   * in the jobs registry/runner, and match tenancy on both sides.
+   * When absent, behaviour is unchanged: inline delivery per `mode`
+   * plus the outbox poll for retries. The `/webhooks/test` ping stays
+   * inline either way. See `./jobs.js`.
+   */
+  jobs?: Jobs;
+  /**
+   * "async" schedules delivery after the current task; "sync" awaits
+   * it. With `jobs` configured this governs awaiting the *enqueue*,
+   * not the delivery.
+   */
   mode?: "async" | "sync";
   /** Declared deployment shape (P0.6); app-level runtime via PluginContext takes precedence. */
   runtime?: RuntimeKind;
@@ -135,48 +152,49 @@ export function createWebhookPlugin(options: WebhookPluginOptions): Plugin {
   const fetchFn = options.fetchFn ?? globalThis.fetch;
   const maxAttempts = options.maxAttempts ?? 3;
   const retryBackoffMs = options.retryBackoffMs ?? 1000;
+  if (options.jobs !== undefined && typeof options.jobs?.enqueue !== "function") {
+    throw new Error(
+      `createWebhookPlugin: jobs must be a jobs client with enqueue() ` +
+        `(the contracts Jobs interface, e.g. createJobs from "@honocube/jobs"). ` +
+        `Omit it for inline delivery + outbox poll.`
+    );
+  }
 
+  // Inline delivery — the pre-jobs path, unchanged. The shared core
+  // lives in ./jobs.js so the job handler cannot drift from it.
   const deliver = async (record: OutboxRecord): Promise<void> => {
     await endpointRegistration;
-    const scope = scopeForEventTenant(record.tenantId, options.tenancy);
-    // Unstamped record in multi mode delivers to no endpoint (C4).
-    if (!scope) return;
-    const all = await endpointStore.list(scope);
-    const matching = all.filter(
-      (ep) =>
-        ep.enabled !== false &&
-        tenantScopeMatches(scope, ep.tenantId) &&
-        isWebhookEventMatch(ep.events, record.resource, record.event)
-    );
-    if (matching.length === 0) return;
+    await deliverWebhookRecord(record, {
+      endpointStore,
+      deliveryStore,
+      outboxStore,
+      fetchFn,
+      outbound: options.outbound,
+      tenancy: options.tenancy,
+      maxAttempts,
+      retryBackoffMs,
+      attempt: (record.attempts ?? 0) + 1,
+    });
+  };
 
-    let allOk = true;
-    let lastError: string | null = null;
-    const attempt = (record.attempts ?? 0) + 1;
-
-    for (const ep of matching) {
-      const delivery: WebhookDeliveryRecord = await dispatchSingleWebhook(
-        toWebhookEndpointConfig(ep),
-        record,
-        { fetchFn, outbound: options.outbound }
-      );
-      await deliveryStore.record({ ...delivery, tenantId: delivery.tenantId ?? scope.tenantId });
-      if (delivery.error || (delivery.statusCode && (delivery.statusCode < 200 || delivery.statusCode >= 300))) {
-        allOk = false;
-        lastError = delivery.error ?? `HTTP ${delivery.statusCode}`;
-      }
-    }
-
-    if (outboxStore.updateStatus) {
-      await outboxStore.updateStatus(record.id, {
-        status: allOk ? "delivered" : attempt >= maxAttempts ? "failed" : "pending",
-        attempts: attempt,
-        lastError,
-        nextRetryAt:
-          !allOk && attempt < maxAttempts
-            ? new Date(Date.now() + calculateRetryBackoff(attempt, retryBackoffMs)).toISOString()
-            : null,
+  // Jobs path: enqueue instead of delivering. An enqueue failure
+  // cannot be signalled to the caller (the mutation already
+  // committed), so it falls back to inline delivery rather than
+  // losing the event; the failure is logged either way.
+  const enqueueDelivery = async (record: OutboxRecord): Promise<void> => {
+    await endpointRegistration;
+    try {
+      await enqueueWebhookDelivery(options.jobs!, record, {
+        tenancy: options.tenancy,
+        maxAttempts,
+        retryBackoffMs,
       });
+    } catch (err) {
+      console.error(
+        "[@honocube/webhooks] enqueue failed; falling back to inline delivery:",
+        err
+      );
+      await deliver(record);
     }
   };
 
@@ -213,7 +231,7 @@ export function createWebhookPlugin(options: WebhookPluginOptions): Plugin {
     },
 
     async afterCommit(entry: OutboxRecord, c: any) {
-      const run = deliver(entry).catch((err) => {
+      const run = (options.jobs ? enqueueDelivery(entry) : deliver(entry)).catch((err) => {
         // Delivery failures never fail the mutation; they land in the log.
         console.error("[@honocube/webhooks] delivery error:", err);
       });
