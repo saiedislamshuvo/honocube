@@ -92,6 +92,7 @@ describe("webhooks on jobs — opt-in enqueue (Issue 3)", () => {
       maxAttempts: 5,
       retryBackoffMs: 2000,
     });
+    await s.outboxStore.record(record());
 
     await plugin.afterCommit!(record(), undefined as any);
 
@@ -296,13 +297,54 @@ describe("webhooks jobs mode — single delivery path (P1)", () => {
     expect(await s.outboxStore.listDue!()).toHaveLength(0);
   });
 
-  it("jobs mode requires an outboxStore that can claim (updateStatus)", async () => {
+  it("jobs mode requires an outboxStore that can claim atomically (claimPending)", async () => {
     const s = await stores();
     const { jobs } = fakeJobs();
     const bareStore = { record: (e: any) => e } as any;
     expect(() =>
       createWebhookPlugin({ ...s, outboxStore: bareStore, jobs })
-    ).toThrow(/updateStatus/);
+    ).toThrow(/claimPending/);
+    // updateStatus alone is the old unconditional claim — not enough.
+    const unconditional = {
+      record: (e: any) => e,
+      updateStatus: async () => undefined,
+    } as any;
+    expect(() =>
+      createWebhookPlugin({ ...s, outboxStore: unconditional, jobs })
+    ).toThrow(/claimPending/);
+  });
+
+  it("pre-enqueue claim loses to the poll: no enqueue, no resurrection, no attempt rewind", async () => {
+    // Between commit and claim the poll already moved the record:
+    // delivered, failed, or claimed processing with attempts spent.
+    // The stale pending snapshot must not overwrite any of them.
+    for (const moved of [
+      { status: "delivered", attempts: 1 },
+      { status: "failed", attempts: 3 },
+      { status: "processing", attempts: 2 },
+    ] as const) {
+      const s = await stores();
+      await s.outboxStore.record(record({ ...moved }));
+      const { jobs, calls } = fakeJobs();
+      const plugin = createWebhookPlugin({ ...s, jobs, mode: "sync" });
+
+      await plugin.afterCommit!(record(), undefined as any);
+
+      expect(calls).toHaveLength(0);
+      expect(s.outboxStore.entries[0].status).toBe(moved.status);
+      expect(s.outboxStore.entries[0].attempts).toBe(moved.attempts);
+    }
+  });
+
+  it("claimPending is pending-only and leaves attempts untouched", async () => {
+    const s = await stores();
+    await s.outboxStore.record(record({ attempts: 2, nextRetryAt: "2999-01-01T00:00:00.000Z" }));
+    expect(await s.outboxStore.claimPending!("ob_1")).toBe(true);
+    expect(s.outboxStore.entries[0].status).toBe("processing");
+    expect(s.outboxStore.entries[0].attempts).toBe(2);
+    expect(s.outboxStore.entries[0].nextRetryAt).toBeNull();
+    expect(await s.outboxStore.claimPending!("ob_1")).toBe(false);
+    expect(await s.outboxStore.claimPending!("missing")).toBe(false);
   });
 
   it("duplicate queue delivery of the same attempt delivers once; terminal redelivery acks", async () => {
@@ -386,6 +428,57 @@ describe("webhooks jobs mode — single delivery path (P1)", () => {
     // Attempt claim reset so the fresh job's attempt 1 can claim it.
     expect(s.outboxStore.entries.find((e) => e.id === "stuck")!.attempts).toBe(0);
     expect(s.outboxStore.entries.find((e) => e.id === "fresh")!.attempts).toBe(1);
+  });
+
+  it("recovery reset loses races: newer queue claim or terminal state skips re-enqueue", async () => {
+    const now = Date.now();
+    const stuckAt = new Date(now - 60 * 60 * 1000).toISOString();
+    for (const moved of [
+      { status: "processing", attempts: 3 }, // queue retry claimed attempt 3
+      { status: "delivered", attempts: 2 }, // delivered after the read
+      { status: "processing", attempts: 0 }, // another recovery reset it
+    ] as const) {
+      const s = await stores();
+      await s.outboxStore.record(record({
+        id: "stuck", status: "processing", attempts: 2,
+        createdAt: stuckAt, updatedAt: stuckAt,
+      }));
+      // Read returns the stuck snapshot; the record then moves
+      // before recovery's reset lands.
+      const racingStore = {
+        ...s.outboxStore,
+        listByStatus: async (status: any, limit?: number) => {
+          const rows = (await s.outboxStore.listByStatus!(status, limit)).map(
+            (r) => ({ ...r })
+          );
+          Object.assign(s.outboxStore.entries[0], moved);
+          return rows;
+        },
+      };
+      const { jobs, calls } = fakeJobs();
+
+      const recovered = await recoverStuckWebhookDeliveries({
+        jobs, outboxStore: racingStore as any, now: () => now,
+      });
+
+      expect(recovered).toEqual([]);
+      expect(calls).toHaveLength(0);
+      expect(s.outboxStore.entries[0].status).toBe(moved.status);
+      expect(s.outboxStore.entries[0].attempts).toBe(moved.attempts);
+    }
+  });
+
+  it("recovery requires a conditional resetClaim, not updateStatus", async () => {
+    const { jobs } = fakeJobs();
+    await expect(
+      recoverStuckWebhookDeliveries({
+        jobs,
+        outboxStore: {
+          listByStatus: async () => [],
+          updateStatus: async () => undefined,
+        } as any,
+      })
+    ).rejects.toThrow(/resetClaim/);
   });
 
   it("ambiguous enqueue (landed, then threw) delivers exactly once via the handler", async () => {

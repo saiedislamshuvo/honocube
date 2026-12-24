@@ -195,6 +195,34 @@ for (const dialect of ["sqlite", "postgresql", "d1"] as const) {
       expect(await outbox.claim!("ob2", 2)).toBe(false);
       expect((await outbox.get!("ob2"))?.status).toBe("processing");
       expect((await outbox.listByStatus!("processing")).map((e) => e.id)).toEqual(["ob2"]);
+      // Pre-enqueue claim is pending-only: terminal (ob1) and
+      // already-processing (ob2) records claim nothing.
+      expect(await outbox.claimPending!("ob1")).toBe(false);
+      expect(await outbox.claimPending!("ob2")).toBe(false);
+      // Recovery reset is conditional on the exact attempt count
+      // read: a stale expectation loses, the current one resets.
+      expect(await outbox.resetClaim!("ob2", 1)).toBe(false);
+      expect((await outbox.get!("ob2"))?.attempts).toBe(2);
+      expect(await outbox.resetClaim!("ob2", 2)).toBe(true);
+      expect((await outbox.get!("ob2"))?.attempts).toBe(0);
+      expect((await outbox.get!("ob2"))?.status).toBe("processing");
+      // A pending record claims exactly once, attempts untouched.
+      await outbox.record({
+        id: "ob3",
+        resource: "posts",
+        recordId: "3",
+        event: "create",
+        payload: { title: "pending" },
+        tenantId: "tenant-a",
+        status: "pending",
+        attempts: 1,
+        nextRetryAt: "2999-01-01T00:00:00.000Z",
+        createdAt: "2026-12-24T10:02:00.000Z",
+      });
+      expect(await outbox.claimPending!("ob3")).toBe(true);
+      expect(await outbox.claimPending!("ob3")).toBe(false);
+      expect((await outbox.get!("ob3"))?.attempts).toBe(1);
+      expect((await outbox.get!("ob3"))?.nextRetryAt).toBeNull();
       await outbox.clear!(tenantScope("tenant-b"));
       await outbox.clear!(tenantScope("tenant-a"));
       expect(await outbox.listDue!(50)).toHaveLength(0);

@@ -118,6 +118,28 @@ export interface OutboxStore {
    * claims nothing and must not deliver again.
    */
   claim?(id: string, attempt: number): boolean | Promise<boolean>;
+  /**
+   * Atomically claims a record for enqueueing: succeeds only while
+   * the record is still `pending`, moving it to `processing`
+   * (attempts unchanged, retry schedule cleared). This is the
+   * pre-enqueue gate in jobs mode — if the outbox poll already
+   * delivered, failed, or claimed the record between commit and
+   * enqueue, the claim loses and the caller must skip enqueueing
+   * rather than resurrecting a terminal record or rewinding its
+   * attempt counter from a stale snapshot.
+   */
+  claimPending?(id: string): boolean | Promise<boolean>;
+  /**
+   * Atomically resets the attempt claim of a stuck record:
+   * succeeds only while the record is still `processing` with
+   * exactly `expectedAttempts`, resetting attempts to 0 (retry
+   * schedule cleared) so a re-enqueued job's first attempt can
+   * claim it. If a queue retry claimed a newer attempt, the record
+   * reached a terminal state, or another recovery already reset
+   * it since the caller read it, the reset loses and the caller
+   * must skip re-enqueueing.
+   */
+  resetClaim?(id: string, expectedAttempts: number): boolean | Promise<boolean>;
   /** Records in one status, oldest first (stuck-delivery recovery). */
   listByStatus?(
     status: OutboxStatus,

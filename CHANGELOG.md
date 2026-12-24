@@ -84,6 +84,20 @@ cloning the monorepo and using the workspace packages.
   email: transient sender errors retry, permanent 4xx dead-letter).
   Without `jobs`, behaviour is unchanged: webhooks inline + outbox
   poll, email inline / 501 without a sender.
+- **Webhook claim atomicity.** The jobs-mode pre-enqueue claim is
+  now conditional (`OutboxStore.claimPending`: `pending` →
+  `processing` only, attempts untouched) instead of an
+  unconditional `updateStatus` from a stale snapshot, and the
+  enqueue is skipped when the claim loses — a record the outbox
+  poll already delivered/failed/claimed between commit and claim
+  is never resurrected or attempt-rewound. Jobs mode requires
+  `claimPending` at construction (shipped memory/Drizzle stores
+  implement it; custom stores add one conditional update).
+  `recoverStuckWebhookDeliveries` likewise resets attempts only
+  conditionally (`OutboxStore.resetClaim`, exact stuck state), so
+  recovery never re-opens the claim gate on a record a queue retry
+  has since claimed. MySQL remains SQL-generation/simulated for
+  these conditional updates — no live MySQL proof.
 
 ### Metadata (`@honocube/metadata`) — custom-fields folded in
 

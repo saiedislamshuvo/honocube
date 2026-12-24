@@ -159,15 +159,18 @@ export function createWebhookPlugin(options: WebhookPluginOptions): Plugin {
         `Omit it for inline delivery + outbox poll.`
     );
   }
-  if (options.jobs !== undefined && typeof outboxStore.updateStatus !== "function") {
-    // Jobs mode claims the record (pending -> processing) before
-    // enqueueing so the outbox poll can never race the queue. A store
-    // that cannot transition status cannot offer that single
-    // delivery path — fail at construction, not as double delivery.
+  if (options.jobs !== undefined && typeof outboxStore.claimPending !== "function") {
+    // Jobs mode atomically claims the record (pending -> processing
+    // only) before enqueueing so the outbox poll can never race the
+    // queue, and a record the poll already delivered/failed is never
+    // resurrected. An unconditional updateStatus cannot offer that
+    // single delivery path — fail at construction, not as double
+    // delivery. (Custom stores: implement claimPending as one
+    // conditional UPDATE ... WHERE status = 'pending'.)
     throw new Error(
-      `createWebhookPlugin: jobs mode requires an outboxStore with updateStatus() ` +
+      `createWebhookPlugin: jobs mode requires an outboxStore with claimPending() ` +
         `(the shipped memory/Drizzle stores have one) so records can be claimed ` +
-        `for the queue before enqueueing.`
+        `atomically for the queue before enqueueing.`
     );
   }
 
@@ -188,10 +191,14 @@ export function createWebhookPlugin(options: WebhookPluginOptions): Plugin {
     });
   };
 
-  // Jobs path: the queue is the single delivery path. Claim the
-  // record (pending -> processing) BEFORE enqueueing so the outbox
-  // poll (listDue / processOutboxQueue) can never pick a jobs-owned
-  // record and race the queue retry. An enqueue failure is ambiguous
+  // Jobs path: the queue is the single delivery path. Atomically
+  // claim the record (pending -> processing only) BEFORE
+  // enqueueing so the outbox poll (listDue / processOutboxQueue)
+  // can never pick a jobs-owned record and race the queue retry —
+  // and if the poll already won the race between commit and claim
+  // (delivered, failed, or claimed), the claim loses and enqueueing
+  // is skipped instead of resurrecting the record or rewinding its
+  // attempts from this stale snapshot. An enqueue failure is ambiguous
   // — the job may have landed — so there is deliberately no inline
   // fallback (that was a double-delivery path): the record stays
   // `processing` and recoverStuckWebhookDeliveries re-enqueues it
@@ -201,24 +208,21 @@ export function createWebhookPlugin(options: WebhookPluginOptions): Plugin {
     // Unstamped record in multi mode delivers to nobody (C4), exactly
     // as inline; do not claim it into a stuck processing state.
     if (!scopeForEventTenant(record.tenantId, options.tenancy)) return;
+    let claimed: boolean;
     try {
-      await outboxStore.updateStatus!(record.id, {
-        status: "processing",
-        attempts: record.attempts ?? 0,
-        lastError: null,
-        nextRetryAt: null,
-      });
+      claimed = await outboxStore.claimPending!(record.id);
     } catch (err) {
-      // Claim failed: the record is still pending, so the outbox poll
-      // remains its single delivery path. Enqueueing anyway would
-      // race the poll.
+      // Claim errored: do not enqueue — the poll remains the single
+      // delivery path for a still-pending record, and enqueueing
+      // anyway would race it.
       console.error(
         `[@honocube/webhooks] could not claim outbox record ${record.id} for the queue; ` +
-          `leaving it pending for the outbox poll:`,
+          `not enqueueing, leaving it to the outbox poll:`,
         err
       );
       return;
     }
+    if (!claimed) return; // Poll/terminal state won; skip enqueue.
     try {
       await enqueueWebhookDelivery(options.jobs!, record, {
         tenancy: options.tenancy,
