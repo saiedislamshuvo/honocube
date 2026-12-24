@@ -56,8 +56,18 @@ export const prepareRelationChild = async (
   tx?: any
 ): Promise<any> => {
   let out = { ...child };
+  // Hidden relation fields are system-only on write too (projection
+  // discipline): a nested child payload cannot mass-assign a field
+  // the relation never exposes, schema or no schema.
+  const stripHidden = (row: any) => {
+    for (const field of (relConfig.hidden as string[] | undefined) ?? []) {
+      delete row[field];
+    }
+    return row;
+  };
+  stripHidden(out);
   if (relConfig.schema) {
-    out = await validateWith(relConfig.schema, out);
+    out = stripHidden(await validateWith(relConfig.schema, out));
   }
   if (tenancy?.isTenancyActive && !tenancy.isBypassed && tx) {
     const cols = tx.getColumns(relConfig.table) as any;

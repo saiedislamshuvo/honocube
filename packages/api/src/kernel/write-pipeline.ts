@@ -110,6 +110,43 @@ export function createWritePipeline(deps: any) {
     ...((config.relations?.pivots ?? []).map((r: any) => r.name)),
   ];
 
+  /**
+   * Kernel-managed ("system-only") fields: values the kernel itself
+   * stamps or owns, never the client — `hidden` fields (projection
+   * discipline: always stripped, no opt-in), the soft-delete stamp,
+   * the OCC version field, and the configured timestamp fields.
+   * A field is system-only only when the kernel manages it: a plain
+   * `version`/`createdAt` column with no versionControl/timestamps
+   * config stays an ordinary business field. Stripped from the raw
+   * payload before FLAC/validator/hooks and again in resanitize, so
+   * no write surface (create/update/batch/import/sync/transition)
+   * and no hook/validator transform can mass-assign them. The one
+   * exception is the version field on an update payload, which is
+   * the expected-version *input* to OCC — it is checked against the
+   * stored value and overwritten with the next version, never
+   * written as supplied.
+   */
+  const systemFields = (): Set<string> => {
+    const fields = new Set<string>((config.hidden as string[] | undefined) ?? []);
+    if (config.softDelete) fields.add(config.softDelete);
+    if (versionControl) fields.add(versionControl.field);
+    const ts = getTimestampFields();
+    if (ts?.created) fields.add(ts.created);
+    if (ts?.updated) fields.add(ts.updated);
+    return fields;
+  };
+
+  const stripSystemFields = (unit: any, data: any) => {
+    if (!data || typeof data !== "object") return data;
+    for (const field of systemFields()) {
+      if (unit.kind === "update" && versionControl && field === versionControl.field) {
+        continue; // expected-version input; overwritten in prepare step 10
+      }
+      delete data[field];
+    }
+    return data;
+  };
+
   /** Tenancy as this unit sees it (sync-downstream overrides the tenant). */
   const unitTenancy = (ctx: any, unit: any) =>
     unit.tenantOverride !== undefined
@@ -176,11 +213,11 @@ export function createWritePipeline(deps: any) {
     }
     Object.assign(out, trustedValues);
 
-    // System fields are never payload-written on update/delete units.
+    // System fields are never payload-written, on any unit kind.
     if (unit.kind !== "create") {
       if ("id" in out && String(out.id) !== String(unit.id)) delete out.id;
-      if (config.softDelete && config.softDelete in out) delete out[config.softDelete];
     }
+    stripSystemFields(unit, out);
 
     if (unit.kind === "create") {
       // A foreign tenant reintroduced by hook/validator is overwritten
@@ -262,8 +299,13 @@ export function createWritePipeline(deps: any) {
       return unit;
     }
 
-    // 2. FLAC sanitize (per row) + plugin write-validation seam.
-    let data = await sanitizeWritePayload({ ...unit.data }, ctx.appContext, unit.existing, flacWriteHoist(ctx));
+    // 2. System-only fields are stripped first (never client-written,
+    //    with or without a validator), then FLAC sanitize (per row) +
+    //    plugin write-validation seam.
+    let data = await sanitizeWritePayload(
+      stripSystemFields(unit, { ...unit.data }),
+      ctx.appContext, unit.existing, flacWriteHoist(ctx)
+    );
     const validationTenancy = unitTenancy(ctx, unit);
     const tenantField = validationTenancy?.tenantField ?? "tenantId";
     const validationTenantRaw =
@@ -381,7 +423,7 @@ export function createWritePipeline(deps: any) {
     const ts = getTimestampFields();
     if (ts) {
       const now = new Date();
-      if (unit.kind === "create" && ts.created && !(ts.created in validated)) {
+      if (unit.kind === "create" && ts.created) {
         validated[ts.created] = stampForColumn(ctx.adapter.getColumn?.(config.table, ts.created), now);
       }
       if (ts.updated) {

@@ -238,6 +238,18 @@ fields by default. Opt specific fields back into system payloads with
 `includeRestrictedFields: ["salary"]` only when the receiving system
 is trusted with them. `hidden` fields can never be opted back in.
 
+Kernel-managed fields are system-only on write, on every surface
+(create, update, batch, import, restore, nested relations):
+`hidden` fields, the soft-delete stamp, the `versionControl` field
+and the configured timestamp fields are stripped from client
+payloads — with or without a validator, and even if a hook or
+validator transform reintroduces them. The one exception is the
+version field on an update, which is the expected-version OCC
+input: it is checked against the stored value and overwritten with
+the next version, never written as supplied. A `version`/`createdAt`
+column the kernel does not manage (no `versionControl`/`timestamps`
+config) stays an ordinary business field.
+
 ## Plugin tenancy
 
 Plugin packages (webhooks, audit, automation, notifications, email,
