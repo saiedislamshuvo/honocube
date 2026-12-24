@@ -94,7 +94,8 @@ describe("Automation dispatch resource pushdown (perf B)", () => {
         return inner.list(scope, resource);
       },
     };
-    const engine = createAutomationEngine({ ruleStore: ruleStore as any });
+    const { createMemoryAutomationRunStore } = await import("../src/store.js");
+    const engine = createAutomationEngine({ ruleStore: ruleStore as any, runStore: createMemoryAutomationRunStore() });
     const results = await engine.processEvent({
       resource: "tickets", type: "create", data: { id: 1 }, tenantId: "tenant-a",
     } as any);

@@ -19,15 +19,25 @@ npm install @honocube/automation
 
 ```typescript
 import { createAutomationPlugin } from "@honocube/automation";
+import {
+  createDrizzleAutomationRuleStore,
+  createDrizzleAutomationRunStore,
+} from "@honocube/automation/drizzle";
+import {
+  declareAutomationRuleTable,
+  declareAutomationRunTable,
+} from "@honocube/automation/schema/postgres";
 
 const app = createApp({
   adapter,
-  runtime: "node-single", // declare it: implicit memory stores throw on workers/node-multi
   plugins: [
     createAutomationPlugin({
+      // Both stores are required — there is no implicit default.
+      // Memory (createMemoryAutomationRuleStore /
+      // createMemoryAutomationRunStore) is an explicit dev/test choice.
+      ruleStore: createDrizzleAutomationRuleStore({ db, table: declareAutomationRuleTable() }),
+      runStore: createDrizzleAutomationRunStore({ db, table: declareAutomationRunTable() }),
       authorize: (c, ctx) => !!ctx?.user?.isAdmin,
-      // ruleStore / runStore: Drizzle stores from "@honocube/automation/drizzle"
-      // for anything beyond a single process.
     }),
   ],
 });
@@ -37,7 +47,7 @@ const app = createApp({
 
 - Rules are tenant-scoped: a rule never fires for another tenant's events, and there are no global rules. Single-tenant deployments opt in with `tenancy: { mode: "single" }`.
 - `webhook_post` actions go through the shared outbound-URL guard: https-only, private/metadata addresses denied, timeouts enforced. Internal endpoints need the explicit `allowPrivateHosts` opt-in.
-- Schema DDL: `honocube generate automation` (sqlite), or `declareAutomationRuleTable` / `declareAutomationRunTable`.
+- Tables: copy the per-dialect gists (Drizzle definitions + SQL, side by side) from the [feature-tables guide](https://honocube.com/docs/guides/feature-tables) into your schema/migration — Honocube never creates them. The `declareAutomationRuleTable` / `declareAutomationRunTable` factories from `@honocube/automation/schema/<dialect>` declare the same tables in code; existing tables with different property names work via `columns: { tenantId: "orgId" }`. JSON fields are native `jsonb`/`json` values on PostgreSQL/MySQL, JSON text on SQLite/D1; the run `timestamp` is epoch milliseconds (`bigint` on PostgreSQL/MySQL).
 
 Docs: [honocube.com](https://honocube.com) ·
 [`apps/docs`](https://github.com/saiedislamshuvo/honocube/tree/main/apps/docs)

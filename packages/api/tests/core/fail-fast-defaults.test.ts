@@ -194,8 +194,9 @@ describe("fail-fast defaults (P0.6)", () => {
   });
 
   it("plugin factories refuse implicit memory stores under a declared workers runtime", () => {
+    // Automation stores are explicit/required (Phase 3).
     expect(() => createAutomationPlugin({ runtime: "workers" } as any))
-      .toThrow(/HONOCUBE_MEMORY_STORE_AUTOMATION_RULE_STORE/);
+      .toThrow(/ruleStore and runStore are required/);
     // Custom-fields store is explicit/required (Phase 2).
     expect(() => createCustomFieldsPlugin({ runtime: "workers" } as any))
       .toThrow(/store is required/);

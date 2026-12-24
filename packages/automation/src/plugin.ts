@@ -25,8 +25,9 @@ import type {
 } from "./store.js";
 
 export interface AutomationPluginOptions extends AutomationEngineExOptions {
-  ruleStore?: AutomationRuleStore;
-  runStore?: AutomationRunStore;
+  /** Required — see AutomationEngineExOptions (no implicit memory). */
+  ruleStore: AutomationRuleStore;
+  runStore: AutomationRunStore;
   /** Notification engine facade used by the default send_notification action. */
   notificationEngine?: AutomationEngineOptions["notificationEngine"];
   authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
@@ -34,7 +35,16 @@ export interface AutomationPluginOptions extends AutomationEngineExOptions {
   public?: boolean;
 }
 
-export function createAutomationPlugin(options: AutomationPluginOptions = {}): Plugin {
+export function createAutomationPlugin(options: AutomationPluginOptions): Plugin {
+  if (!options?.ruleStore || !options?.runStore) {
+    throw new Error(
+      `createAutomationPlugin: ruleStore and runStore are required — there is ` +
+        `no implicit in-memory default. Pass the Drizzle stores from ` +
+        `"@honocube/automation/drizzle", your own port implementations, ` +
+        `or createMemoryAutomationRuleStore() / createMemoryAutomationRunStore() ` +
+        `as an explicit dev/test choice.`
+    );
+  }
   // No global rules (C4/H7): a seeded rule without a tenant would be
   // invisible to tenant routes and must not fire for tenant events.
   if (options.tenancy?.mode !== "single") {
@@ -53,14 +63,12 @@ export function createAutomationPlugin(options: AutomationPluginOptions = {}): P
     assertStoreChoice({
       concern: "automation.rule-store",
       store: options.ruleStore,
-      source: options.ruleStore ? undefined : "implicit",
       runtime: options.runtime,
       state: options.state,
     });
     assertStoreChoice({
       concern: "automation.run-store",
       store: options.runStore,
-      source: options.runStore ? undefined : "implicit",
       runtime: options.runtime,
       state: options.state,
     });
@@ -83,9 +91,6 @@ export function createAutomationPlugin(options: AutomationPluginOptions = {}): P
           ? { ...rule, tenantId: singleTenantScope(options.tenancy).tenantId }
           : rule
       );
-      // Stores are NOT pre-created here: passing them through lets the
-      // engine distinguish implicit memory defaults from explicit
-      // stores and assert against the app-level runtime (P0.6).
       engine = createAutomationEngine({
         ...options,
         initialRules,

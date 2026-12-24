@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createAutomationEngine } from "../src/plugin.js";
+import { createAutomationEngine, createMemoryAutomationRuleStore, createMemoryAutomationRunStore } from "../src/plugin.js";
 import type { AutomationRuleStore, AutomationRunStore } from "../src/store.js";
 import type { AutomationExecutionResult, AutomationRule } from "@honocube/contracts";
 
@@ -54,7 +54,7 @@ describe("asynchronous automation persistence ports (issue #347)", () => {
   });
 
   it("does not claim an in-app send without an actual sink or event transport", async () => {
-    const memory = createAutomationEngine({ initialRules: [{ ...rule, actions: [{ type: "send_notification" }] }] });
+    const memory = createAutomationEngine({ ruleStore: createMemoryAutomationRuleStore(), runStore: createMemoryAutomationRunStore(), initialRules: [{ ...rule, actions: [{ type: "send_notification" }] }] });
     const [execution] = await memory.processEvent({ resource: "tickets", type: "create", data: { id: 1 } } as any);
     expect(execution?.actionDetails[0]?.result?.sent).toBe(false);
   });

@@ -1,6 +1,8 @@
 /**
- * SQLite table factories for automation rules and runs.
- * The single column contract — `schema/sqlite.sql` is generated from these.
+ * SQLite / Cloudflare D1 table factories for automation rules and runs.
+ * The single column contract — `schema/sqlite.sql` and the docs gist
+ * are generated from these factories (scripts/generate-table-gists.mjs).
+ * The run `timestamp` is epoch milliseconds; SQLite integers are 64-bit.
  */
 
 import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
@@ -43,3 +45,6 @@ export function declareAutomationRunTable(name = "automation_runs") {
     index(`${name}_tenant_timestamp_idx`).on(table.tenantId, table.timestamp),
   ]);
 }
+
+export type AutomationRuleTable = ReturnType<typeof declareAutomationRuleTable>;
+export type AutomationRunTable = ReturnType<typeof declareAutomationRunTable>;
