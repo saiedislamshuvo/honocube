@@ -2,6 +2,7 @@
  * Transactional outbox contracts — the kernel seam records events through a
  * consumer-supplied sink; storage and dispatch live in `@honocube/webhooks`.
  */
+import type { PluginTenantScope } from "./plugin-tenant.js";
 
 export type OutboxEvent =
   | "create"
@@ -63,4 +64,63 @@ export function toJsonSafe(value: unknown): unknown {
   // The replacer can drop the top-level value entirely (e.g. a Column) —
   // stringify then returns undefined rather than a JSON text.
   return text === undefined ? undefined : JSON.parse(text);
+}
+
+
+/** Status transition patch applied by dispatch/retry loops. */
+export interface OutboxStatusPatch {
+  status: OutboxStatus;
+  attempts?: number;
+  lastError?: string | null;
+  nextRetryAt?: string | null;
+}
+
+/**
+ * Transactional outbox store port (table-ports Phase 1) — the one
+ * definition site for the seam the kernel records through and
+ * `@honocube/webhooks` persists/dispatches from. The kernel ships no
+ * outbox table; storage is the consumer's (reference Drizzle adapter
+ * in webhooks, or any implementation of this port).
+ *
+ * Tenant scope is explicit where the operation is tenant-facing
+ * (`clear`); dispatch-path operations (`listDue`, `updateStatus`) are
+ * trusted operator code and take no scope — there is no implicit
+ * all-tenants mode for tenant-facing reads.
+ */
+export interface OutboxStore {
+  /** Persists one record (tenant already stamped by the kernel). */
+  record(entry: OutboxRecord): OutboxRecord | Promise<OutboxRecord>;
+  /**
+   * Rebinds the store to the mutation's active database transaction
+   * when the backing adapter is Drizzle, so the outbox row commits or
+   * rolls back with the write it describes.
+   */
+  inTransaction?(tx: any): OutboxStore;
+  /**
+   * Builds (does not execute) the insert statement for an entry, bound
+   * to the mutation's db, so the kernel can enlist it in the same
+   * atomic driver batch. Stores without this (memory) are deferred to
+   * after-commit.
+   */
+  enlistStatement?(entry: OutboxRecord, tx: any): any;
+  /** Pending entries whose nextRetryAt is due (or never set). Dispatch path. */
+  listDue?(limit?: number): OutboxRecord[] | Promise<OutboxRecord[]>;
+  /** Applies a dispatch status transition by id. Dispatch path. */
+  updateStatus?(id: string, patch: OutboxStatusPatch): void | Promise<void>;
+  /** Clears only the caller's tenant scope. */
+  clear?(scope: PluginTenantScope): void | Promise<void>;
+}
+
+/**
+ * Batch enlistment context handed to an outbox sink running inside a
+ * driver batch (no real transaction): enlist a statement in the same
+ * atomic batch, or defer work until after the write commits.
+ */
+export interface OutboxEnlistment {
+  /** True when the write runs as a driver batch (no real tx). */
+  batch: boolean;
+  /** Enlist a statement in the same atomic batch. */
+  enlist: (stmt: any) => void;
+  /** Run after this request's write commits (discarded on failure). */
+  defer: (task: () => void | Promise<void>) => void;
 }

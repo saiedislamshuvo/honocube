@@ -21,7 +21,7 @@ const databaseUrl = process.env.DATABASE_URL ?? "file:./data/app.db";
 const runtime =
   process.env.HONOCUBE_RUNTIME === "node-multi" ? "node-multi" : "node-single";
 
-const { adapter, idempotencyStorage } = createDb(databaseUrl);
+const { adapter, idempotencyStorage, auditStore } = createDb(databaseUrl);
 
 export const api = createApi({
   adapter,
@@ -30,6 +30,7 @@ export const api = createApi({
   // Only behind Caddy/nginx overwriting x-forwarded-* (deploy/).
   trustProxy: process.env.TRUST_PROXY === "true",
   idempotencyStorage,
+  auditStore,
 });
 
 async function main(): Promise<void> {

@@ -26,18 +26,36 @@
  *
  * then call the seed helper below (or run the equivalent upsert).
  */
-import { mysqlTable, varchar, bigint, int, primaryKey, check } from "drizzle-orm/mysql-core";
-import { errorChainMatches } from "../utils/errors.js";
+import { mysqlTable, varchar, bigint, int, primaryKey, check, index, mediumtext } from "drizzle-orm/mysql-core";
+import {
+  createSqlIdempotencyStorage,
+  normalizeIdempotencyArgs,
+  type IdempotencyAdapterOptions,
+  type IdempotencyStorageOptions,
+  type SqlIdempotencyStorage,
+} from "./idempotency.js";
+import type { TableExecutor } from "./table-executor.js";
+import { writeGuardConstraintName } from "./write-guard.js";
+import {
+  createSqlNamingCounter,
+  normalizeNamingCounterArgs,
+  type NamingCounter,
+  type NamingCounterAdapterOptions,
+  type NamingCounterOptions,
+} from "./naming-counter.js";
+import { assertSqlIdentifier } from "@honocube/contracts";
 import { sql } from "drizzle-orm";
 
 export function declareMysqlWriteGuardTable(name = "honocube_write_guard") {
+  assertSqlIdentifier(name);
   return mysqlTable(name, {
     id: varchar("id", { length: 191 }).primaryKey(),
     ok: int("ok").notNull(),
-  }, (t) => [check("honocube_write_guard_ok", sql`${t.ok} = 1`)]);
+  }, (t) => [check(writeGuardConstraintName(name), sql`${t.ok} = 1`)]);
 }
 
 export function declareMysqlNamingCounterTable(name = "honocube_naming_counter") {
+  assertSqlIdentifier(name);
   return mysqlTable(name, {
     tenantId: varchar("tenant_id", { length: 191 }).notNull().default(""),
     series: varchar("series", { length: 191 }).notNull(),
@@ -56,26 +74,81 @@ export async function seedMysqlNamingCounter(
   executor: any,
   seed: { tenantId?: string; series: string; value: number; table?: string }
 ): Promise<void> {
-  const table = seed.table ?? "honocube_naming_counter";
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) {
-    throw new Error(`Invalid table name "${table}": expected a plain SQL identifier.`);
-  }
-  // Values are bound through the sql template, never interpolated.
-  const bound = sql`insert into ${sql.identifier(table)} (tenant_id, series, value)
-    values (${seed.tenantId ?? ""}, ${seed.series}, ${seed.value})`;
-  const run = executor?.queryRaw ?? executor?.execute ?? executor?.run ?? executor?.all;
-  if (typeof run !== "function") {
-    throw new Error("Seed executor must be a Honocube adapter or Drizzle db (queryRaw/execute/run).");
-  }
-  try {
-    await run.call(executor, bound);
-  } catch (err: any) {
-    // Unique conflict: raise the floor with an UPDATE instead. Walk
-    // the cause chain \u2014 drivers wrap the real message, and matching
-    // only err.message rethrew genuine conflicts as failures.
-    if (!errorChainMatches(err, /unique|duplicate|conflict|primary/i)) throw err;
-    const update = sql`update ${sql.identifier(table)} set value = case when value < ${seed.value} then ${seed.value} else value end
-      where tenant_id = ${seed.tenantId ?? ""} and series = ${seed.series}`;
-    await run.call(executor, update);
-  }
+  await createSqlNamingCounter("mysql", executor, {
+    table: seed.table,
+  }).seed(seed);
+}
+
+// ---------------------------------------------------------------------------
+// Shipped MySQL idempotency storage (contracts IdempotencyStorage port)
+// ---------------------------------------------------------------------------
+
+/**
+ * Declares the idempotency table for `createMysqlIdempotencyStorage`.
+ * Include it in your Drizzle schema/migrations (or copy the gist from
+ * the feature-tables guide); the store never creates tables itself.
+ *
+ * MySQL shapes: the key is `varchar(191)` (indexed-string rule — never
+ * `TEXT PRIMARY KEY`); keys longer than 191 chars are stored hashed by
+ * the adapter (see `./idempotency.ts`). Epoch-ms columns are `bigint`
+ * (mode number); response body/headers are `mediumtext` JSON text.
+ * The expiry index backs `cleanupExpired` and reclaim scans.
+ */
+export function declareMysqlIdempotencyTable(name = "honocube_idempotency") {
+  assertSqlIdentifier(name);
+  return mysqlTable(name, {
+    key: varchar("key", { length: 191 }).primaryKey(),
+    fingerprint: varchar("fingerprint", { length: 191 }).notNull(),
+    status: varchar("status", { length: 32 }).notNull(), // 'in_flight' | 'completed'
+    claimToken: varchar("claim_token", { length: 191 }),
+    responseStatus: int("response_status"),
+    responseHeaders: mediumtext("response_headers"), // JSON text
+    responseBody: mediumtext("response_body"), // JSON text (string bodies stay strings)
+    createdAt: bigint("created_at", { mode: "number" }).notNull(), // epoch ms
+    expiresAt: bigint("expires_at", { mode: "number" }).notNull(), // epoch ms
+  }, (t) => [index(`${name}_expires_at_idx`).on(t.expiresAt)]);
+}
+
+export type MysqlIdempotencyTable = ReturnType<typeof declareMysqlIdempotencyTable>;
+export type MysqlIdempotencyExecutor = TableExecutor;
+export type MysqlIdempotencyStorageOptions =
+  IdempotencyStorageOptions<MysqlIdempotencyTable>;
+export type MysqlIdempotencyStorage = SqlIdempotencyStorage;
+
+/**
+ * Shipped shared idempotency storage over MySQL. Claim uses
+ * `INSERT ... ON DUPLICATE KEY UPDATE` with a conditional reclaim and
+ * claim-token read-back (MySQL has no RETURNING). Semantics and table
+ * ownership are documented in `./idempotency.ts`. Accepts either
+ * `(executor, options)` or `({ db, table, columns, transforms, now })`.
+ */
+export function createMysqlIdempotencyStorage(
+  executorOrOptions:
+    | MysqlIdempotencyExecutor
+    | (() => MysqlIdempotencyExecutor | Promise<MysqlIdempotencyExecutor>)
+    | IdempotencyAdapterOptions<any, MysqlIdempotencyTable>,
+  options: MysqlIdempotencyStorageOptions = {}
+): MysqlIdempotencyStorage {
+  const normalized = normalizeIdempotencyArgs(executorOrOptions as any, options);
+  return createSqlIdempotencyStorage("mysql", normalized.executor, normalized.options);
+}
+
+export type MysqlNamingCounterTable = ReturnType<typeof declareMysqlNamingCounterTable>;
+export type MysqlNamingCounterOptions = NamingCounterOptions<MysqlNamingCounterTable>;
+
+/**
+ * Reference naming-counter adapter over the mysql counter table:
+ * pass your table object (plus a `columns` mapping for renamed
+ * columns) and hand the result to `namingSeries.counter`. Allocation
+ * joins the kernel write transaction when one is provided.
+ */
+export function createMysqlNamingCounter(
+  executorOrOptions:
+    | TableExecutor
+    | (() => TableExecutor | Promise<TableExecutor>)
+    | NamingCounterAdapterOptions<any, MysqlNamingCounterTable>,
+  options: MysqlNamingCounterOptions = {}
+): NamingCounter {
+  const normalized = normalizeNamingCounterArgs(executorOrOptions as any, options);
+  return createSqlNamingCounter("mysql", normalized.executor, normalized.options);
 }

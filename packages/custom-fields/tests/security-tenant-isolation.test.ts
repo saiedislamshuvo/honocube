@@ -97,7 +97,7 @@ describe("C4 custom-fields tenant isolation", () => {
 
   it("seeded definition without tenant fails at plugin boot in multi mode", () => {
     expect(() =>
-      createCustomFieldsPlugin({ public: true, definitions: [{ ...defB, tenantId: undefined }] })
+      createCustomFieldsPlugin({ public: true, store: createMemoryCustomFieldDefStore(), definitions: [{ ...defB, tenantId: undefined }] })
     ).toThrow(/no tenantId/);
   });
 });

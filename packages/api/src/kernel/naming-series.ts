@@ -1,5 +1,9 @@
 import { ApiError, errorChainMatches } from "../utils/errors.js";
 import { buildLikeCondition } from "../search/engine.js";
+import {
+  allocateNamingCounterValue,
+  resolveNamingCounterShape,
+} from "../schema/naming-counter.js";
 
 /**
  * Naming-series generation for documents (ERP style numbering), P0.2/H6.
@@ -94,37 +98,14 @@ async function allocateFromCounterTable(
   tx: any, table: string, tenantKey: string, seriesKey: string
 ): Promise<number> {
   const dialect = tx.getDialect?.() ?? "sqlite";
-  const sql = tx.getSql();
   try {
-    if (dialect === "mysql") {
-      // LAST_INSERT_ID(expr) makes the allocated value readable from the
-      // statement packet itself, so no same-session SELECT is needed.
-      // Caveat: this relies on the mysql2 packet insertId; drivers that
-      // do not surface it must supply a custom counter port.
-      const rows = await tx.queryRaw(sql`
-        insert into ${sql.identifier(table)} (tenant_id, series, value)
-        values (${tenantKey}, ${seriesKey}, last_insert_id(1))
-        on duplicate key update value = last_insert_id(value + 1)`);
-      const packet = Array.isArray(rows) ? rows[0] : rows;
-      const value = Number(packet?.insertId ?? packet?.value);
-      if (!Number.isFinite(value) || value < 1) {
-        throw new ApiError(500, "NAMING_COUNTER_FAILED",
-          "MySQL naming counter allocation did not return a value via LAST_INSERT_ID. " +
-          "Supply a custom namingSeries.counter for this driver.");
-      }
-      return value;
-    }
-    const rows = await tx.queryRaw(sql`
-      insert into ${sql.identifier(table)} (tenant_id, series, value)
-      values (${tenantKey}, ${seriesKey}, 1)
-      on conflict (tenant_id, series) do update set value = ${sql.identifier(table)}.value + 1
-      returning value`);
-    const value = Number(rows?.[0]?.value);
-    if (!Number.isFinite(value) || value < 1) {
-      throw new ApiError(500, "NAMING_COUNTER_FAILED",
-        "Naming counter allocation returned no value.");
-    }
-    return value;
+    return await allocateNamingCounterValue(
+      dialect,
+      tx,
+      resolveNamingCounterShape(dialect, { table }),
+      tenantKey,
+      seriesKey
+    );
   } catch (err: any) {
     if (err instanceof ApiError) throw err;
     if (isMissingTableError(err)) {
@@ -135,6 +116,9 @@ async function allocateFromCounterTable(
         `DDL, seed it from the numeric maximum already issued (including trashed rows), ` +
         `or configure a custom namingSeries.counter. Refusing to fall back to a ` +
         `non-atomic scan that duplicates numbers under concurrency.`);
+    }
+    if (/LAST_INSERT_ID|returned no value/.test(String(err?.message ?? err))) {
+      throw new ApiError(500, "NAMING_COUNTER_FAILED", String(err.message ?? err));
     }
     throw err;
   }
@@ -234,9 +218,18 @@ export async function generateSeriesNumber(
 
   const activeCounter = counter ?? globalConfig?.namingSeries?.counter;
   const legacyScan = config.namingSeries.legacyScan ?? globalConfig?.namingSeries?.legacyScan;
+  // Series key: resolved prefix (+ suffix), so period/payload tokens
+  // and differing suffixes partition the counter.
+  const seriesKey = suffix ? `${prefix}\n${suffix}` : prefix;
   let nextNum: number;
   if (activeCounter) {
-    nextNum = await activeCounter.getNext(prefix, tenantKey || undefined, tx);
+    nextNum = await activeCounter.getNext({
+      prefix,
+      suffix,
+      seriesKey,
+      tenantId: tenantKey || undefined,
+      tx,
+    });
   } else if (legacyScan) {
     nextNum = await allocateLegacyScan(config, field, prefix, suffix, tenancy, tx, localSeriesTracker);
   } else {
@@ -246,11 +239,9 @@ export async function generateSeriesNumber(
       globalConfig?.atomicity?.namingCounterTable ??
       "honocube_naming_counter"
     );
-    // Series key: resolved prefix (+ suffix), so period/payload tokens
-    // already partition the counter. The local tracker is deliberately
-    // NOT consulted: local increments would collide with concurrent
-    // allocations from the atomic counter.
-    const seriesKey = suffix ? `${prefix}\n${suffix}` : prefix;
+    // The local tracker is deliberately NOT consulted: local
+    // increments would collide with concurrent allocations from the
+    // atomic counter.
     nextNum = await allocateFromCounterTable(tx, table, tenantKey, seriesKey);
   }
 

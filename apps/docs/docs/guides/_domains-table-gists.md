@@ -1,0 +1,138 @@
+{/* Generated from the schema factories — do not edit by hand. Regenerate with the owning package's scripts/generate-table-gists.mjs. */}
+
+### tenant_domains
+
+#### SQLite / Cloudflare D1 — `declareTenantDomainTable`
+
+```ts
+import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
+export const tenantDomains = sqliteTable("tenant_domains", {
+  id: text("id").primaryKey(),
+  domain: text("domain").notNull(),
+  tenantId: text("tenant_id").notNull(),
+  type: text("type").notNull(),
+  status: text("status").notNull(),
+  isPrimary: integer("is_primary", { mode: "boolean" }).notNull().default(false),
+  verificationToken: text("verification_token").notNull(),
+  dnsRecords: text("dns_records").notNull(),
+  sslStatus: text("ssl_status").notNull(),
+  verifiedAt: text("verified_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+  error: text("error"),
+}, (t) => [
+  uniqueIndex("tenant_domains_domain_unique").on(t.domain),
+  index("tenant_domains_tenant_idx").on(t.tenantId),
+]);
+```
+
+```sql
+CREATE TABLE "tenant_domains" (
+  "id" text PRIMARY KEY,
+  "domain" text NOT NULL,
+  "tenant_id" text NOT NULL,
+  "type" text NOT NULL,
+  "status" text NOT NULL,
+  "is_primary" integer NOT NULL DEFAULT false,
+  "verification_token" text NOT NULL,
+  "dns_records" text NOT NULL,
+  "ssl_status" text NOT NULL,
+  "verified_at" text NULL,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL,
+  "error" text NULL
+);
+CREATE UNIQUE INDEX "tenant_domains_domain_unique" ON "tenant_domains" ("domain");
+CREATE INDEX "tenant_domains_tenant_idx" ON "tenant_domains" ("tenant_id");
+```
+
+#### PostgreSQL — `declareTenantDomainTable`
+
+```ts
+import { boolean, index, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+
+export const tenantDomains = pgTable("tenant_domains", {
+  id: text("id").primaryKey(),
+  domain: text("domain").notNull(),
+  tenantId: text("tenant_id").notNull(),
+  type: text("type").notNull(),
+  status: text("status").notNull(),
+  isPrimary: boolean("is_primary").notNull().default(false),
+  verificationToken: text("verification_token").notNull(),
+  dnsRecords: jsonb("dns_records").notNull(),
+  sslStatus: text("ssl_status").notNull(),
+  verifiedAt: timestamp("verified_at", { withTimezone: true, mode: "string" }),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }).notNull(),
+  error: text("error"),
+}, (t) => [
+  uniqueIndex("tenant_domains_domain_unique").on(t.domain),
+  index("tenant_domains_tenant_idx").on(t.tenantId),
+]);
+```
+
+```sql
+CREATE TABLE "tenant_domains" (
+  "id" text PRIMARY KEY,
+  "domain" text NOT NULL,
+  "tenant_id" text NOT NULL,
+  "type" text NOT NULL,
+  "status" text NOT NULL,
+  "is_primary" boolean NOT NULL DEFAULT false,
+  "verification_token" text NOT NULL,
+  "dns_records" jsonb NOT NULL,
+  "ssl_status" text NOT NULL,
+  "verified_at" timestamptz NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "error" text NULL
+);
+CREATE UNIQUE INDEX "tenant_domains_domain_unique" ON "tenant_domains" ("domain");
+CREATE INDEX "tenant_domains_tenant_idx" ON "tenant_domains" ("tenant_id");
+```
+
+#### MySQL — `declareTenantDomainTable`
+
+```ts
+import { boolean, index, json, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+
+export const tenantDomains = mysqlTable("tenant_domains", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  domain: varchar("domain", { length: 255 }).notNull(),
+  tenantId: varchar("tenant_id", { length: 64 }).notNull(),
+  type: varchar("type", { length: 32 }).notNull(),
+  status: varchar("status", { length: 32 }).notNull(),
+  isPrimary: boolean("is_primary").notNull().default(false),
+  verificationToken: varchar("verification_token", { length: 191 }).notNull(),
+  dnsRecords: json("dns_records").notNull(),
+  sslStatus: varchar("ssl_status", { length: 32 }).notNull(),
+  verifiedAt: timestamp("verified_at"),
+  createdAt: timestamp("created_at").notNull(),
+  updatedAt: timestamp("updated_at").notNull(),
+  error: text("error"),
+}, (t) => [
+  uniqueIndex("tenant_domains_domain_unique").on(t.domain),
+  index("tenant_domains_tenant_idx").on(t.tenantId),
+]);
+```
+
+```sql
+CREATE TABLE `tenant_domains` (
+  `id` varchar(64) PRIMARY KEY,
+  `domain` varchar(255) NOT NULL,
+  `tenant_id` varchar(64) NOT NULL,
+  `type` varchar(32) NOT NULL,
+  `status` varchar(32) NOT NULL,
+  `is_primary` boolean NOT NULL DEFAULT false,
+  `verification_token` varchar(191) NOT NULL,
+  `dns_records` json NOT NULL,
+  `ssl_status` varchar(32) NOT NULL,
+  `verified_at` timestamp NULL,
+  `created_at` timestamp NOT NULL,
+  `updated_at` timestamp NOT NULL,
+  `error` text NULL
+);
+CREATE UNIQUE INDEX `tenant_domains_domain_unique` ON `tenant_domains` (`domain`);
+CREATE INDEX `tenant_domains_tenant_idx` ON `tenant_domains` (`tenant_id`);
+```

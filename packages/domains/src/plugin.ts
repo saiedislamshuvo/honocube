@@ -1,10 +1,18 @@
 import type { Plugin, PluginContext, DomainManager, DomainMapping, PluginAuthorizeContext, RuntimeKind, RuntimeStateConfig } from "@honocube/contracts";
-import { guardPluginApp, DomainError, requireTenant, assertStoreChoice, tagMemoryStore } from "@honocube/contracts";
+import { guardPluginApp, DomainError, requireTenant, assertStoreChoice } from "@honocube/contracts";
 import { createDomainManager } from "./base-manager.js";
 import { createPersistentDomainManager } from "./manager.js";
 import type { PersistentDomainManager, PersistentDomainManagerOptions } from "./manager.js";
 
 export type DomainsPluginOptions = Omit<PersistentDomainManagerOptions, "store"> & {
+  /**
+   * Persistence — one of `store` or `manager` is required; there is
+   * no implicit in-memory default (table-ports pattern, audit
+   * precedent). Pass the Drizzle store from
+   * `@honocube/domains/drizzle` (hydrated into a persistent manager),
+   * your own store port, or `createDomainManager()` as an explicit
+   * in-memory dev/test choice via `manager`.
+   */
   store?: PersistentDomainManagerOptions["store"];
   manager?: PersistentDomainManager | DomainManager;
   /** Guards every /domains route. */
@@ -39,26 +47,26 @@ const errorResponse = (c: any, error: any, fallback: string) => {
   return c.json({ error: error?.message || fallback }, 400);
 };
 
-export function createDomainsPlugin(options: DomainsPluginOptions = {}): Plugin {
+export function createDomainsPlugin(options: DomainsPluginOptions): Plugin {
+  if (!options?.manager && !options?.store) {
+    throw new Error(
+      `createDomainsPlugin: store or manager is required — there is no ` +
+        `implicit in-memory default. Pass the Drizzle store from ` +
+        `"@honocube/domains/drizzle", your own store port, or ` +
+        `createDomainManager() as an explicit in-memory dev/test choice.`
+    );
+  }
   const { manager: provided, authorize, public: publicAccess, runtime, state, ...config } = options;
+  // Placeholder until ensureManager() hydrates the persistent manager
+  // from the provided store on first route use.
   let manager: PersistentDomainManager | DomainManager = provided ??
-    tagMemoryStore(createDomainManager(config), "domains.manager", "implicit");
-  // Fail-fast defaults (P0.6): without a provided manager or a
-  // persistent store, domain mappings live only in this process —
-  // implicit, so it throws under workers/node-multi. A provided
-  // memory manager is explicit: allowed with a warning.
+    createDomainManager(config);
+  // Fail-fast defaults (P0.6): a provided memory manager is explicit:
+  // allowed with a warning under workers/node-multi. A provided
+  // store is the persistent path and needs no assertion.
   const assertManager = (rt?: RuntimeKind, st?: RuntimeStateConfig) => {
     if (provided) {
       assertStoreChoice({ concern: "domains.manager", store: provided, runtime: rt, state: st });
-    } else if (!config.store) {
-      assertStoreChoice({
-        concern: "domains.manager",
-        store: manager,
-        source: "implicit",
-        runtime: rt,
-        state: st,
-        guidance: "Pass store (persistent domain store) so mappings are shared across instances.",
-      });
     }
   };
   if (runtime !== undefined || state !== undefined) assertManager(runtime, state);

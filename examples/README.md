@@ -14,7 +14,9 @@ your resources.
 Shared shape:
 
 - `src/schema.ts` — your Drizzle tables plus the opt-in Honocube
-  tables the deployment uses (write guard / idempotency).
+  tables the deployment uses (write guard / idempotency; the Node
+  example also wires the `@honocube/audit` plugin end to end —
+  factory table, gist migration, typed store, plugin mount).
 - `src/app.ts` — `createApi(...)` factory: `GET /health`
   (unauthenticated probe) + the Honocube API behind API-key
   middleware, resource `authorize`, and docs `authorize`.

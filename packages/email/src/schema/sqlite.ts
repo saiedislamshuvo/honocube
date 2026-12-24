@@ -1,6 +1,12 @@
 /**
- * Canonical SQLite email-template row shape. Complete shared contracts are
- * preserved as JSON where a portable SQL type is not appropriate.
+ * SQLite / Cloudflare D1 table factory for email templates.
+ * The single column contract — `schema/sqlite.sql` and the docs gist
+ * are generated from this factory (scripts/generate-table-gists.mjs).
+ *
+ * `layout_id` is an external reference, not a foreign key: layouts
+ * are operator-owned (code/config, `EmailLayout` in contracts), so
+ * Honocube ships no layouts table and never validates the id.
+ * `created_at`/`updated_at` are epoch milliseconds (64-bit here).
  */
 import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
 
@@ -30,3 +36,5 @@ export function declareEmailTemplateTable(name = "email_templates") {
     index(`${name}_tenant_category_locale_idx`).on(table.tenantId, table.category, table.locale),
   ]);
 }
+
+export type EmailTemplateTable = ReturnType<typeof declareEmailTemplateTable>;

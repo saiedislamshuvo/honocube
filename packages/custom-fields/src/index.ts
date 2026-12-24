@@ -7,7 +7,11 @@
 
 export { createCustomFieldsPlugin } from "./plugin.js";
 export type { CustomFieldsPluginOptions } from "./plugin.js";
-export { createMemoryCustomFieldDefStore } from "./store.js";
+export {
+  createMemoryCustomFieldDefStore,
+  CustomFieldDuplicateError,
+  isCustomFieldDuplicateError,
+} from "./store.js";
 export type { CustomFieldDefStore } from "./store.js";
 
 export type {

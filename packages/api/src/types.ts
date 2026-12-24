@@ -4,7 +4,8 @@ import type { DatabaseAdapter, DatabaseStrategy } from "./adapters/base.js";
 import type { ResourceMethodName } from "./kernel/method-registry.js";
 
 export type { ResourceMethodName, ResourceOperationName } from "./kernel/method-registry.js";
-import type { DomainManager, DomainMapping, DomainType } from "@honocube/contracts";
+import type { DomainManager, DomainMapping, DomainType, ColumnMapping } from "@honocube/contracts";
+import type { WriteGuardField } from "./schema/write-guard.js";
 
 // Shared contracts live in @honocube/contracts (RFC 0003 Phase 2.1). The
 // names below are re-exported here — their one api-side re-export home — so
@@ -28,6 +29,8 @@ import type {
   OutboxEvent,
   OutboxStatus,
   OutboxRecord,
+  OutboxStore,
+  OutboxEnlistment,
   WebhookEndpointConfig,
   WebhookEndpoint,
   WebhookDeliveryRecord,
@@ -69,6 +72,8 @@ export type {
   OutboxEvent,
   OutboxStatus,
   OutboxRecord,
+  OutboxStore,
+  OutboxEnlistment,
   WebhookEndpointConfig,
   WebhookEndpoint,
   WebhookDeliveryRecord,
@@ -522,7 +527,18 @@ export interface AtomicityConfig {
    * default table name. Without it, such drivers refuse CAS writes
    * with ATOMIC_BATCH_GUARD_REQUIRED.
    */
-  writeGuard?: boolean | { table?: string };
+  writeGuard?:
+    | boolean
+    | {
+        /**
+         * Guard table object (typed path; enables `columns` mapping
+         * for renamed columns) or plain table name assuming canonical
+         * `(id, ok)` columns. Default "honocube_write_guard".
+         */
+        table?: string | Record<string, any>;
+        /** Canonical field -> JS property name on `table`. */
+        columns?: ColumnMapping<WriteGuardField>;
+      };
   /**
    * Throw instead of warn+defer when an outbox sink cannot enlist its
    * insert in the write batch (batch strategy). Default false: the sink
@@ -1420,14 +1436,7 @@ export interface AppOutboxConfig<
     tx: DatabaseAdapter<any, any, any>,
     c: Context<{ Bindings: Env }>,
     appContext: AppContext,
-    enlistment?: {
-      /** True when the write runs as a driver batch (no real tx). */
-      batch: boolean;
-      /** Enlist a statement in the same atomic batch. */
-      enlist: (stmt: any) => void;
-      /** Run after this request's write commits (discarded on failure). */
-      defer: (task: () => void | Promise<void>) => void;
-    }
+    enlistment?: OutboxEnlistment
   ) => Promise<void> | void) & {
     /**
      * Declare that this sink enlists its insert in the write batch via

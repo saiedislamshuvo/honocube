@@ -4,8 +4,13 @@ import { createApp } from "../../src/core/factory.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 import { createAuditPlugin } from "../../../audit/src/index.js";
 import { createMemoryAuditLogStore } from "../../../audit/src/store.js";
-import { createWebhookPlugin } from "../../../webhooks/src/index.js";
-import { createCurrencyPlugin } from "../../../currency/src/index.js";
+import {
+  createWebhookPlugin,
+  createMemoryOutboxStore,
+  createMemoryDeliveryStore,
+  createMemoryWebhookEndpointStore,
+} from "../../../webhooks/src/index.js";
+import { createCurrencyPlugin, createCurrencyManager } from "../../../currency/src/index.js";
 
 /**
  * Phase 2 (epic #384): fail-closed access defaults.
@@ -134,8 +139,14 @@ describe("fail-closed access defaults", () => {
     const app = createApp({
       adapter,
       plugins: [
-        createWebhookPlugin({ authorize: async () => true, tenancy: { mode: "single" } }),
-        createCurrencyPlugin({ scope: "global" }),
+        createWebhookPlugin({
+          authorize: async () => true,
+          tenancy: { mode: "single" },
+          endpointStore: createMemoryWebhookEndpointStore(),
+          outboxStore: createMemoryOutboxStore(),
+          deliveryStore: createMemoryDeliveryStore(),
+        }),
+        createCurrencyPlugin({ scope: "global", manager: createCurrencyManager() }),
       ],
     });
     const api = app.defineApi({

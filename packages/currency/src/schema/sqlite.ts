@@ -1,4 +1,22 @@
-import { sqliteTable, text, integer, real, primaryKey } from "drizzle-orm/sqlite-core";
+/**
+ * SQLite / Cloudflare D1 table factories for currencies and rates.
+ * The single column contract — `schema/sqlite.sql` and the docs gist
+ * are generated from these factories (scripts/generate-table-gists.mjs).
+ *
+ * SQLite has no exact decimal type, so rates are `real` here
+ * (PostgreSQL/MySQL use numeric/decimal(20, 10)); the port boundary
+ * is `number` either way. One base currency is enforced by a
+ * partial unique index.
+ */
+import {
+  sqliteTable,
+  text,
+  integer,
+  real,
+  primaryKey,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
 
 export function declareCurrencyTable(name = "currencies") {
   return sqliteTable(name, {
@@ -11,7 +29,10 @@ export function declareCurrencyTable(name = "currencies") {
     decimalSeparator: text("decimal_separator"),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
     isBase: integer("is_base", { mode: "boolean" }),
-  });
+  }, (table) => [
+    // At most one base currency, enforced by the database.
+    uniqueIndex(`${name}_base_unique`).on(table.isBase).where(sql`${table.isBase} = 1`),
+  ]);
 }
 
 export function declareExchangeRateTable(name = "exchange_rates") {
@@ -24,3 +45,6 @@ export function declareExchangeRateTable(name = "exchange_rates") {
     updatedAt: text("updated_at").notNull(),
   }, (table) => [primaryKey({ columns: [table.from, table.to] })]);
 }
+
+export type CurrencyTable = ReturnType<typeof declareCurrencyTable>;
+export type ExchangeRateTable = ReturnType<typeof declareExchangeRateTable>;

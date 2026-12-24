@@ -10,6 +10,7 @@ export {
   createNotificationsPlugin,
   createNotificationEngine,
   createNotificationStore,
+  createMemoryNotificationStore,
 } from "./plugin.js";
 export type {
   NotificationsPluginOptions,

@@ -1,6 +1,4 @@
 import { describe, it, expect, vi } from "vitest";
-import { z } from "zod";
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { createApp, createDrizzleAdapter, createEventBus } from "@honocube/api";
@@ -12,11 +10,6 @@ import {
 } from "../src/plugin.js";
 import type { AutomationRule } from "@honocube/contracts";
 import { SYSTEM_TENANT_SCOPE } from "@honocube/contracts";
-
-const posts = sqliteTable("posts", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  title: text("title").notNull(),
-});
 
 const rule: AutomationRule = {
   id: "auto-1",
@@ -43,6 +36,8 @@ describe("createAutomationPlugin — engine, stores, routes (Issue #244)", () =>
     const recordCreator = vi.fn(async (collection: string, data: any) => ({ id: 1, collection, ...data }));
     const fetchFn = vi.fn(async () => new Response("ok", { status: 200 }));
     const engine = createAutomationEngine({
+      ruleStore: createMemoryAutomationRuleStore(),
+      runStore: createMemoryAutomationRunStore(),
       recordCreator: recordCreator as any,
       fetchFn: fetchFn as any,
       initialRules: [
@@ -70,6 +65,8 @@ describe("createAutomationPlugin — engine, stores, routes (Issue #244)", () =>
 
     // Without a recordCreator the action refuses honestly
     const bare = createAutomationEngine({
+      ruleStore: createMemoryAutomationRuleStore(),
+      runStore: createMemoryAutomationRunStore(),
       initialRules: [{ ...rule, actions: [{ type: "create_record", target: "tasks", value: {} }] }],
     });
     const bareResult = await bare.processEvent({
@@ -105,7 +102,7 @@ describe("createAutomationPlugin — engine, stores, routes (Issue #244)", () =>
     const app = createApp({
       adapter,
       eventBus,
-      plugins: [createAutomationPlugin({ public: true, tenancy: { mode: "single" }, initialRules: [rule], runStore })],
+      plugins: [createAutomationPlugin({ public: true, tenancy: { mode: "single" }, initialRules: [rule], ruleStore: createMemoryAutomationRuleStore(), runStore })],
     });
     const api = app.defineApi({});
 
@@ -121,7 +118,7 @@ describe("createAutomationPlugin — engine, stores, routes (Issue #244)", () =>
 
     const denyApp = createApp({
       adapter,
-      plugins: [createAutomationPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => false })],
+      plugins: [createAutomationPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => false, ruleStore: createMemoryAutomationRuleStore(), runStore: createMemoryAutomationRunStore() })],
     });
     expect((await denyApp.defineApi({}).request("/automations")).status).toBe(403);
   });

@@ -8,6 +8,11 @@ import type {
   ExchangeRate,
   ConversionResult,
 } from "@honocube/contracts";
+import type {
+  Company,
+  MasterDataSyncOptions,
+  MasterDataSyncResult,
+} from "./org/hierarchy.js";
 
 export type PaperSize = "a4" | "letter" | "legal" | "receipt80mm";
 
@@ -194,19 +199,21 @@ export interface ScanVerificationWidgetProps {
 }
 
 export interface CompanyHierarchyTreeProps {
-  companies: any[];
+  companies: Company[];
   activeCompanyId?: string;
-  onSelectCompany?: (company: any) => void;
-  onSyncMasterData?: (company: any) => void;
+  onSelectCompany?: (company: Company) => void;
+  onSyncMasterData?: (company: Company) => void;
   className?: string;
 }
 
 export interface MasterDataSyncDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  sourceCompany?: any;
-  subsidiaries: any[];
-  onSync: (options: any) => Promise<any> | void;
+  sourceCompany?: Company;
+  subsidiaries: Company[];
+  onSync: (
+    options: MasterDataSyncOptions
+  ) => Promise<MasterDataSyncResult | void> | MasterDataSyncResult | void;
   isSyncing?: boolean;
   resourceName?: string;
 }

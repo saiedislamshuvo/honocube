@@ -1,0 +1,34 @@
+/**
+ * PostgreSQL table factory for media asset metadata.
+ * The single column contract — `schema/postgres.sql` and the docs gist
+ * are generated from this factory (scripts/generate-table-gists.mjs).
+ * Attachments (record <-> asset links) are deliberately not a table
+ * here yet — `collection`/`record_id` carry the link (Phase 3 scope).
+ */
+
+import { pgTable, text, bigint, timestamp, index } from "drizzle-orm/pg-core";
+
+export function declareMediaAssetTable(name = "media_assets") {
+  return pgTable(name, {
+    id: text("id").primaryKey(),
+    filename: text("filename").notNull(),
+    mimeType: text("mime_type").notNull(),
+    // Byte size: bigint mode-number (files pass 2 GiB).
+    size: bigint("size", { mode: "number" }).notNull().default(0),
+    url: text("url").notNull(),
+    path: text("path"),
+    checksum: text("checksum"),
+    recordId: text("record_id"),
+    collection: text("collection"),
+    tenantId: text("tenant_id"),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }),
+  }, (table) => [
+    // Asset list: tenant + collection/record filters (perf B); the
+    // collection/record index serves system-scope collection lookups.
+    index(`${name}_tenant_collection_record_idx`).on(table.tenantId, table.collection, table.recordId),
+    index(`${name}_record_idx`).on(table.collection, table.recordId),
+  ]);
+}
+
+export type MediaAssetTable = ReturnType<typeof declareMediaAssetTable>;

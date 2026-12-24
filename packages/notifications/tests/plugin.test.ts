@@ -1,11 +1,11 @@
 import { SYSTEM_TENANT_SCOPE } from "@honocube/contracts";
 import { describe, it, expect, vi } from "vitest";
-import { z } from "zod";
 import { createApp, createEventBus } from "@honocube/api";
 import {
   createNotificationsPlugin,
   createNotificationEngine,
   createNotificationStore,
+  createMemoryNotificationRuleStore,
 } from "../src/plugin.js";
 import type { NotificationRule, InAppNotification } from "@honocube/contracts";
 
@@ -28,6 +28,7 @@ describe("createNotificationsPlugin — engine, routes, channels (Issue #242)", 
     const engine = createNotificationEngine({
       eventBus,
       store,
+      ruleStore: createMemoryNotificationRuleStore(),
       initialRules: [
         { ...rule, channels: [{ type: "in_app" }, { type: "slack", target: "#ops" }] },
       ],
@@ -55,7 +56,7 @@ describe("createNotificationsPlugin — engine, routes, channels (Issue #242)", 
     const app = createApp({
       adapter: {} as any,
       eventBus,
-      plugins: [createNotificationsPlugin({ public: true, tenancy: { mode: "single" }, initialRules: [rule] })],
+      plugins: [createNotificationsPlugin({ public: true, tenancy: { mode: "single" }, initialRules: [rule], store: createNotificationStore(), ruleStore: createMemoryNotificationRuleStore() })],
     });
     const api = app.defineApi({});
 
@@ -111,6 +112,7 @@ describe("createNotificationsPlugin — engine, routes, channels (Issue #242)", 
     };
     const engine = createNotificationEngine({
       store: customStore,
+      ruleStore: createMemoryNotificationRuleStore(),
       initialRules: [rule],
     });
     await engine.processEvent({
@@ -126,7 +128,7 @@ describe("createNotificationsPlugin — engine, routes, channels (Issue #242)", 
   it("guards every route with the plugin authorize hook", async () => {
     const app = createApp({
       adapter: {} as any,
-      plugins: [createNotificationsPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => false })],
+      plugins: [createNotificationsPlugin({ public: true, tenancy: { mode: "single" }, authorize: async () => false, store: createNotificationStore(), ruleStore: createMemoryNotificationRuleStore() })],
     });
     const api = app.defineApi({});
     expect((await api.request("/notifications")).status).toBe(403);

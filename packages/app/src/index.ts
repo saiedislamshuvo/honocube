@@ -7,8 +7,32 @@ export const VERSION = "2.0.2";
 
 // Pure Headless Data Layer, State Machines & Contracts (from @honocube/core)
 export * from "@honocube/core";
-// Email template engine (from @honocube/email)
-export * from "@honocube/email";
+// Email template engine only (from @honocube/email): the pure
+// rendering helpers and types the admin views use. The email
+// *plugin* and its stores are server-side table-owning pieces —
+// import those from "@honocube/email" directly, with an explicit
+// store choice (see the feature-tables guide); they are not
+// re-exported through the admin UI package.
+export {
+  extractTokens,
+  validateTemplateSyntax,
+  htmlToPlainText,
+  renderEmailContent,
+  wrapInEmailLayout,
+  renderEmailTemplate,
+  STANDARD_EMAIL_TOKENS,
+  DEFAULT_EMAIL_LAYOUT,
+  DEFAULT_EMAIL_TEMPLATES,
+} from "@honocube/email";
+export type {
+  EmailTemplateCategory,
+  EmailTokenDefinition,
+  EmailTemplateLocaleOverride,
+  EmailTemplate,
+  EmailLayout,
+  RenderedEmail,
+  EmailRenderOptions,
+} from "@honocube/email";
 
 // Enterprise Views
 export { TableView } from "./views/table-view.js";

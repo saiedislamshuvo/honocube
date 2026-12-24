@@ -106,6 +106,8 @@ describe("C4 automation tenant isolation", () => {
       actions: [{ type: "webhook_post" as const, target: "https://hooks.test/x" }],
     };
     const engine = createAutomationEngine({
+      ruleStore: createMemoryAutomationRuleStore(),
+      runStore: createMemoryAutomationRunStore(),
       fetchFn: fetchFn as any,
       initialRules: [{ ...ruleB }, globalRule as any],
     });
@@ -129,7 +131,7 @@ describe("C4 automation tenant isolation", () => {
 
   it("seeded rule without tenant fails at plugin boot in multi mode", () => {
     expect(() =>
-      createAutomationPlugin({ public: true, initialRules: [{ ...ruleB, tenantId: undefined }] })
+      createAutomationPlugin({ public: true, ruleStore: createMemoryAutomationRuleStore(), runStore: createMemoryAutomationRunStore(), initialRules: [{ ...ruleB, tenantId: undefined }] })
     ).toThrow(/no tenantId/);
   });
 });

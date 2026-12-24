@@ -624,11 +624,17 @@ export function createDrizzleAdapter(
    * violates CHECK (ok = 1) and the driver rolls back the whole batch.
    */
   const guardStatement = (
-    guardTable: string,
+    guardTable: string | { tableName: string; idColumn: string; okColumn: string },
     token: string,
     checks: Array<{ table: any; id: string | number; predicate?: unknown }>
   ): any => {
-    const tableName = assertIdentifier(guardTable);
+    const shape =
+      typeof guardTable === "string"
+        ? { tableName: guardTable, idColumn: "id", okColumn: "ok" }
+        : guardTable;
+    const tableName = assertIdentifier(shape.tableName);
+    const idColumn = assertIdentifier(shape.idColumn);
+    const okColumn = assertIdentifier(shape.okColumn);
     const conditions = checks.map((check) => {
       const condition = composedWhere(check.table, check.id, check.predicate);
       return sql`exists (select 1 from ${check.table} where ${condition})`;
@@ -637,14 +643,22 @@ export function createDrizzleAdapter(
       ? sql.join(conditions, sql` and `)
       : sql`1 = 1`;
     return rawStatement(
-      sql`insert into ${sql.identifier(tableName)} (id, ok) select ${token}, case when ${allMatch} then 1 else 0 end`
+      sql`insert into ${sql.identifier(tableName)} (${sql.identifier(idColumn)}, ${sql.identifier(okColumn)}) select ${token}, case when ${allMatch} then 1 else 0 end`
     );
   };
 
-  const guardCleanupStatement = (guardTable: string, token: string): any => {
-    const tableName = assertIdentifier(guardTable);
+  const guardCleanupStatement = (
+    guardTable: string | { tableName: string; idColumn: string; okColumn: string },
+    token: string
+  ): any => {
+    const shape =
+      typeof guardTable === "string"
+        ? { tableName: guardTable, idColumn: "id", okColumn: "ok" }
+        : guardTable;
+    const tableName = assertIdentifier(shape.tableName);
+    const idColumn = assertIdentifier(shape.idColumn);
     return rawStatement(
-      sql`delete from ${sql.identifier(tableName)} where id = ${token}`
+      sql`delete from ${sql.identifier(tableName)} where ${sql.identifier(idColumn)} = ${token}`
     );
   };
 

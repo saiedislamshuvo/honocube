@@ -17,13 +17,15 @@ const headers = { "content-type": "application/json", "x-api-key": API_KEY };
 let api: ReturnType<typeof createApi>;
 
 beforeAll(async () => {
-  const { client, adapter, idempotencyStorage } = createDb(":memory:");
-  const migration = readFileSync(
-    join(dirname(fileURLToPath(import.meta.url)), "../migrations/0001_init.sql"),
-    "utf8"
-  );
-  await client.executeMultiple(migration);
-  api = createApi({ adapter, apiKey: API_KEY, idempotencyStorage });
+  const { client, adapter, idempotencyStorage, auditStore } = createDb(":memory:");
+  for (const name of ["0001_init.sql", "0002_audit_logs.sql"]) {
+    const migration = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "../migrations", name),
+      "utf8"
+    );
+    await client.executeMultiple(migration);
+  }
+  api = createApi({ adapter, apiKey: API_KEY, idempotencyStorage, auditStore });
 });
 
 describe("api-node example", () => {
@@ -43,11 +45,12 @@ describe("api-node example", () => {
   });
 
   it("fails closed when API_KEY is not configured", async () => {
-    const { adapter, idempotencyStorage } = createDb(":memory:");
+    const { adapter, idempotencyStorage, auditStore } = createDb(":memory:");
     const unconfigured = createApi({
       adapter,
       apiKey: undefined,
       idempotencyStorage,
+      auditStore,
     });
     const res = await unconfigured.request("/posts", { headers });
     expect(res.status).toBe(500);
@@ -88,5 +91,31 @@ describe("api-node example", () => {
     expect(first.status).toBe(201);
     expect(second.status).toBe(201);
     expect((await second.json() as any).data.id).toBe((await first.json() as any).data.id);
+  });
+
+  it("records post mutations in the audit plugin table (end to end)", async () => {
+    const create = await api.request("/posts", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ title: "Audited post" }),
+    });
+    expect(create.status).toBe(201);
+    const created = (await create.json() as any).data;
+
+    // /audit-logs is behind the same API-key gate.
+    expect((await api.request("/audit-logs")).status).toBe(401);
+
+    const res = await api.request(
+      `/audit-logs/resource/posts/${created.id}`,
+      { headers }
+    );
+    expect(res.status).toBe(200);
+    const entries = (await res.json() as any).data;
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      resource: "posts",
+      recordId: String(created.id),
+      action: "create",
+    });
   });
 });

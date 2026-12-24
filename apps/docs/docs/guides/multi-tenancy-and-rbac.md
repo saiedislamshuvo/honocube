@@ -244,7 +244,7 @@ ids cannot collide across tenants.
 Single-tenant deployments opt out explicitly, per plugin:
 
 ```typescript
-createWebhookPlugin({ tenancy: { mode: "single" } })
+createWebhookPlugin({ tenancy: { mode: "single" }, endpointStore, outboxStore, deliveryStore })
 ```
 
 That maps every request to one bucket (and is the only mode where
@@ -258,6 +258,8 @@ acknowledgement up front and a platform-admin gate on writes:
 ```typescript
 createCurrencyPlugin({
   scope: "global", // required — omitting it throws at startup
+  store: currencyStore, // Drizzle stores (or an explicit manager)
+  rateStore: exchangeRateStore,
   authorize: (c, ctx, { action }) =>
     action === "read" ? !!ctx?.user : !!ctx?.user?.isPlatformAdmin,
 })

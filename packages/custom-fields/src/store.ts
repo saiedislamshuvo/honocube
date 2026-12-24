@@ -8,9 +8,55 @@ import type { CustomFieldDefinition, PluginTenantScope } from "@honocube/contrac
 import { tagMemoryStore } from "@honocube/contracts";
 import {
   tenantScopeMatches,
+  tenantIdsEqual,
   assertTenantCreateAllowed,
   assertTenantImmutable,
 } from "@honocube/contracts";
+
+/**
+ * A definition already exists for (collection, name, tenant). The
+ * Drizzle tables enforce this with a unique index; the memory store
+ * enforces the same rule so behaviour does not depend on the store.
+ * Unstamped (legacy/global) definitions form one tenant bucket.
+ */
+export class CustomFieldDuplicateError extends Error {
+  readonly status = 409;
+  readonly code = "CUSTOM_FIELD_DUPLICATE";
+  constructor(collection: string, name: string) {
+    super(
+      `A custom field named "${name}" already exists for collection "${collection}" under this tenant.`
+    );
+    this.name = "CustomFieldDuplicateError";
+  }
+}
+
+export function isCustomFieldDuplicateError(
+  error: unknown
+): error is CustomFieldDuplicateError {
+  return (
+    error instanceof CustomFieldDuplicateError ||
+    (typeof error === "object" &&
+      error !== null &&
+      (error as { code?: unknown }).code === "CUSTOM_FIELD_DUPLICATE")
+  );
+}
+
+/** Throws CustomFieldDuplicateError on a (collection, name, tenant) clash. */
+export function assertNoDuplicateDefinition(
+  existing: Iterable<CustomFieldDefinition>,
+  candidate: CustomFieldDefinition
+): void {
+  for (const def of existing) {
+    if (
+      def.id !== candidate.id &&
+      def.collection === candidate.collection &&
+      def.name === candidate.name &&
+      tenantIdsEqual(def.tenantId, candidate.tenantId)
+    ) {
+      throw new CustomFieldDuplicateError(candidate.collection, candidate.name);
+    }
+  }
+}
 
 export interface CustomFieldDefStore {
   // Every operation takes an explicit tenant scope (C4): another
@@ -35,6 +81,7 @@ export function createMemoryCustomFieldDefStore(
   const store = new Map<string, CustomFieldDefinition>();
 
   for (const def of initialDefinitions) {
+    assertNoDuplicateDefinition(store.values(), def);
     store.set(def.id, def);
   }
 
@@ -58,6 +105,7 @@ export function createMemoryCustomFieldDefStore(
       };
       const existing = store.get(item.id);
       assertTenantCreateAllowed(existing?.tenantId, Boolean(existing), item.tenantId, scope);
+      assertNoDuplicateDefinition(store.values(), item);
       store.set(item.id, item);
       return item;
     },
@@ -66,6 +114,7 @@ export function createMemoryCustomFieldDefStore(
       if (!existing || !tenantScopeMatches(scope, existing.tenantId)) return undefined;
       assertTenantImmutable(existing.tenantId, updates.tenantId);
       const updated = { ...existing, ...updates, id, tenantId: existing.tenantId };
+      assertNoDuplicateDefinition(store.values(), updated);
       store.set(id, updated);
       return updated;
     },

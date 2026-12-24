@@ -5,9 +5,7 @@
 
 import { getNestedValue } from "@honocube/contracts";
 import type {
-  EmailTemplateCategory,
   EmailTokenDefinition,
-  EmailTemplateLocaleOverride,
   EmailTemplate,
   EmailLayout,
   RenderedEmail,

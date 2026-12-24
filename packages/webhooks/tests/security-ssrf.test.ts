@@ -3,6 +3,11 @@ import { createApp } from "@honocube/api";
 import type { OutboxRecord } from "@honocube/contracts";
 import { dispatchSingleWebhook } from "../src/pipeline.js";
 import { createWebhookPlugin } from "../src/plugin.js";
+import {
+  createMemoryOutboxStore,
+  createMemoryDeliveryStore,
+  createMemoryWebhookEndpointStore,
+} from "../src/store.js";
 import { createWebhookManager } from "../src/manager.js";
 import { createTestDb } from "./fixtures.js";
 
@@ -131,7 +136,7 @@ describe("C3 webhook SSRF", () => {
     const fetchFn = vi.fn(async () => new Response("ok", { status: 200 }));
     const app = createApp({
       adapter,
-      plugins: [createWebhookPlugin({ public: true, tenancy: { mode: "single" }, fetchFn: fetchFn as any })],
+      plugins: [createWebhookPlugin({ public: true, tenancy: { mode: "single" }, endpointStore: createMemoryWebhookEndpointStore(), outboxStore: createMemoryOutboxStore(), deliveryStore: createMemoryDeliveryStore(), fetchFn: fetchFn as any })],
     });
     const api = app.defineApi({});
 

@@ -85,7 +85,9 @@ const app = createApp({
 ```
 
 Several concerns can run on process-local state: rate-limit store,
-idempotency storage, realtime event bus, plugin stores. On Workers
+idempotency storage, realtime event bus — and plugin stores, when
+you explicitly choose a memory store (table-owning plugins require
+an explicit store; there is no implicit default). On Workers
 that means one map per isolate — silently split state. Declaring
 `runtime: "workers"` makes an *implicit* in-memory default throw at
 startup, naming the concern; pass a shared store (as above for

@@ -3,7 +3,15 @@
  *
  * The kernel and optional packages depend on these interfaces only —
  * implementations live in consumer land or in thin adapter packages
- * (Better Auth for auth, Resend/SES for email, BullMQ/CF Queues for jobs, …).
+ * (Better Auth for auth, Resend/SES for email, …).
+ *
+ * Cache, rate limiting and background jobs are vendor-port-only by
+ * decision (table-ports Phase 1): no shipped SQL adapters/tables for
+ * them. Cache/rate-limit state belongs in Redis/KV-class stores
+ * (atomic increments and TTLs are the point); jobs belong in a real
+ * queue (Cloudflare Queues, BullMQ, PgBoss) called directly from
+ * hooks/outbox consumers — the former dead `QueuePort` (never
+ * consumed by the kernel) was removed rather than kept as decoration.
  *
  * Request-scoped configs that reference Hono's `Context` (e.g.
  * `RateLimitConfig`, `NamingSeriesConfig`) stay in `@honocube/api` — this
@@ -102,8 +110,33 @@ export interface IdempotencyStorage {
   clear?(): Promise<void> | void;
 }
 
+/**
+ * One naming-series allocation request. `seriesKey` is the stored
+ * counter key: the resolved pattern prefix, plus the suffix when the
+ * pattern has one — two patterns sharing a prefix but differing in
+ * suffix are different series and must not share a counter (the old
+ * prefix-only signature made them collide).
+ */
+export interface NamingCounterRequest {
+  /** Resolved pattern text before the counter, e.g. "INV-2026-". */
+  prefix: string;
+  /** Resolved pattern text after the counter, e.g. "-BD". */
+  suffix: string;
+  /** Stored series key (prefix, plus suffix when present). Key counters by this. */
+  seriesKey: string;
+  /** Single write tenant, when tenancy is active. */
+  tenantId?: string;
+  /**
+   * The kernel write's transaction adapter, when allocation must join
+   * that transaction/batch. Reference adapters allocate through it;
+   * custom counters may ignore it (allocation then commits separately
+   * and a rolled-back write leaves a gap, never a duplicate).
+   */
+  tx?: any;
+}
+
 export interface NamingSeriesCounter {
-  getNext: (prefix: string, tenantId?: string, tx?: any) => Promise<number> | number;
+  getNext: (request: NamingCounterRequest) => Promise<number> | number;
 }
 
 // ---------------------------------------------------------------------------
@@ -150,16 +183,6 @@ export interface EmailPort {
   }) => Promise<void> | void;
 }
 
-/**
- * Background job queue (Cloudflare Queues, BullMQ, PgBoss…).
- */
-export interface QueuePort {
-  enqueue: (job: {
-    name: string;
-    payload?: any;
-    runAt?: Date | number;
-  }) => Promise<void> | void;
-}
 
 /**
  * Realtime transport (Durable Objects, Pusher, Ably, SSE…). The in-memory

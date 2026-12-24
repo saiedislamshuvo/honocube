@@ -1,8 +1,19 @@
--- Generated from @honocube/custom-fields/schema/sqlite (declareCustomFieldTable).
-CREATE TABLE IF NOT EXISTS custom_fields (
-  id TEXT PRIMARY KEY, collection TEXT NOT NULL, name TEXT NOT NULL,
-  label TEXT NOT NULL, type TEXT NOT NULL, options TEXT, default_value TEXT,
-  placeholder TEXT, description TEXT, required BOOLEAN, position INTEGER,
-  tenant_id TEXT
+-- Generated from @honocube/custom-fields/schema/postgres (declareCustomFieldTable)
+-- by scripts/generate-table-gists.mjs — do not edit by hand.
+-- Copy into your migration; Honocube never creates this table.
+CREATE TABLE "custom_fields" (
+  "id" text PRIMARY KEY,
+  "collection" text NOT NULL,
+  "name" text NOT NULL,
+  "label" text NOT NULL,
+  "type" text NOT NULL,
+  "options" jsonb NULL,
+  "default_value" text NULL,
+  "placeholder" text NULL,
+  "description" text NULL,
+  "required" boolean NULL,
+  "position" integer NULL,
+  "tenant_id" text NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS custom_fields_collection_tenant_idx ON custom_fields (collection, tenant_id);
+CREATE INDEX "custom_fields_collection_tenant_idx" ON "custom_fields" ("collection", "tenant_id");
+CREATE UNIQUE INDEX "custom_fields_collection_name_tenant_unique" ON "custom_fields" ("collection", "name", "tenant_id");

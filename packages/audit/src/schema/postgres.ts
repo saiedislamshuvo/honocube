@@ -1,6 +1,7 @@
 /**
  * PostgreSQL table factory for the audit log.
- * The single column contract — `schema/postgres.sql` is generated from this.
+ * The single column contract — `schema/postgres.sql` and the docs gist are
+ * generated from this factory (scripts/generate-table-gists.mjs).
  */
 
 import { pgTable, text, jsonb, timestamp, index } from "drizzle-orm/pg-core";

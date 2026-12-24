@@ -22,10 +22,7 @@ import {
   TableCell,
   Switch,
 } from "@honocube/ui";
-import {
-  STANDARD_CURRENCIES,
-  DEFAULT_EXCHANGE_RATES,
-} from "@honocube/contracts";
+import { STANDARD_CURRENCIES } from "@honocube/contracts";
 import type {
   CurrencyDefinition,
   ExchangeRate,
@@ -62,9 +59,11 @@ export function CurrencySettingsView({
     }));
   }, [customCurrencies, baseCurrency]);
 
-  const rates: ExchangeRate[] = useMemo(() => {
-    return customRates && customRates.length > 0 ? customRates : DEFAULT_EXCHANGE_RATES;
-  }, [customRates]);
+  // No shipped FX defaults: an unconfigured desk shows no rates.
+  const rates: ExchangeRate[] = useMemo(
+    () => customRates ?? [],
+    [customRates]
+  );
 
   const activeCurrenciesCount = useMemo(() => {
     return currencies.filter((c) => c.enabled !== false).length;

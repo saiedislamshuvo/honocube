@@ -1,14 +1,20 @@
 # Honocube API on Node (VPS)
 
 A deployable starter: one `posts` resource on SQLite/libSQL,
-API-key auth, guarded docs, and the shipped SQLite idempotency
-store, with systemd + Caddy deploy files. Full walkthrough:
+API-key auth, guarded docs, the shipped SQLite idempotency
+store, and the `@honocube/audit` table-owning plugin wired end
+to end (factory table in `src/schema.ts`, gist SQL in
+`migrations/0002_audit_logs.sql`, typed Drizzle store in
+`src/db.ts`, plugin + `audit: { enabled: true }` in
+`src/app.ts` — post mutations land in your `audit_logs` table,
+readable at `GET /audit-logs` behind the same API key), with
+systemd + Caddy deploy files. Full walkthrough:
 [Deploy on a VPS with Node](../../apps/docs/docs/guides/deploy-vps-node.md).
 
 ## Setup (your project)
 
 ```bash
-npm install @honocube/api hono drizzle-orm zod @libsql/client @hono/node-server
+npm install @honocube/api @honocube/audit hono drizzle-orm zod @libsql/client @hono/node-server
 cp .env.example .env   # set a real API_KEY
 yarn migrate           # applies migrations/*.sql to DATABASE_URL
 yarn dev:node          # build + node dist/index.js

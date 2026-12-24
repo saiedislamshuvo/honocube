@@ -12,10 +12,16 @@ Register an explicit persistence port through `plugins` (`createAuditPlugin`), r
 
 ```typescript
 import { createApp } from "@honocube/api";
-import { createAuditPlugin, createMemoryAuditLogStore } from "@honocube/audit";
+import { createAuditPlugin } from "@honocube/audit";
+import { createDrizzleAuditLogStore } from "@honocube/audit/drizzle";
+import { declareAuditTable } from "@honocube/audit/schema/postgres";
 
 const auditPlugin = createAuditPlugin({
-  store: createMemoryAuditLogStore(), // For development; choose a persistent store for production.
+  // A store is required — no implicit default. This is the durable
+  // wiring; createMemoryAuditLogStore() is the explicit dev/test
+  // choice. Copy the audit_logs gist from the feature-tables guide
+  // into your migration (or declare the table as here).
+  store: createDrizzleAuditLogStore({ db, table: declareAuditTable() }),
   authorize: (c, appContext) => appContext.user?.role === "admin",
 });
 
@@ -52,13 +58,27 @@ The audit runner logs persistence errors server-side without failing the main re
 
 Record selected resource mutations and attempt signed webhook deliveries with configurable retry metadata. Delivery is not guaranteed: configure persistent stores and a worker to process pending retries for a production deployment.
 
-Dispatch signed outbox events by registering `@honocube/webhooks` explicitly through `plugins`. Resource-level `outbox` selects what gets emitted; the package owns registry, delivery and retry storage.
+Dispatch signed outbox events by registering `@honocube/webhooks` explicitly through `plugins`. Resource-level `outbox` selects what gets emitted; the package owns registry, delivery and retry storage. All three stores are required — there is no implicit in-memory default; copy the `webhook_outbox` / `webhook_deliveries` / `webhook_endpoints` gists from the [feature-tables guide](./feature-tables.md) into your migration.
 
 ```typescript
 import { createApp } from "@honocube/api";
 import { createWebhookPlugin } from "@honocube/webhooks";
+import {
+  createDrizzleOutboxStore,
+  createDrizzleDeliveryStore,
+  createDrizzleWebhookEndpointStore,
+} from "@honocube/webhooks/drizzle";
+import {
+  declareOutboxTable,
+  declareWebhookDeliveryTable,
+  declareWebhookEndpointTable,
+} from "@honocube/webhooks/schema/postgres";
 
 const webhooksPlugin = createWebhookPlugin({
+  endpointStore: createDrizzleWebhookEndpointStore({ db, table: declareWebhookEndpointTable() }),
+  outboxStore: createDrizzleOutboxStore({ db, table: declareOutboxTable() }),
+  deliveryStore: createDrizzleDeliveryStore({ db, table: declareWebhookDeliveryTable() }),
+  authorize: (c, appContext) => appContext.user?.role === "admin",
   endpoints: [
     {
       url: "https://billing.example.com/webhooks/orders",
@@ -66,6 +86,7 @@ const webhooksPlugin = createWebhookPlugin({
       secret: process.env.WEBHOOK_SECRET!,
       events: ["orders.create", "orders.update"],
       enabled: true,
+      tenantId: "acme", // static endpoints are tenant-owned; no global endpoints
     },
   ],
   maxAttempts: 3,
@@ -84,7 +105,7 @@ export const ordersResource = app.defineResource({
 });
 ```
 
-The plugin records the outbox event through its `outboxStore`, then attempts delivery. Delivery errors are logged without rolling back the resource mutation. The default stores are memory-backed; persistent `outboxStore`, `deliveryStore` and `endpointStore` implementations are needed for durable delivery and restart recovery. A recorded pending event is not proof of delivery. Guard `/webhooks` routes with the plugin's `authorize` hook.
+The plugin records the outbox event through its `outboxStore`, then attempts delivery. Delivery errors are logged without rolling back the resource mutation. Stores are explicit and required: the Drizzle stores above give durable delivery and restart recovery; the `createMemory*` stores are a deliberate dev/test choice and lose pending events on restart. A recorded pending event is not proof of delivery. Guard `/webhooks` routes with the plugin's `authorize` hook.
 
 ### Signature verification
 
@@ -121,6 +142,7 @@ Widen the policy only as the operator, never from tenant input:
 
 ```typescript
 const webhooksPlugin = createWebhookPlugin({
+  endpointStore, outboxStore, deliveryStore, // as above
   outbound: {
     // Strong mode: pin egress to hosts you control.
     allowedHosts: ["billing.example.com", "*.partner.example.net"],

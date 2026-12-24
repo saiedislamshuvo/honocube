@@ -2,7 +2,7 @@
 
 HonoCube is a kernel with an orbit (RFC 0002):
 
-- `@honocube/contracts` — types, ports (AuthPort/EmailPort/FxRatePort/DnsProviderPort/QueuePort/TransportPort), pure helpers. Zero dependencies.
+- `@honocube/contracts` — types, ports (AuthPort/EmailPort/FxRatePort/DnsProviderPort/TransportPort), pure helpers. Zero dependencies.
 - `@honocube/api` — the kernel: resources, CRUD, relations, query/search, validation, OCC, naming series, workflow states, tenancy/RBAC hooks, event bus + outbox seam. Zero schema, zero vendors.
 - Plugin packages (opt-in via `createApp({ plugins: [...] })`, plugin apiVersion 1; nothing mounted by default): `@honocube/audit`, `@honocube/webhooks`, `@honocube/custom-fields`, `@honocube/notifications`, `@honocube/automation`, `@honocube/media`, `@honocube/import`, `@honocube/currency`, `@honocube/domains`, `@honocube/email`.
 - Admin layer: `@honocube/core` (headless + theme contracts), `@honocube/ui` (shadcn primitives), `@honocube/ui-extras` (charts/barcode/scanner), `@honocube/app` (turnkey admin).

@@ -59,8 +59,12 @@ describe("honocube generate (Issue #268)", () => {
     expect(() => generate("nope")).toThrow(/Unknown plugin/);
     // import is the one plugin package with no tables of its own.
     expect(() => generate("import")).toThrow(/import owns no tables/);
-    expect(() => generate("currency", { dialect: "postgres", out: tmpOut() })).toThrow(
-      /ships no postgres schema\. Available: sqlite/
+    // Phase 3 shipped pg/mysql SQL for every plugin, so currency
+    // postgres now emits (the CLI copies shipped schema/<dialect>.sql).
+    const currencyPg = generate("currency", { dialect: "postgres", out: tmpOut() });
+    expect(currencyPg.files[0].sql).toContain("numeric(20, 10)");
+    expect(() => generate("currency", { dialect: "oracle" as any, out: tmpOut() })).toThrow(
+      /ships no oracle schema\. Available: sqlite, postgres, mysql/
     );
   });
 });

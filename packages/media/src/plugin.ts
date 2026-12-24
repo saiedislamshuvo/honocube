@@ -13,13 +13,19 @@ import {
   tenantScopeMatches,
   isPluginTenantConflictError,
   assertStoreChoice,
-  tagMemoryStore,
 } from "@honocube/contracts";
 import type { MediaAssetStore, MediaAsset } from "./store.js";
-import { createMemoryMediaAssetStore, assertSafeMediaUrl, MediaUrlError } from "./store.js";
+import { assertSafeMediaUrl, MediaUrlError } from "./store.js";
 
 export interface MediaPluginOptions {
-  store?: MediaAssetStore;
+  /**
+   * Persistence port — required; there is no implicit in-memory
+   * default (table-ports pattern, audit precedent). Pass the Drizzle
+   * store from `@honocube/media/drizzle`, your own port
+   * implementation, or `createMemoryMediaAssetStore()` as an explicit
+   * dev/test choice.
+   */
+  store: MediaAssetStore;
   authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
   /** Tenant isolation (C4); default multi, `{mode:"single"}` opts out. */
   tenancy?: PluginTenancyOptions;
@@ -30,9 +36,16 @@ export interface MediaPluginOptions {
   state?: RuntimeStateConfig;
 }
 
-export function createMediaPlugin(options: MediaPluginOptions = {}): Plugin {
-  const store = options.store ??
-    tagMemoryStore(createMemoryMediaAssetStore(), "media.store", "implicit");
+export function createMediaPlugin(options: MediaPluginOptions): Plugin {
+  if (!options?.store) {
+    throw new Error(
+      `createMediaPlugin: store is required — there is no implicit ` +
+        `in-memory default. Pass the Drizzle store from ` +
+        `"@honocube/media/drizzle", your own port implementation, ` +
+        `or createMemoryMediaAssetStore() as an explicit dev/test choice.`
+    );
+  }
+  const store = options.store;
   const assertStore = (runtime?: RuntimeKind, state?: RuntimeStateConfig) =>
     assertStoreChoice({ concern: "media.store", store, runtime, state });
   if (options.runtime !== undefined || options.state !== undefined) {

@@ -1,62 +1,111 @@
+/**
+ * Drizzle-backed MediaAssetStore (optional — import from
+ * `@honocube/media/drizzle`).
+ *
+ * Bring your own table: copy the per-dialect gist from the
+ * feature-tables guide into your schema/migration (or declare it
+ * with the shipped `./schema/*` factories), then pass `{ db, table }`.
+ * Existing tables with different JS property names work via the
+ * `columns` mapping; differing storage shapes via `transforms`.
+ * Honocube never creates the table.
+ *
+ * `size` is a byte count (`bigint` mode-number on PostgreSQL/MySQL —
+ * files pass 2 GiB); `createdAt`/`updatedAt` are canonical ISO
+ * strings shaped per column (`timestamptz`/`timestamp`/text).
+ * Attachments are not a separate table: `collection`/`recordId`
+ * carry the record link.
+ */
+
 import { eq, and, or, isNull } from "drizzle-orm";
-import type { PluginTenantScope } from "@honocube/contracts";
+import type { PluginTenantScope, TableAdapterOptions } from "@honocube/contracts";
 import {
   tenantScopeMatches,
   tenantScopeCondition,
   assertTenantCreateAllowed,
   assertTenantImmutable,
+  createColumnMapper,
+  shapeTimestampForColumn,
+  parseTimestampColumn,
 } from "@honocube/contracts";
 import type { MediaAsset, MediaAssetStore } from "./store.js";
 import { assertSafeMediaUrl } from "./store.js";
 
-const tenantCond = (scope: PluginTenantScope, column: any) =>
-  column ? tenantScopeCondition(scope, column, { eq, or, isNull }) : undefined;
+/** Canonical media-asset fields the adapter maps onto your table. */
+export type MediaAssetField =
+  | "id" | "filename" | "mimeType" | "size" | "url" | "path" | "checksum"
+  | "recordId" | "collection" | "tenantId" | "createdAt" | "updatedAt";
+
+export const MEDIA_ASSET_FIELDS: readonly MediaAssetField[] = [
+  "id", "filename", "mimeType", "size", "url", "path", "checksum",
+  "recordId", "collection", "tenantId", "createdAt", "updatedAt",
+];
+
+export type DrizzleMediaAssetStoreOptions<TDb = any, TTable = any> =
+  TableAdapterOptions<TDb, TTable, MediaAssetField>;
+
 const andAll = (conds: any[]) => {
   const present = conds.filter(Boolean);
   return present.length === 0 ? undefined : present.length === 1 ? present[0] : and(...present);
 };
 
-export function createDrizzleMediaAssetStore(options: { db: any; table: any }): MediaAssetStore {
-  const { db, table } = options;
-  const toRow = (asset: MediaAsset) => ({
-    id: asset.id,
-    filename: asset.filename,
-    mimeType: asset.mimeType,
-    size: asset.size,
-    url: asset.url,
-    path: asset.path ?? null,
-    checksum: asset.checksum ?? null,
-    recordId: asset.recordId == null ? null : String(asset.recordId),
-    collection: asset.collection ?? null,
-    tenantId: asset.tenantId == null ? null : String(asset.tenantId),
-    createdAt: asset.createdAt ?? null,
-    updatedAt: asset.updatedAt ?? null,
+export function createDrizzleMediaAssetStore<TDb = any, TTable = any>(
+  options: DrizzleMediaAssetStoreOptions<TDb, TTable>
+): MediaAssetStore {
+  const { db, table } = options as { db: any; table: any };
+  const mapper = createColumnMapper<MediaAssetField>({
+    table,
+    fields: MEDIA_ASSET_FIELDS,
+    columns: options.columns,
+    transforms: options.transforms,
+    owner: "media asset store",
   });
-  const fromRow = (row: any): MediaAsset => ({
-    id: row.id,
-    filename: row.filename,
-    mimeType: row.mimeType,
-    size: Number(row.size),
-    url: row.url,
-    path: row.path ?? undefined,
-    checksum: row.checksum ?? undefined,
-    recordId: row.recordId ?? undefined,
-    collection: row.collection ?? undefined,
-    tenantId: row.tenantId ?? undefined,
-    createdAt: row.createdAt ?? undefined,
-    updatedAt: row.updatedAt ?? undefined,
-  });
+  const col = (field: MediaAssetField) => mapper.column(field) as any;
+  const tenantCond = (scope: PluginTenantScope) =>
+    tenantScopeCondition(scope, col("tenantId"), { eq, or, isNull });
+
+  const toValues = (asset: MediaAsset) =>
+    mapper.toDbValues({
+      id: asset.id,
+      filename: asset.filename,
+      mimeType: asset.mimeType,
+      size: Number(asset.size),
+      url: asset.url,
+      path: asset.path ?? null,
+      checksum: asset.checksum ?? null,
+      recordId: asset.recordId == null ? null : String(asset.recordId),
+      collection: asset.collection ?? null,
+      tenantId: asset.tenantId == null ? null : String(asset.tenantId),
+      createdAt: shapeTimestampForColumn(col("createdAt"), asset.createdAt ?? null),
+      updatedAt: shapeTimestampForColumn(col("updatedAt"), asset.updatedAt ?? null),
+    });
+  const fromRow = (row: any): MediaAsset => {
+    const r = mapper.fromDbRow(row);
+    return {
+      id: r.id as string,
+      filename: r.filename as string,
+      mimeType: r.mimeType as string,
+      size: Number(r.size),
+      url: r.url as string,
+      path: (r.path as string | null) ?? undefined,
+      checksum: (r.checksum as string | null) ?? undefined,
+      recordId: (r.recordId as string | null) ?? undefined,
+      collection: (r.collection as string | null) ?? undefined,
+      tenantId: (r.tenantId as string | null) ?? undefined,
+      createdAt: parseTimestampColumn(r.createdAt),
+      updatedAt: parseTimestampColumn(r.updatedAt),
+    };
+  };
   const getRaw = async (id: string) => {
-    const [row] = await db.select().from(table).where(eq(table.id, id)).limit(1);
+    const [row] = await db.select().from(table).where(eq(col("id"), id)).limit(1);
     return row ? fromRow(row) : undefined;
   };
   const store: MediaAssetStore = {
     async list(scope, filter) {
       // Collection/recordId equality in SQL (perf B); record_id is stored
       // as text, so compare the string form. JS filters stay as backstop.
-      const conds: any[] = [tenantCond(scope, table.tenantId)];
-      if (filter?.collection) conds.push(eq(table.collection, filter.collection));
-      if (filter?.recordId !== undefined) conds.push(eq(table.recordId, String(filter.recordId)));
+      const conds: any[] = [tenantCond(scope)];
+      if (filter?.collection) conds.push(eq(col("collection"), filter.collection));
+      if (filter?.recordId !== undefined) conds.push(eq(col("recordId"), String(filter.recordId)));
       let query = db.select().from(table).$dynamic();
       const cond = andAll(conds);
       if (cond) query = query.where(cond);
@@ -71,7 +120,7 @@ export function createDrizzleMediaAssetStore(options: { db: any; table: any }): 
       const [row] = await db
         .select()
         .from(table)
-        .where(andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]))
+        .where(andAll([eq(col("id"), id), tenantCond(scope)]))
         .limit(1);
       const item = row ? fromRow(row) : undefined;
       return item && tenantScopeMatches(scope, item.tenantId) ? item : undefined;
@@ -85,8 +134,8 @@ export function createDrizzleMediaAssetStore(options: { db: any; table: any }): 
       };
       const existing = await getRaw(item.id);
       assertTenantCreateAllowed(existing?.tenantId, Boolean(existing), item.tenantId, scope);
-      if (existing) await db.update(table).set(toRow(item)).where(eq(table.id, item.id));
-      else await db.insert(table).values(toRow(item));
+      if (existing) await db.update(table).set(toValues(item)).where(eq(col("id"), item.id));
+      else await db.insert(table).values(toValues(item));
       return item;
     },
     async update(id, updates, scope) {
@@ -97,17 +146,17 @@ export function createDrizzleMediaAssetStore(options: { db: any; table: any }): 
       const updated = { ...existing, ...updates, id, tenantId: existing.tenantId, updatedAt: new Date().toISOString() };
       await db
         .update(table)
-        .set(toRow(updated))
-        .where(andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]));
+        .set(toValues(updated))
+        .where(andAll([eq(col("id"), id), tenantCond(scope)]));
       return updated;
     },
     async delete(id, scope) {
       if (!(await store.get(id, scope))) return false;
-      await db.delete(table).where(andAll([eq(table.id, id), tenantCond(scope, table.tenantId)]));
+      await db.delete(table).where(andAll([eq(col("id"), id), tenantCond(scope)]));
       return true;
     },
     async clear(scope) {
-      const cond = tenantCond(scope, table.tenantId);
+      const cond = tenantCond(scope);
       if (cond) await db.delete(table).where(cond);
       else if (scope.mode === "system") await db.delete(table);
     },

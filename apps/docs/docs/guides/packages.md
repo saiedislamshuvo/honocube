@@ -8,7 +8,7 @@ Honocube is a **kernel with an orbit** (RFC 0002). This page is the map — what
 
 | Layer | Package | What it is |
 |---|---|---|
-| **Shared contracts** | `@honocube/contracts` | Types, ports (`AuthPort`, `EmailPort`, `FxRatePort`, `DnsProviderPort`, `QueuePort`, `TransportPort`), pure helpers. **Zero dependencies, zero state.** The one definition site. |
+| **Shared contracts** | `@honocube/contracts` | Types, ports (`AuthPort`, `EmailPort`, `FxRatePort`, `DnsProviderPort`, `TransportPort`), pure helpers. **Zero dependencies, zero state.** The one definition site. |
 | **Kernel** | `@honocube/api` | Resources, CRUD, relations, query/search, validation, OCC, naming series, workflow state machines, tenancy/RBAC hooks, event bus + outbox seam. **Zero schema, zero vendors** — everything external is a port. |
 | **Admin (headless)** | `@honocube/core` | Collection/form/table state machines, routing, theme-slot contracts. Never imports api runtime (locked by test). |
 | **Admin (UI)** | `@honocube/ui` | Unopinionated shadcn/Radix primitives. |
@@ -26,7 +26,7 @@ Honocube is a **kernel with an orbit** (RFC 0002). This page is the map — what
 | | `@honocube/email` | Email template engine + `EmailPort` sending |
 | **Domain packs** | `@honocube/pack-erp` | ERP widgets: `./documents`, `./inventory`, `./org`, `./finance` |
 | **Auth** | *(a port, not a package)* | Honocube ships no auth. Fill `AppConfig.auth` yourself — [bring your own auth](../core-concepts/auth.md#bring-your-own-auth) — or follow the [Better Auth recipe](./better-auth.md) |
-| **Tooling** | `@honocube/cli` | `honocube generate <plugin>` — emits plugin schema DDL |
+| **Tooling** | `@honocube/cli` | Optional helper; the documented path for plugin tables is copying the per-dialect gist from the [feature-tables guide](./feature-tables.md) into your own schema/migration |
 
 Plugin packages mount through one seam:
 
@@ -37,7 +37,7 @@ createApp({
   auth: { resolve: myResolveHook, getRole: (ctx) => ctx.user?.role },
   plugins: [
     createAuditPlugin({ store }),
-    createWebhookPlugin({ endpoints }),
+    createWebhookPlugin({ endpoints, endpointStore, outboxStore, deliveryStore }),
     // … nothing is mounted unless listed (RFC 0002 P5)
   ],
 });
@@ -62,6 +62,6 @@ Third-party plugins use the same contract — see [Writing plugins](./writing-pl
 Every plugin package's tests demonstrate all four (RFC 0002 §3.3) — pick per deployment:
 
 1. **Memory store** — tests, demos, single-isolate.
-2. **Declared schema + Drizzle store** — `declareXTable()` + `honocube generate`.
-3. **Bring-your-own table** — point the store adapter at existing columns (legacy/strangler-fig migrations).
+2. **Declared schema + Drizzle store** — copy the per-dialect gist from the [feature-tables guide](./feature-tables.md) into your schema/migration (or declare it with `declareXTable()`), pass `{ db, table }` to the adapter. Honocube never creates the table.
+3. **Bring-your-own table** — point the store adapter at your existing table and map renamed properties with `columns: { tenantId: "orgId" }` (legacy/strangler-fig migrations); differing storage shapes go through `transforms`.
 4. **Custom port** — implement the store interface against anything (KV, Redis, an internal API).

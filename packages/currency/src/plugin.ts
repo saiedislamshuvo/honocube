@@ -8,13 +8,22 @@
  */
 
 import type { Plugin, PluginContext, PluginAuthorizeContext, RuntimeKind, RuntimeStateConfig } from "@honocube/contracts";
-import { guardPluginApp, assertStoreChoice, tagMemoryStore } from "@honocube/contracts";
+import { guardPluginApp, assertStoreChoice } from "@honocube/contracts";
 import type { CurrencyManager } from "@honocube/contracts";
 import { createCurrencyManager } from "./base-manager.js";
 import { createPersistentCurrencyManager } from "./manager.js";
 import type { PersistentCurrencyManager, PersistentCurrencyManagerConfig } from "./types.js";
 
 export interface CurrencyPluginOptions extends PersistentCurrencyManagerConfig {
+  /**
+   * Persistence — `manager`, or both `store` and `rateStore`, is
+   * required; there is no implicit in-memory default (table-ports
+   * pattern, audit precedent). Pass the Drizzle stores from
+   * `@honocube/currency/drizzle` (seed config in `currencies` /
+   * `exchangeRates` fills missing rows), your own ports, or
+   * `createCurrencyManager()` as an explicit in-memory dev/test
+   * choice via `manager`.
+   */
   manager?: CurrencyManager | PersistentCurrencyManager;
   /**
    * Guards every /currencies route. Currency data is global (below), so
@@ -47,25 +56,26 @@ export function createCurrencyPlugin(options: CurrencyPluginOptions): Plugin {
         "actions with a platform-admin authorize hook."
     );
   }
+  if (!options.manager && !(options.store && options.rateStore)) {
+    throw new Error(
+      `createCurrencyPlugin: manager, or both store and rateStore, is ` +
+        `required — there is no implicit in-memory default. Pass the ` +
+        `Drizzle stores from "@honocube/currency/drizzle", your own ` +
+        `ports, or createCurrencyManager() as an explicit in-memory ` +
+        `dev/test choice.`
+    );
+  }
   const { manager: provided, authorize, public: publicAccess, scope: _scope, runtime, state, ...config } = options;
+  // Placeholder until ensureManager() hydrates the persistent manager
+  // from the provided stores on first route use.
   let manager: CurrencyManager | PersistentCurrencyManager = provided ??
-    tagMemoryStore(createCurrencyManager(config), "currency.manager", "implicit");
-  // Fail-fast defaults (P0.6): without a provided manager AND both
-  // persistent stores, part of the catalog/rates lives only in this
-  // process's memory — implicit, so it throws under workers/node-multi.
-  // A provided memory manager is explicit: allowed with a warning.
+    createCurrencyManager(config);
+  // Fail-fast defaults (P0.6): a provided memory manager is explicit:
+  // allowed with a warning under workers/node-multi. Provided stores
+  // are the persistent path and need no assertion.
   const assertManager = (rt?: RuntimeKind, st?: RuntimeStateConfig) => {
     if (provided) {
       assertStoreChoice({ concern: "currency.manager", store: provided, runtime: rt, state: st });
-    } else if (!(config.store && config.rateStore)) {
-      assertStoreChoice({
-        concern: "currency.manager",
-        store: manager,
-        source: "implicit",
-        runtime: rt,
-        state: st,
-        guidance: "Pass both store and rateStore (or a persistent manager) so currencies and rates are shared.",
-      });
     }
   };
   if (runtime !== undefined || state !== undefined) assertManager(runtime, state);

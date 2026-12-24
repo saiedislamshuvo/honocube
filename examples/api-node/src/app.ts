@@ -3,6 +3,8 @@ import type { Context, MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { createApp } from "@honocube/api";
 import type { AppConfig, IdempotencyStorage } from "@honocube/api";
+import { createAuditPlugin } from "@honocube/audit";
+import type { AuditLogStore } from "@honocube/audit";
 import { posts } from "./schema.js";
 
 type AppContext = { role: "api-key" };
@@ -29,6 +31,13 @@ export interface CreateApiOptions {
   trustProxy?: boolean;
   /** Shared idempotency storage (shipped SQLite store — see index.ts). */
   idempotencyStorage: IdempotencyStorage;
+  /**
+   * Audit plugin store (required, explicit — see db.ts). The
+   * table-owning plugin pattern end to end: gist/factory table in
+   * schema.ts + migration, typed Drizzle adapter, plugin mounted
+   * here, `audit: { enabled: true }` on the resource below.
+   */
+  auditStore: AuditLogStore;
 }
 
 /** Length-checked constant-time comparison for the API key. */
@@ -90,6 +99,19 @@ export function createApi(options: CreateApiOptions) {
     runtime: options.runtime ?? "node-single",
     trustProxy: options.trustProxy ?? false,
     idempotency: { enabled: true, storage: options.idempotencyStorage },
+    plugins: [
+      createAuditPlugin({
+        store: options.auditStore,
+        // Same API-key gate as the resource; /audit-logs is
+        // fail-closed without an authorize hook.
+        authorize: (_c, ctx) => ctx?.role === "api-key",
+        // This starter is single-tenant (no tenancy configured);
+        // say so explicitly instead of leaving routes to 403 on an
+        // unresolved tenant. Multi-tenant apps drop this and the
+        // plugin scopes every read to the resolved tenant.
+        tenancy: { mode: "single" },
+      }),
+    ],
     middleware: [apiKeyMiddleware(options.apiKey)],
     getContext: () => ({ role: "api-key" }),
   });
@@ -100,6 +122,7 @@ export function createApi(options: CreateApiOptions) {
     authorize: (ctx) => ctx?.role === "api-key",
     methods: ["list", "detail", "create", "update", "delete", "aggregate"],
     aggregate: { enabled: true },
+    audit: { enabled: true },
     versionControl: { field: "version" },
     validator: z.object({
       title: z.string().min(3),

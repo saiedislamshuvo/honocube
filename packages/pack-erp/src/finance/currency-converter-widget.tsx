@@ -18,7 +18,6 @@ import {
   convertCurrency,
   formatMoney,
   STANDARD_CURRENCIES,
-  DEFAULT_EXCHANGE_RATES,
 } from "@honocube/contracts";
 import type {
   CurrencyDefinition,
@@ -47,10 +46,13 @@ export function CurrencyConverterWidget({
     return Object.values(STANDARD_CURRENCIES);
   }, [customCurrencies]);
 
-  const activeRates: ExchangeRate[] = useMemo(() => {
-    if (customRates && customRates.length > 0) return customRates;
-    return DEFAULT_EXCHANGE_RATES;
-  }, [customRates]);
+  // No shipped FX defaults: without caller-provided rates the
+  // converter honestly reports "rate unavailable" instead of
+  // converting at a fabricated rate.
+  const activeRates: ExchangeRate[] = useMemo(
+    () => customRates ?? [],
+    [customRates]
+  );
 
   const conversion = useMemo(() => {
     try {
@@ -59,8 +61,12 @@ export function CurrencyConverterWidget({
         onConvert(res);
       }
       return { success: true, result: res, error: null };
-    } catch (err: any) {
-      return { success: false, result: null, error: err?.message || "Rate unavailable" };
+    } catch (err) {
+      return {
+        success: false,
+        result: null,
+        error: err instanceof Error ? err.message : "Rate unavailable",
+      };
     }
   }, [amount, from, to, activeRates, baseCurrency, onConvert]);
 

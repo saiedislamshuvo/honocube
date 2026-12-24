@@ -11,11 +11,9 @@ import {
   SYSTEM_TENANT_SCOPE,
   PluginTenantConflictError,
   assertStoreChoice,
-  tagMemoryStore,
 } from "@honocube/contracts";
 import type {
   AutomationRule,
-  AutomationActionConfig,
   AutomationActionResult,
   AutomationExecutionResult,
   AutomationEngineOptions,
@@ -24,16 +22,17 @@ import type {
   RealtimeEvent,
 } from "@honocube/contracts";
 import type { AutomationRuleStore, AutomationRunStore } from "./store.js";
-import {
-  createMemoryAutomationRuleStore,
-  createMemoryAutomationRunStore,
-} from "./store.js";
 
 export interface AutomationEngineExOptions extends AutomationEngineOptions {
-  /** Persistence port for rules (memory by default). */
-  ruleStore?: AutomationRuleStore;
-  /** Persistence port for execution logs (memory by default). */
-  runStore?: AutomationRunStore;
+  /**
+   * Persistence ports — required; there is no implicit in-memory
+   * default (table-ports pattern, audit precedent). Pass the Drizzle
+   * stores from `@honocube/automation/drizzle`, your own port
+   * implementations, or the memory factories as an explicit dev/test
+   * choice.
+   */
+  ruleStore: AutomationRuleStore;
+  runStore: AutomationRunStore;
 }
 
 /**
@@ -58,8 +57,17 @@ export function validateAutomationRuleOutbound(
  * Creates a low-code workflow automation engine for conditional trigger-condition-action execution.
  */
 export function createAutomationEngine(
-  options: AutomationEngineExOptions = {}
+  options: AutomationEngineExOptions
 ): AutomationEngine {
+  if (!options?.ruleStore || !options?.runStore) {
+    throw new Error(
+      `createAutomationEngine: ruleStore and runStore are required — there is ` +
+        `no implicit in-memory default. Pass the Drizzle stores from ` +
+        `"@honocube/automation/drizzle", your own port implementations, ` +
+        `or createMemoryAutomationRuleStore() / createMemoryAutomationRunStore() ` +
+        `as an explicit dev/test choice.`
+    );
+  }
   for (const rule of options.initialRules ?? []) {
     validateAutomationRuleOutbound(rule, options.outbound);
   }
@@ -68,29 +76,28 @@ export function createAutomationEngine(
       ? { ...rule, tenantId: scopeForEventTenant(undefined, options.tenancy)!.tenantId }
       : rule
   );
-  // Fail-fast defaults (P0.6): implicit memory stores throw under a
-  // declared workers/node-multi runtime; explicit memory warns.
+  // Fail-fast defaults (P0.6): an explicitly passed memory store is
+  // allowed with a warning under workers/node-multi; it is never
+  // chosen implicitly.
   assertStoreChoice({
     concern: "automation.rule-store",
     store: options.ruleStore,
-    source: options.ruleStore ? undefined : "implicit",
     runtime: options.runtime,
     state: options.state,
   });
   assertStoreChoice({
     concern: "automation.run-store",
     store: options.runStore,
-    source: options.runStore ? undefined : "implicit",
     runtime: options.runtime,
     state: options.state,
   });
-  const ruleStore = options.ruleStore ??
-    tagMemoryStore(createMemoryAutomationRuleStore(initialRules), "automation.rule-store", "implicit");
-  const ruleInitialization = options.ruleStore
-    ? Promise.all(initialRules.map((rule) => ruleStore.add(rule)))
-    : Promise.resolve([]);
-  const runStore = options.runStore ??
-    tagMemoryStore(createMemoryAutomationRunStore(options.maxLogsLimit || 500), "automation.run-store", "implicit");
+  const ruleStore = options.ruleStore;
+  // Seed initial rules into the provided store (idempotent re-add of
+  // the same id/tenant); awaited before dispatch and rule reads.
+  const ruleInitialization = Promise.all(
+    initialRules.map((rule) => ruleStore.add(rule))
+  );
+  const runStore = options.runStore;
   // Observe initialization rejections immediately so a supplied failing port
   // cannot become an unhandled rejection before its next awaited operation.
   ruleInitialization.catch(() => undefined);

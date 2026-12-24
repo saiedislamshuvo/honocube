@@ -1,6 +1,9 @@
 /**
- * SQLite table factory for media asset metadata.
- * The single column contract — `schema/sqlite.sql` is generated from this.
+ * SQLite / Cloudflare D1 table factory for media asset metadata.
+ * The single column contract — `schema/sqlite.sql` and the docs gist
+ * are generated from this factory (scripts/generate-table-gists.mjs).
+ * Attachments are deliberately not a table here yet — `collection`/
+ * `record_id` carry the link (Phase 3 scope).
  */
 
 import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
@@ -26,3 +29,5 @@ export function declareMediaAssetTable(name = "media_assets") {
     index(`${name}_record_idx`).on(table.collection, table.recordId),
   ]);
 }
+
+export type MediaAssetTable = ReturnType<typeof declareMediaAssetTable>;

@@ -251,13 +251,15 @@ describe("naming series branches", () => {
       .resolves.toBe("DHK-t1--03");
   });
 
-  it("custom counter port receives prefix and tenant key", async () => {
+  it("custom counter port receives prefix, suffix, series key and tenant", async () => {
     const counter = { getNext: vi.fn(async () => 12) };
     await expect(generateSeriesNumber(
       config({ field: "code", pattern: "INV-####", counter }),
       {}, { tenantId: "t9" }, {}, undefined, fakeTx()))
       .resolves.toBe("INV-0012");
-    expect(counter.getNext).toHaveBeenCalledWith("INV-", "t9", expect.anything());
+    expect(counter.getNext).toHaveBeenCalledWith(expect.objectContaining({
+      prefix: "INV-", suffix: "", seriesKey: "INV-", tenantId: "t9",
+    }));
   });
 
   it("array tenant without a stamped write tenant is a loud 400", async () => {

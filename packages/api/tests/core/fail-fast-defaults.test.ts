@@ -13,6 +13,7 @@ import { createAutomationPlugin } from "../../../automation/src/plugin.js";
 import { createCustomFieldsPlugin } from "../../../custom-fields/src/plugin.js";
 import { createMemoryCustomFieldDefStore } from "../../../custom-fields/src/store.js";
 import { createEmailPlugin } from "../../../email/src/plugin.js";
+import { createMemoryEmailTemplateStore } from "../../../email/src/store.js";
 import { createMediaPlugin } from "../../../media/src/plugin.js";
 import { createNotificationsPlugin } from "../../../notifications/src/plugin.js";
 import { createWebhookPlugin } from "../../../webhooks/src/plugin.js";
@@ -194,22 +195,31 @@ describe("fail-fast defaults (P0.6)", () => {
   });
 
   it("plugin factories refuse implicit memory stores under a declared workers runtime", () => {
+    // Automation stores are explicit/required (Phase 3).
     expect(() => createAutomationPlugin({ runtime: "workers" } as any))
-      .toThrow(/HONOCUBE_MEMORY_STORE_AUTOMATION_RULE_STORE/);
+      .toThrow(/ruleStore and runStore are required/);
+    // Custom-fields store is explicit/required (Phase 2).
     expect(() => createCustomFieldsPlugin({ runtime: "workers" } as any))
-      .toThrow(/HONOCUBE_MEMORY_STORE_CUSTOM_FIELDS_STORE/);
+      .toThrow(/store is required/);
+    // Email store is explicit/required (Phase 3).
     expect(() => createEmailPlugin({ runtime: "workers" } as any))
-      .toThrow(/HONOCUBE_MEMORY_STORE_EMAIL_STORE/);
+      .toThrow(/store is required/);
+    // Media store is explicit/required (Phase 3).
     expect(() => createMediaPlugin({ runtime: "node-multi" } as any))
-      .toThrow(/HONOCUBE_MEMORY_STORE_MEDIA_STORE/);
+      .toThrow(/store is required/);
+    // Notifications stores are explicit/required (Phase 3).
     expect(() => createNotificationsPlugin({ runtime: "workers" } as any))
-      .toThrow(/HONOCUBE_MEMORY_STORE_NOTIFICATIONS_STORE/);
+      .toThrow(/store and ruleStore are required/);
+    // Webhooks stores are explicit/required (Phase 2): no implicit
+    // memory default exists to refuse under workers.
     expect(() => createWebhookPlugin({ runtime: "workers" } as any))
-      .toThrow(/HONOCUBE_MEMORY_STORE_WEBHOOKS_ENDPOINT_STORE/);
+      .toThrow(/endpointStore is required/);
+    // Currency manager/stores are explicit/required (Phase 3).
     expect(() => createCurrencyPlugin({ scope: "global", runtime: "workers" } as any))
-      .toThrow(/HONOCUBE_MEMORY_STORE_CURRENCY_MANAGER/);
+      .toThrow(/manager, or both store and rateStore, is required/);
+    // Domains store/manager is explicit/required (Phase 3).
     expect(() => createDomainsPlugin({ runtime: "workers" } as any))
-      .toThrow(/HONOCUBE_MEMORY_STORE_DOMAINS_MANAGER/);
+      .toThrow(/store or manager is required/);
   });
 
   it("explicit plugin memory store is allowed under workers with a warning; audit precedent holds", () => {
@@ -234,16 +244,23 @@ describe("fail-fast defaults (P0.6)", () => {
   });
 
   it("app-level runtime threads through PluginContext to plugin registration", () => {
-    const workersApp = createApp({ adapter: fakeAdapter, runtime: "workers" } as any);
-    expect(() =>
-      workersApp.defineApi({}, { plugins: [createEmailPlugin({ public: true })] } as any)
-    ).toThrow(/HONOCUBE_MEMORY_STORE_EMAIL_STORE/);
+    // Email store is explicit/required (Phase 3): an explicitly passed
+    // memory store under workers is allowed with a warning at
+    // registration (the implicit default that used to throw is gone).
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const workersApp = createApp({ adapter: fakeAdapter, runtime: "workers" } as any);
+      workersApp.defineApi({}, { plugins: [createEmailPlugin({ public: true, store: createMemoryEmailTemplateStore() })] } as any);
+      expect(warn.mock.calls.flat().join("\n")).toMatch(/HONOCUBE_MEMORY_STORE_EMAIL_STORE/);
+    } finally {
+      warn.mockRestore();
+    }
 
     const { warns, logger } = captureLogger();
     const singleApp = createApp({
       adapter: fakeAdapter, logger, runtime: "node-single",
     } as any);
-    singleApp.defineApi({}, { plugins: [createEmailPlugin({ public: true })] } as any);
+    singleApp.defineApi({}, { plugins: [createEmailPlugin({ public: true, store: createMemoryEmailTemplateStore() })] } as any);
     expect(warns).toEqual([]);
   });
 });

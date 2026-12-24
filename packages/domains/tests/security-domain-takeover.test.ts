@@ -118,8 +118,10 @@ describe("C1 domain takeover", () => {
       plugins: [
         createDomainsPlugin({
           public: true,
-          rootDomain: "example.com",
-          verifyDns: async () => ({ verified: true }),
+          manager: createDomainManager({
+            rootDomain: "example.com",
+            verifyDns: async () => ({ verified: true }),
+          }),
           authorize: async () => true,
         }),
       ],

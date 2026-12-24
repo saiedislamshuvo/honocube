@@ -1,9 +1,10 @@
 /**
  * PostgreSQL table factory for runtime custom fields.
- * The single column contract — `schema/postgres.sql` is generated from this.
+ * The single column contract — `schema/postgres.sql` and the docs gist are
+ * generated from this factory (scripts/generate-table-gists.mjs).
  */
 
-import { pgTable, text, integer, jsonb, boolean, index } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, jsonb, boolean, index, uniqueIndex } from "drizzle-orm/pg-core";
 
 export function declareCustomFieldTable(name = "custom_fields") {
   return pgTable(name, {
@@ -18,10 +19,20 @@ export function declareCustomFieldTable(name = "custom_fields") {
     description: text("description"),
     required: boolean("required"),
     position: integer("position"),
-    tenantId: text("tenant_id"),
+    // NOT NULL with '' sentinel for unstamped (legacy/global)
+    // definitions, so the unique index below also covers them —
+    // NULL tenants would be distinct under a unique index.
+    tenantId: text("tenant_id").notNull().default(""),
   }, (table) => [
     // Definition list: collection + tenant scope (perf B). The
     // collection prefix also serves collection-only lookups.
     index(`${name}_collection_tenant_idx`).on(table.collection, table.tenantId),
+    uniqueIndex(`${name}_collection_name_tenant_unique`).on(
+      table.collection,
+      table.name,
+      table.tenantId
+    ),
   ]);
 }
+
+export type CustomFieldTable = ReturnType<typeof declareCustomFieldTable>;

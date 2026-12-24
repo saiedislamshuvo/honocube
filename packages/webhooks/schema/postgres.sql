@@ -1,22 +1,49 @@
--- Generated from @honocube/webhooks/schema/sqlite (declare*Table factories).
-CREATE TABLE IF NOT EXISTS webhook_outbox (
-  id TEXT PRIMARY KEY, resource TEXT NOT NULL, record_id TEXT NOT NULL,
-  event TEXT NOT NULL, payload TEXT, headers TEXT, tenant_id TEXT,
-  status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
-  last_error TEXT, next_retry_at TEXT, created_at TEXT NOT NULL, updated_at TEXT
+-- Generated from @honocube/webhooks/schema/postgres (declare*Table factories)
+-- by scripts/generate-table-gists.mjs — do not edit by hand.
+-- Copy into your migration; Honocube never creates these tables.
+CREATE TABLE "webhook_outbox" (
+  "id" text PRIMARY KEY,
+  "resource" text NOT NULL,
+  "record_id" text NOT NULL,
+  "event" text NOT NULL,
+  "payload" jsonb NULL,
+  "headers" jsonb NULL,
+  "tenant_id" text NULL,
+  "status" text NOT NULL DEFAULT 'pending',
+  "attempts" integer NOT NULL DEFAULT 0,
+  "last_error" text NULL,
+  "next_retry_at" timestamptz NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NULL
 );
-CREATE TABLE IF NOT EXISTS webhook_deliveries (
-  id TEXT PRIMARY KEY, outbox_id TEXT, endpoint_url TEXT NOT NULL,
-  event TEXT NOT NULL, attempt BOOLEAN NOT NULL DEFAULT TRUE, status_code INTEGER,
-  duration_ms INTEGER NOT NULL DEFAULT 0, error TEXT, request_headers TEXT,
-  request_payload TEXT, response_body TEXT, tenant_id TEXT, timestamp TEXT NOT NULL
+CREATE INDEX "webhook_outbox_status_retry_idx" ON "webhook_outbox" ("status", "next_retry_at");
+CREATE TABLE "webhook_deliveries" (
+  "id" text PRIMARY KEY,
+  "outbox_id" text NULL,
+  "endpoint_url" text NOT NULL,
+  "event" text NOT NULL,
+  "attempt" integer NOT NULL DEFAULT 1,
+  "status_code" integer NULL,
+  "duration_ms" integer NOT NULL DEFAULT 0,
+  "error" text NULL,
+  "request_headers" jsonb NULL,
+  "request_payload" jsonb NULL,
+  "response_body" text NULL,
+  "tenant_id" text NULL,
+  "timestamp" timestamptz NOT NULL
 );
-CREATE TABLE IF NOT EXISTS webhook_endpoints (
-  id TEXT PRIMARY KEY, name TEXT, description TEXT, url TEXT NOT NULL,
-  secret TEXT NOT NULL, events TEXT, headers TEXT,
-  enabled BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT,
-  created_at TEXT, updated_at TEXT
+CREATE INDEX "webhook_deliveries_tenant_timestamp_idx" ON "webhook_deliveries" ("tenant_id", "timestamp");
+CREATE TABLE "webhook_endpoints" (
+  "id" text PRIMARY KEY,
+  "name" text NULL,
+  "description" text NULL,
+  "url" text NOT NULL,
+  "secret" text NOT NULL,
+  "events" jsonb NULL,
+  "headers" jsonb NULL,
+  "enabled" boolean NOT NULL DEFAULT true,
+  "tenant_id" text NULL,
+  "created_at" timestamptz NULL,
+  "updated_at" timestamptz NULL
 );
-CREATE INDEX IF NOT EXISTS webhook_outbox_status_retry_idx ON webhook_outbox (status, next_retry_at);
-CREATE INDEX IF NOT EXISTS webhook_deliveries_tenant_timestamp_idx ON webhook_deliveries (tenant_id, timestamp);
-CREATE INDEX IF NOT EXISTS webhook_endpoints_tenant_idx ON webhook_endpoints (tenant_id);
+CREATE INDEX "webhook_endpoints_tenant_idx" ON "webhook_endpoints" ("tenant_id");

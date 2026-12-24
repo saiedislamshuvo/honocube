@@ -67,7 +67,7 @@ await client.execute(`
 `);
 
 // 3. App. Declare your runtime: in-memory defaults (rate limit,
-//    idempotency, event bus, plugin stores) are correct on one
+//    idempotency, event bus) are correct on one
 //    long-lived process and throw at startup under "workers" /
 //    "node-multi" unless you pass shared stores — see
 //    "Fail-fast defaults" below. Forwarded headers are ignored
@@ -266,18 +266,21 @@ await seedSqliteNamingCounter(adapter, { tenantId: "", series: "INV-", value: 10
 
 Idempotency keys use an atomic claim (`claim`/`complete`/`release` on
 the storage port), re-authorize before replay, and cache 2xx responses
-only. A shared SQLite/D1 store ships
-(`createSqliteIdempotencyStorage` + `declareSqliteIdempotencyTable`,
-see "Idempotency storage" below). A legacy get/set-only storage throws
+only. Shared stores ship for every dialect
+(`createSqliteIdempotencyStorage` / `createPostgresIdempotencyStorage`
+/ `createMysqlIdempotencyStorage` + their `declare*IdempotencyTable`
+factories, see "Idempotency storage" below). A legacy get/set-only storage throws
 at startup unless `idempotency.allowLegacyStorage: true` is set
 explicitly.
 
 ## Fail-fast defaults (runtime / memory stores)
 
 Several concerns can run on process-local state: the rate-limit store,
-idempotency storage, the realtime event bus, and plugin stores
+idempotency storage, and the realtime event bus — plus plugin stores
 (automation, custom-fields, email, media, notifications, webhooks,
-currency, domains). That is correct on one long-lived process and
+currency, domains) when you explicitly choose a memory store;
+table-owning plugins require an explicit store, never an implicit
+default. That is correct on one long-lived process and
 silently wrong on Cloudflare Workers (one map per isolate) or behind
 multiple Node instances (one map per instance, lost on restart).
 
@@ -328,12 +331,17 @@ client-generated UUID as `id` (parent and children then run as one D1
 batch), split the create into separate calls, or use a driver with
 interactive transactions such as libSQL.
 
-### Idempotency storage (shipped SQLite/D1 store + reference SQL)
+### Idempotency storage (shipped stores for every dialect + reference SQL)
 
 The implicit default is in-memory and therefore fails fast under
 `workers`/`node-multi` when idempotency is enabled. For shared
-deployments a SQLite/D1 store ships in the box:
-`createSqliteIdempotencyStorage` implements the atomic
+deployments a store ships in the box for every dialect —
+`createSqliteIdempotencyStorage` (SQLite/D1),
+`createPostgresIdempotencyStorage`, `createMysqlIdempotencyStorage`,
+each with its `declare*IdempotencyTable` factory and a copy-paste
+gist (Drizzle definition + SQL) in the
+[feature-tables guide](https://honocube.com/docs/guides/feature-tables).
+The SQLite/D1 store implements the atomic
 `claim`/`complete`/`release` port over one table, so two instances (or
 Workers isolates) sharing a database cannot both execute the same key.
 Create the table with the exported schema factory in your migrations

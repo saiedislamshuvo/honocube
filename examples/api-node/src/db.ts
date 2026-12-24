@@ -4,6 +4,8 @@ import {
   createDrizzleAdapter,
   createSqliteIdempotencyStorage,
 } from "@honocube/api";
+import { createDrizzleAuditLogStore } from "@honocube/audit/drizzle";
+import { auditLogs } from "./schema.js";
 
 /**
  * Database wiring shared by the server and the migrate script.
@@ -25,5 +27,8 @@ export function createDb(databaseUrl: string) {
     db,
     adapter,
     idempotencyStorage: createSqliteIdempotencyStorage(adapter),
+    // Explicit persistent store for the audit plugin — no implicit
+    // in-memory default. Pointed at your audit_logs table above.
+    auditStore: createDrizzleAuditLogStore({ db, table: auditLogs }),
   };
 }

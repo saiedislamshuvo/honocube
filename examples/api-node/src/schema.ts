@@ -1,5 +1,6 @@
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { declareSqliteIdempotencyTable } from "@honocube/api";
+import { declareAuditTable } from "@honocube/audit/schema/sqlite";
 
 /**
  * Your table. Honocube imposes no schema — you own the DDL/migrations
@@ -23,3 +24,13 @@ export const posts = sqliteTable("posts", {
  * safe for idempotency (no per-instance in-memory key space).
  */
 export const honocubeIdempotency = declareSqliteIdempotencyTable();
+
+/**
+ * Audit plugin table (table-owning plugin, end to end): the
+ * factory declares the same table the feature-tables cookbook
+ * gist shows for SQLite; migrations/0002_audit_logs.sql creates
+ * it. Honocube never creates it — you own the migration. An
+ * existing table with different property names would work via
+ * the adapter's `columns: { tenantId: "orgId" }` mapping instead.
+ */
+export const auditLogs = declareAuditTable();

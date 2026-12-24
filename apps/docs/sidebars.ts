@@ -55,6 +55,7 @@ const sidebars: SidebarsConfig = {
         'guides/theme-contract',
         'guides/better-auth',
         'guides/packages',
+        'guides/feature-tables',
         'guides/writing-plugins',
         'guides/backup-ops',
         'guides/deploy-cloudflare-workers-d1',

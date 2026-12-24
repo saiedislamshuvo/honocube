@@ -1,6 +1,7 @@
 /**
  * MySQL table factory for the audit log.
- * The single column contract — `schema/mysql.sql` is generated from this.
+ * The single column contract — `schema/mysql.sql` and the docs gist are
+ * generated from this factory (scripts/generate-table-gists.mjs).
  */
 
 import { mysqlTable, varchar, text, json, timestamp, index } from "drizzle-orm/mysql-core";

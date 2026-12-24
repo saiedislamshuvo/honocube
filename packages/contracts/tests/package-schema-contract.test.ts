@@ -53,7 +53,7 @@ describe("Optional-package schema exports and metadata (issue #336)", () => {
       media: ["media_assets_tenant_collection_record_idx", "media_assets_record_idx"],
       audit: ["audit_logs_tenant_record_timestamp_idx", "audit_logs_record_idx", "audit_logs_timestamp_idx"],
       webhooks: ["webhook_outbox_status_retry_idx", "webhook_deliveries_tenant_timestamp_idx", "webhook_endpoints_tenant_idx"],
-      "custom-fields": ["custom_fields_collection_tenant_idx"],
+      "custom-fields": ["custom_fields_collection_tenant_idx", "custom_fields_collection_name_tenant_unique"],
       email: ["email_templates_tenant_category_locale_idx"],
       domains: ["tenant_domains_tenant_idx", "tenant_domains_domain_unique"],
     };
@@ -64,7 +64,9 @@ describe("Optional-package schema exports and metadata (issue #336)", () => {
         if (!existsSync(sqlPath) || !existsSync(factoryPath)) continue;
         const sql = readFileSync(sqlPath, "utf8");
         const factory = readFileSync(factoryPath, "utf8");
-        const sqlIndexes = [...sql.matchAll(/(?:UNIQUE )?INDEX (?:IF NOT EXISTS )?([a-z0-9_]+)/g)].map((m) => m[1]!);
+        // Factory-derived SQL quotes identifiers ("..." / `...`);
+        // older hand-written SQL does not. Accept both.
+        const sqlIndexes = [...sql.matchAll(/(?:UNIQUE )?INDEX (?:IF NOT EXISTS )?["`]?([a-z0-9_]+)["`]?/g)].map((m) => m[1]!);
         const factorySuffixes = [...factory.matchAll(/(?:uniqueIndex|index)\(`\$\{name\}(_[a-z0-9_]+)`\)/g)].map((m) => m[1]!);
         // Every checked-in index is declared by the factory (as
         // `${name}<suffix>`) and vice versa — neither side drifts.
@@ -86,10 +88,14 @@ describe("Optional-package schema exports and metadata (issue #336)", () => {
       const manifest = readPackageJson(pkg);
       const source = join(repoRoot, pkg, "src/drizzle.ts");
       expect(Boolean(manifest.exports["./drizzle"]), `adapter export mismatch in ${pkg}`).toBe(existsSync(source));
-      // No unverified dialect is advertised merely because another package ships it.
-      if (pkg !== "audit" && pkg !== "webhooks" && pkg !== "custom-fields") {
-        expect(manifest.exports["./schema/postgres"]).toBeUndefined();
-        expect(manifest.exports["./schema/mysql"]).toBeUndefined();
+      // Table-ports: every table-owning plugin ships all three
+      // dialects (factory + SQL gist); import owns no tables.
+      for (const dialect of ["sqlite", "postgres", "mysql"]) {
+        const advertised = Boolean(manifest.exports[`./schema/${dialect}`]);
+        expect(advertised, `${pkg} must ${pkg === "import" ? "not " : ""}advertise ./schema/${dialect}`).toBe(pkg !== "import");
+        if (pkg !== "import") {
+          expect(manifest.exports[`./schema/${dialect}.sql`]).toBe(`./schema/${dialect}.sql`);
+        }
       }
     }
   });
