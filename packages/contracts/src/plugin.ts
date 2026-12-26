@@ -88,11 +88,37 @@ export interface PluginEventBus {
  * backend internals (tables, columns, policy) are not exposed to plugins,
  * consistent with the no-`/meta` decision.
  */
-export interface PluginResourceInfo {
+/**
+ * Result of a kernel record-authorization check for a plugin route
+ * that acts on one composed resource record (e.g. metadata values).
+ * `status` mirrors the resource route itself: 403 when record-
+ * independent policy denies (same answer for missing ids), 404 when
+ * the row is missing, out of scope, or row-level policy denies.
+ */
+export type PluginRecordAuthorization =
+  | { allowed: true }
+  | { allowed: false; status: 403 | 404 };
+
+export interface PluginResourceInfo<AppContext = unknown> {
   /** Resource name as declared in `defineResource({ name })`. */
   name: string;
   /** Mount path key used in `defineApi({ <path>: resource })`. */
   path: string;
+  /**
+   * Kernel seam: authorize `action` on one record exactly as the
+   * resource route would — record-independent policy first (403),
+   * then scoped/tenanted row load and row-level policy (404).
+   * Plugins acting on a composed record (metadata values) must call
+   * this and fail closed on denial; absent only for resources the
+   * kernel did not compose (routes/service-only mounting), where the
+   * plugin's own `authorize` hook is the only gate.
+   */
+  authorizeRecord?: (
+    c: PluginRequestContext<AppContext>,
+    appContext: AppContext,
+    action: "detail" | "update",
+    recordId: string
+  ) => Promise<PluginRecordAuthorization>;
   /**
    * The resource opted into per-resource metadata (`metadata: true`
    * on its config). The metadata plugin uses this to fail assembly

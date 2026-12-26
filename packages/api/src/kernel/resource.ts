@@ -8,6 +8,7 @@ import { createAuditSeams } from "../extensions/audit.js";
 import { createPolicyEnforcer } from "../policy/index.js";
 import { resolveAppContext } from "../auth/request-context.js";
 import { validateFieldRules } from "../policy/access/field.js";
+import { checkAccessPreload, checkRowAccess } from "../policy/access/permission.js";
 import { createProjector } from "../kernel/projection.js";
 import { getTimestampFieldsFor } from "../kernel/timestamps.js";
 import { createWithResolver } from "../kernel/with-resolver.js";
@@ -58,9 +59,10 @@ export function defineResourceRouter<
   symbols: {
     resourceConfig: symbol;
     realtimePolicy: symbol;
+    recordAuthorizer: symbol;
   }
 ): ResourceApp<Env, TSelect, TInsert> {
-  const { resourceConfig: RESOURCE_CONFIG, realtimePolicy: REALTIME_POLICY } = symbols;
+  const { resourceConfig: RESOURCE_CONFIG, realtimePolicy: REALTIME_POLICY, recordAuthorizer: RECORD_AUTHORIZER } = symbols;
   const app = new Hono<{ Bindings: Env }>();
 
   // Fail-fast defaults (P0.6) for standalone defineResource callers who
@@ -436,6 +438,49 @@ export function defineResourceRouter<
     globalConfig, config, checkRateLimit, checkAccess, resolveTenancyContext, getAdapter, methods
   );
   (app as any)[REALTIME_POLICY] = realtimeSubscription;
+
+  // Record-authorization seam for plugins acting on one composed
+  // record (metadata values): exactly the resource route's own
+  // sequence — record-independent policy before load (403, same for
+  // missing ids), scoped/tenanted row load, row-level policy (404).
+  // Editing a record's metadata therefore needs the same permission
+  // as editing the record; there is no plugin-side shortcut.
+  (app as any)[RECORD_AUTHORIZER] = async (
+    c: any,
+    appContext: any,
+    action: "detail" | "update",
+    recordId: string
+  ) => {
+    try {
+      await checkAccessPreload(checkAccess, appContext, action);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403) {
+        return { allowed: false, status: 403 };
+      }
+      throw err;
+    }
+    const adapter = getAdapter(c);
+    const tenancy = await resolveTenancyContext(c, appContext, adapter);
+    const predicate = buildRecordPredicate(
+      recordId,
+      appContext,
+      adapter,
+      action === "update"
+        ? tenancy.writeTenantCondition || tenancy.tenantCondition
+        : tenancy.tenantCondition
+    );
+    const record = await adapter.findFirst(config.table, { where: predicate });
+    if (!record) return { allowed: false, status: 404 };
+    try {
+      await checkRowAccess(checkAccess, appContext, action, record);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        return { allowed: false, status: 404 };
+      }
+      throw err;
+    }
+    return { allowed: true };
+  };
 
   /**
    * Helper to process file uploads in payload

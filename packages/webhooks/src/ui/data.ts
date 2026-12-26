@@ -16,14 +16,20 @@ export function createWebhooksClient(client: ApiClient) {
       const res = await client.get<WebhookEndpoint[]>("/webhooks");
       return res.data ?? [];
     },
-    /**
-     * POST /webhooks — matches WebhookManagerDialog `onSaveEndpoint`.
-     * The plugin has no update route yet: saving an existing endpoint id
-     * answers 409, so edits need delete + recreate until an update route
-     * lands (deferred backend gap, not hidden here).
-     */
+    /** POST /webhooks — create (matches WebhookManagerDialog `onSaveEndpoint` for a new endpoint). */
     async saveEndpoint(endpoint: WebhookEndpoint): Promise<WebhookEndpoint> {
       const res = await client.post<WebhookEndpoint>("/webhooks", endpoint);
+      return res.data;
+    },
+    /**
+     * PUT /webhooks/:id — partial update in place; omitted fields
+     * (including the write-only secret) keep their stored values.
+     */
+    async updateEndpoint(endpoint: WebhookEndpoint): Promise<WebhookEndpoint> {
+      const res = await client.put<WebhookEndpoint>(
+        `/webhooks/${encodeURIComponent(endpoint.id)}`,
+        endpoint
+      );
       return res.data;
     },
     /** DELETE /webhooks/:id */

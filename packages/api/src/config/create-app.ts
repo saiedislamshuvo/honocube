@@ -33,6 +33,7 @@ export function createApp<Env extends Record<string, unknown> = Record<string, u
     resourceConfig: symbol;
     apiConfig: symbol;
     realtimePolicy: symbol;
+    recordAuthorizer: symbol;
   }
 ) {
   // Copy the config so the caller's object is never mutated. The defaults are
