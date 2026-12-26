@@ -1,12 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
 import { z } from "zod";
-import { createApp } from "../../src/core/factory.js";
-import { createEventBus } from "../../src/realtime/event-bus.js";
+import { createApp } from "../../src/config/factory.js";
+import { createEventBus } from "../../src/events/event-bus.js";
 import { eventFrame, realtimeStreamResponse } from "../../src/events/stream.js";
-import { resolveAppContext } from "../../src/auth/request-context.js";
-import { canMemoised } from "../../src/auth/permission.js";
+import { resolveAppContext } from "../../src/policy/request-context.js";
+import { canMemoised } from "../../src/policy/auth-permission.js";
 import { getUserRoles } from "../../src/policy/roles.js";
-import { generateOpenApiSpec } from "../../src/utils/openapi.js";
+import { generateOpenApiSpec } from "../../src/http/spec.js";
 import { createTestDb, posts, comments } from "../fixtures/db.js";
 
 const validator = z.object({

@@ -6,7 +6,7 @@ import {
   parseBatchUpdateBody,
   parseBatchDeleteBody,
   partialValidator,
-} from "../../src/core/validation.js";
+} from "../../src/kernel/validation.js";
 import { ValidationError } from "../../src/utils/errors.js";
 
 describe("Validation & Standard Schema", () => {

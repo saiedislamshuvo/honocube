@@ -1,6 +1,6 @@
 import { ApiError } from "../../utils/errors.js";
 import { getUserRoles } from "../roles.js";
-import { canMemoised } from "../../auth/permission.js";
+import { canMemoised } from "../../policy/auth-permission.js";
 
 export type FieldRuleValue =
   | boolean

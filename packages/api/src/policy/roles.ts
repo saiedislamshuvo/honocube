@@ -1,10 +1,10 @@
 /**
  * Resolves the caller's roles through the optional auth port `getRole` or by
  * inspecting the appContext's role fields (idiomatic Better Auth shape).
- * Identity lives in auth/ — this is the role projection policy uses for RBAC.
+ * Identity lives in policy/auth-*.ts — this is the role projection policy uses for RBAC.
  *
  * Memoised per (globalConfig, appContext) identity: the appContext is the
- * request-start capability snapshot (see auth/request-context.ts), so one
+ * request-start capability snapshot (see policy/request-context.ts), so one
  * request pays one `getRole` call no matter how many rows/fields check
  * roles, and a fresh request (fresh appContext) re-reads them. Rejections
  * are evicted, never cached. Non-object configs/contexts skip the memo.

@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { RESOURCE_CONFIG, API_CONFIG } from "../core/factory.js";
+import { RESOURCE_CONFIG, API_CONFIG } from "../config/factory.js";
 import type { ResourceConfig } from "../types.js";
 import type { TestResourceParams, TestAppParams, TestExecutionReport, TestCaseResult } from "./types.js";
 

@@ -2,7 +2,7 @@ import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { sqliteTable, integer, text } from "drizzle-orm/sqlite-core";
 import { relations, sql } from "drizzle-orm";
-import { createDrizzleAdapter } from "../../src/adapters/drizzle.js";
+import { createDrizzleAdapter } from "../../src/data/drizzle.js";
 
 export const users = sqliteTable("users", {
   id: integer("id").primaryKey({ autoIncrement: true }),

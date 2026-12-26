@@ -4,7 +4,7 @@ import {
   tsvectorSearchGist,
   fulltextSearchGist,
   searchGists,
-} from "../../src/search/gists.js";
+} from "../../src/data/search/gists.js";
 import {
   assertSearchIdentifier,
   buildFts5Subquery,
@@ -12,7 +12,7 @@ import {
   buildFulltextCondition,
   resolveSearchStrategy,
   syncVirtualTableRecord,
-} from "../../src/search/engine.js";
+} from "../../src/data/search/engine.js";
 import { sql } from "drizzle-orm";
 import {
   setupDialect,

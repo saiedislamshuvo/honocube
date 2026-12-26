@@ -29,7 +29,7 @@ describe("kernel boundaries (RFC 0002 §6)", () => {
   });
 
   it("kernel has no persistence config (P1: zero schema)", () => {
-    const factory = read("packages/api/src/core/factory.ts");
+    const factory = read("packages/api/src/config/factory.ts");
     const types = read("packages/api/src/types.ts");
     for (const src of [factory, types]) {
       // No table-shaped config for plugin persistence. (ResourceConfig.table
@@ -43,7 +43,7 @@ describe("kernel boundaries (RFC 0002 §6)", () => {
   });
 
   it("kernel imports no vendor SDKs (P3: everything is a port)", () => {
-    const factory = read("packages/api/src/core/factory.ts");
+    const factory = read("packages/api/src/config/factory.ts");
     const types = read("packages/api/src/types.ts");
     for (const src of [factory, types]) {
       expect(src).not.toMatch(/from ["'](node:|pg|mysql2|better-auth|resend|@aws-sdk|stripe)/);
@@ -52,7 +52,7 @@ describe("kernel boundaries (RFC 0002 §6)", () => {
   });
 
   it("factory keeps only seams and resource routes — no module admin routes", () => {
-    const factory = read("packages/api/src/core/factory.ts");
+    const factory = read("packages/api/src/config/factory.ts");
     // The Phase 3 module routes moved to plugins; these must not return.
     for (const route of [
       '"/notifications"',

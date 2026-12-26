@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { createApp } from "../../src/core/factory.js";
+import { createApp } from "../../src/config/factory.js";
 import { createTestDb, users, posts, comments } from "../fixtures/db.js";
 
 // P0.3 / H3: related-row tenant visibility is decided from the RAW row

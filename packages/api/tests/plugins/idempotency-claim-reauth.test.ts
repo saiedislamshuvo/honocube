@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { createApp } from "../../src/core/factory.js";
-import { createMemoryIdempotencyStorage } from "../../src/utils/idempotency.js";
+import { createApp } from "../../src/config/factory.js";
+import { createMemoryIdempotencyStorage } from "../../src/infra/idempotency.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 
 // P0.2 / H5: atomic claim, authorize before replay, cache 2xx only.

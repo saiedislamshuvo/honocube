@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { mysqlTable, int, varchar } from "drizzle-orm/mysql-core";
-import { createApp } from "../../src/core/factory.js";
-import { createDrizzleAdapter } from "../../src/adapters/drizzle.js";
+import { createApp } from "../../src/config/factory.js";
+import { createDrizzleAdapter } from "../../src/data/drizzle.js";
 import {
   rowsPerChunk, resolveMaxParams, mapReturnedRows, extractReturnedRows,
 } from "../../src/kernel/multi-row-insert.js";

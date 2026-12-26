@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { ApiError, errorBody, ValidationError } from "../utils/errors.js";
 import type { EventBusSubscriptionFilter } from "../types.js";
-import { resolveAppContext } from "../auth/request-context.js";
+import { resolveAppContext } from "../policy/request-context.js";
 
 /**
  * Builds the HTTP event-stream policy for a resource. The returned callback

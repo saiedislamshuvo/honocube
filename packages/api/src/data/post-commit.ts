@@ -1,4 +1,4 @@
-import type { DatabaseAdapter } from "../adapters/base.js";
+import type { DatabaseAdapter } from "./base.js";
 
 export const AFTER_COMMIT = Symbol.for("honocube.afterCommit");
 

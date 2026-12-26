@@ -149,7 +149,7 @@ export async function allowedWorkflowActions(
 ): Promise<string[]> {
   if (!config.workflow) return [];
   const { currentState } = resolveWorkflowState(config.workflow, record);
-  const { createPermissionChecker } = await import("../auth/permission.js");
+  const { createPermissionChecker } = await import("../policy/auth-permission.js");
   const allowed: string[] = [];
   for (const transition of normalizeWorkflowTransitions(config.workflow)) {
     if (!transitionFromMatches(transition, currentState)) continue;

@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import type { DatabaseAdapter, DatabaseStrategy } from "../adapters/base.js";
+import type { DatabaseAdapter, DatabaseStrategy } from "../data/base.js";
 
 /**
  * App-level configuration for Honocube resources. Re-exported from `types.ts`

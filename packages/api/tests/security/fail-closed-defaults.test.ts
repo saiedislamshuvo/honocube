@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { createApp } from "../../src/core/factory.js";
+import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 import { createAuditPlugin } from "../../../audit/src/index.js";
 import { createMemoryAuditLogStore } from "../../../audit/src/store.js";

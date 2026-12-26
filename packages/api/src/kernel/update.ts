@@ -5,7 +5,7 @@ import {
   versionsMatch,
   preconditionFailedError,
   occFailedError,
-} from "../utils/occ.js";
+} from "../policy/occ.js";
 
 /**
  * Updates a single record through the shared write pipeline. Direct

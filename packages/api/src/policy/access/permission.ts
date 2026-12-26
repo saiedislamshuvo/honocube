@@ -1,7 +1,7 @@
 import type { ResourceMethodName } from "../../kernel/method-registry.js";
 import { ApiError } from "../../utils/errors.js";
 import { getUserRoles } from "../roles.js";
-import { createPermissionChecker } from "../../auth/permission.js";
+import { createPermissionChecker } from "../../policy/auth-permission.js";
 
 /** Extra per-operation policy, used by custom actions. */
 export interface AccessCheckOptions {

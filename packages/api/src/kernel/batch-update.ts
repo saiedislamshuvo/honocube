@@ -1,4 +1,4 @@
-import { parseBatchUpdateItemsBody } from "../core/validation.js";
+import { parseBatchUpdateItemsBody } from "../kernel/validation.js";
 import { loadBatchRows, assertBatchSize } from "./batch-shared.js";
 import { checkRowAccess } from "../policy/access/permission.js";
 

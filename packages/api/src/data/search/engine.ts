@@ -1,6 +1,6 @@
-import { ResourceSearchConfig, ResourceVirtualTableConfig, ResourceTsvectorConfig } from "../types.js";
-import { DatabaseAdapter } from "../adapters/base.js";
-import { ApiError } from "../utils/errors.js";
+import { ResourceSearchConfig, ResourceVirtualTableConfig, ResourceTsvectorConfig } from "../../types.js";
+import { DatabaseAdapter } from "../base.js";
+import { ApiError } from "../../utils/errors.js";
 
 /**
  * A search configuration that cannot run on the configured dialect.

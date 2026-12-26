@@ -1,6 +1,6 @@
 import { ApiError } from "../utils/errors.js";
 import { checkAccessPreload, checkRowAccess } from "../policy/access/permission.js";
-import { buildVersionEtag, isNotModified } from "../utils/occ.js";
+import { buildVersionEtag, isNotModified } from "../policy/occ.js";
 import { allowedWorkflowActions } from "../policy/workflow.js";
 import { resolveTrashedAccess } from "./trashed.js";
 

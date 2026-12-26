@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { createApp } from "../../src/core/factory.js";
+import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts, comments } from "../fixtures/db.js";
-import { escapeLikePattern, buildLikeCondition } from "../../src/search/engine.js";
+import { escapeLikePattern, buildLikeCondition } from "../../src/data/search/engine.js";
 import { sql } from "drizzle-orm";
 
 const validator = z.object({

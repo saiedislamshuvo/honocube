@@ -1,7 +1,7 @@
 import { Hono, Context } from "hono";
 import type { Plugin } from "@honocube/contracts";
 import type { ApiOptions, OpenApiDocsConfig, AppConfig, ExtractVersion, ApiApp, EventBusSubscriptionFilter } from "../types.js";
-import { generateOpenApiSpec, renderScalarDocsHtml } from "../utils/openapi.js";
+import { generateOpenApiSpec, renderScalarDocsHtml } from "../http/spec.js";
 import { realtimeStreamResponse, DEFAULT_MAX_SUBSCRIBERS } from "../events/stream.js";
 import { subscriberCapReached } from "../events/visibility.js";
 import { resolveResourceMethods } from "../kernel/method-registry.js";
@@ -9,7 +9,7 @@ import { ApiError, errorBody } from "../utils/errors.js";
 import { createPluginApp, registerPlugins } from "../plugin/index.js";
 import { registerAfterCommit } from "../data/post-commit.js";
 import { assertImportPluginInstalled } from "../kernel/import.js";
-import { resolveAppContext } from "../auth/request-context.js";
+import { resolveAppContext } from "../policy/request-context.js";
 
 
 /**

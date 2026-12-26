@@ -2,11 +2,11 @@ import type { Context } from "hono";
 import { ApiError } from "../utils/errors.js";
 import type { TenancyValue } from "../types.js";
 import { assertStoreChoice, tagMemoryStore } from "@honocube/contracts";
-import { createMemoryRateLimitStore, parseWindow } from "../utils/rate-limit.js";
+import { createMemoryRateLimitStore, parseWindow } from "./rate-limit.js";
 import { getClientIp, isTrustProxy } from "../http/request-info.js";
 import { getUserRoles } from "../policy/roles.js";
 import { deniedReadFields } from "../policy/access/field.js";
-import { canMemoised } from "../auth/permission.js";
+import { canMemoised } from "../policy/auth-permission.js";
 
 /** cyrb53 — small deterministic hash; cache keys need no crypto strength. */
 function hashPolicy(material: string): string {

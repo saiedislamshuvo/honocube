@@ -16,6 +16,12 @@ Nothing here is published. Internal dependency ranges and package
 versions are intentionally untouched until that gate, so the workspace
 keeps installing as one train.
 
+### Internal layout
+
+- `packages/api/src` consolidated from 19 folders to 11 (`config`, `http`,
+  `kernel`, `data`, `policy`, `plugin`, `schema`, `events`, `infra`,
+  `testing`, `utils`). Public exports and behavior unchanged.
+
 ### Examples and deploy guides
 
 - **Deployable API starters** in `examples/`: `api-workers`

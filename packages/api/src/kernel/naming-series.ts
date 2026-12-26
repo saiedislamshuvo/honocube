@@ -1,5 +1,5 @@
 import { ApiError, errorChainMatches } from "../utils/errors.js";
-import { buildLikeCondition } from "../search/engine.js";
+import { buildLikeCondition } from "../data/search/engine.js";
 import {
   allocateNamingCounterValue,
   resolveNamingCounterShape,

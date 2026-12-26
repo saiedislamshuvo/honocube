@@ -1,12 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
 import { z } from "zod";
-import { createApp } from "../../src/core/factory.js";
+import { createApp } from "../../src/config/factory.js";
 import {
   createMemoryRateLimitStore,
   createRedisRateLimiter,
   createUpstashRateLimiter,
   parseWindow,
-} from "../../src/utils/rate-limit.js";
+} from "../../src/infra/rate-limit.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 
 describe("Distributed Edge Rate Limiting Engine", () => {

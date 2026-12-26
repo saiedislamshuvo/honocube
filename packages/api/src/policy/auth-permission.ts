@@ -1,4 +1,4 @@
-import type { Actor } from "./port.js";
+import type { Actor } from "./auth-port.js";
 import { ApiError } from "../utils/errors.js";
 
 /** Principal-independent permission inputs shared by `contracts/` and policy. */
@@ -61,7 +61,7 @@ export async function canMemoised(
  * Normalizes the contracts.AuthPort.can(actor, action, resource) shape to the
  * runtime AppConfig.auth.can(appContext, permission, record) form. App-level
  * adapters keep receiving the appContext they already know; only the call
- * inputs have a canonical shape in `auth/`, not a duplicate permission system.
+ * inputs have a canonical shape in `policy/auth-*.ts`, not a duplicate permission system.
  */
 export async function authorizePermission(
   auth: any,

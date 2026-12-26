@@ -5,4 +5,4 @@ export {
   renderScalarDocsHtml,
   generateOpenApiSpec,
   type OpenApiSpecOptions,
-} from "../utils/openapi.js";
+} from "../http/spec.js";

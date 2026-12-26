@@ -10,7 +10,7 @@ import {
   resolveWriteGuardShape,
   writeGuardConstraintName,
 } from "../../src/schema/write-guard.js";
-import { createDrizzleAdapter } from "../../src/adapters/drizzle.js";
+import { createDrizzleAdapter } from "../../src/data/drizzle.js";
 import { setupDialect } from "../fixtures/dialect-harness.js";
 
 /**

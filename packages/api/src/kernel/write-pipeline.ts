@@ -2,7 +2,7 @@ import { ApiError, errorChainMatches } from "../utils/errors.js";
 import { stampForColumn, coerceForColumn, valuesEqual } from "./column-values.js";
 import { projectSystemRecord } from "./project-system.js";
 import { applyWriteTenant } from "../policy/write-tenancy.js";
-import { resolveValidators, validateWith } from "../core/validation.js";
+import { resolveValidators, validateWith } from "../kernel/validation.js";
 import { evaluateWorkflowUpdate } from "../policy/workflow-update.js";
 import { resolveWorkflowState, stripDisallowedFields } from "../policy/workflow.js";
 import { syncRelations } from "./relations.js";
@@ -11,8 +11,8 @@ import {
   requireExpectedVersion,
   nextVersionValue,
   occFailedError,
-} from "../utils/occ.js";
-import { assumedCapabilities, normalizeWriteResult } from "../adapters/base.js";
+} from "../policy/occ.js";
+import { assumedCapabilities, normalizeWriteResult } from "../data/base.js";
 import {
   planMultiRowChunks, resolveMaxParams, extractReturnedRows, mapReturnedRows,
 } from "./multi-row-insert.js";

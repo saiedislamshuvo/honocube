@@ -12,4 +12,4 @@ export {
   buildLikeCondition,
   indexableSearchFields,
   syncVirtualTableRecord,
-} from "../../search/engine.js";
+} from "../../data/search/engine.js";

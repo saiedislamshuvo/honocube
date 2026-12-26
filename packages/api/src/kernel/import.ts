@@ -1,6 +1,6 @@
 import { ApiError } from "../utils/errors.js";
 import { projectSystemRecord } from "./project-system.js";
-import { resolveAppContext } from "../auth/request-context.js";
+import { resolveAppContext } from "../policy/request-context.js";
 
 /**
  * Mounts the single import route (epic #384 phase 6):

@@ -1,5 +1,5 @@
 import { ApiError } from "../utils/errors.js";
-import { computeFingerprint } from "../utils/idempotency.js";
+import { computeFingerprint } from "../infra/idempotency.js";
 import type { IdempotencyStorage } from "../types.js";
 
 /**

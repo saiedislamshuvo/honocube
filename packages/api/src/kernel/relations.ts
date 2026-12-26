@@ -1,7 +1,7 @@
 import { ApiError } from "../utils/errors.js";
-import { validateWith } from "../core/validation.js";
-import type { DatabaseAdapter } from "../adapters/base.js";
-import type { ResolvedTenancyContext } from "../tenancy/index.js";
+import { validateWith } from "../kernel/validation.js";
+import type { DatabaseAdapter } from "../data/base.js";
+import type { ResolvedTenancyContext } from "../policy/tenancy.js";
 
 /**
  * Verifies that every pivot target row belongs to the caller's tenant before

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { hc } from "hono/client";
 import { z } from "zod";
-import { createApp } from "../../src/core/factory.js";
+import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts, users } from "../fixtures/db.js";
 
 describe("End-to-End Type Safety with Hono hc RPC Client", () => {

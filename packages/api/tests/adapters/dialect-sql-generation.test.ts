@@ -9,12 +9,12 @@ import {
 import {
   sqliteTable, integer as sqInt, text as sqText, SQLiteSyncDialect,
 } from "drizzle-orm/sqlite-core";
-import { createDrizzleAdapter } from "../../src/adapters/drizzle.js";
+import { createDrizzleAdapter } from "../../src/data/drizzle.js";
 import { buildDateBucketSql } from "../../src/kernel/date-buckets.js";
 import {
   buildLikeCondition, buildFulltextCondition, buildTsvectorCondition,
   buildFts5Subquery, resolveSearchStrategy,
-} from "../../src/search/engine.js";
+} from "../../src/data/search/engine.js";
 
 /**
  * Always-on SQL-generation conformance for PostgreSQL/MySQL/SQLite:

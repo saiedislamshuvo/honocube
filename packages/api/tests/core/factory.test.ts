@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { Hono } from "hono";
 import { z } from "zod";
-import { createApp, defineApi } from "../../src/core/factory.js";
+import { createApp, defineApi } from "../../src/config/factory.js";
 import { createTestDb, users } from "../fixtures/db.js";
 
 describe("Core Factory & App Configuration", () => {

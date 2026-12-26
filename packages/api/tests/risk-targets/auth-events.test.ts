@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
-import { resolveActor, resolveActorObject } from "../../src/auth/resolver.js";
+import { resolveActor, resolveActorObject } from "../../src/policy/auth-resolver.js";
 import { subscriberCapReached } from "../../src/events/visibility.js";
 import { createEventPublisher } from "../../src/events/publisher.js";
-import { createEventBus } from "../../src/realtime/event-bus.js";
+import { createEventBus } from "../../src/events/event-bus.js";
 
 /**
  * Risk-target coverage: actor resolution precedence (auth port beats

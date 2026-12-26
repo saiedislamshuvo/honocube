@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { RESOURCE_CONFIG } from "../core/factory.js";
+import { RESOURCE_CONFIG } from "../config/factory.js";
 import { resolveResourceMethods, enabledOperations, openApiPathFor } from "../kernel/method-registry.js";
 
 export interface OpenApiSpecOptions {

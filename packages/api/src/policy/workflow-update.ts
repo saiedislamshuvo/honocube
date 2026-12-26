@@ -1,7 +1,7 @@
 import { ApiError } from "../utils/errors.js";
 import { enforceWorkflowRoles, stripDisallowedFields, resolveTransition, resolveTransitionByAction } from "./workflow.js";
 import { getUserRoles } from "./roles.js";
-import { createPermissionChecker } from "../auth/permission.js";
+import { createPermissionChecker } from "../policy/auth-permission.js";
 
 /** Outcome of evaluating a mutation against its current workflow state. */
 export interface WorkflowEvaluation {

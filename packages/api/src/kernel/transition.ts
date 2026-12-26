@@ -1,6 +1,6 @@
 import { ApiError } from "../utils/errors.js";
 import { checkAccessPreload, checkRowAccess } from "../policy/access/permission.js";
-import { parseTransitionBody } from "../core/validation.js";
+import { parseTransitionBody } from "../kernel/validation.js";
 import { allowedWorkflowActions } from "../policy/workflow.js";
 
 /**

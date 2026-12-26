@@ -8,7 +8,7 @@ import type {
   OutboxRecord,
   OutboxEvent,
 } from "../types.js";
-import type { DatabaseAdapter } from "../adapters/base.js";
+import type { DatabaseAdapter } from "../data/base.js";
 import { registerAfterCommit } from "../data/post-commit.js";
 
 /**

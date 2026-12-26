@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { z } from "zod";
-import { createApp } from "../../src/core/factory.js";
-import { createEventBus } from "../../src/realtime/event-bus.js";
+import { createApp } from "../../src/config/factory.js";
+import { createEventBus } from "../../src/events/event-bus.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 
 const tenantOptions = () => ({
