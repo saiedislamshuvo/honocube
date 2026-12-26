@@ -1,4 +1,4 @@
-import type { WorkflowState, WorkflowTransition, WorkflowVariant } from "../types/workflow.js";
+import type { WorkflowState, WorkflowTransition, WorkflowVariant } from "./config-types.js";
 
 export interface AvailableTransition<TRecord = Record<string, unknown>>
   extends WorkflowTransition<TRecord> {

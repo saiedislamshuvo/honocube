@@ -1,4 +1,4 @@
-import type { WorkflowConfig, WorkflowState, WorkflowTransition } from "../types/workflow.js";
+import type { WorkflowConfig, WorkflowState, WorkflowTransition } from "./config-types.js";
 import type { AvailableTransition, WorkflowStateMeta } from "./types.js";
 import { toHumanLabel } from "../utils/format.js";
 

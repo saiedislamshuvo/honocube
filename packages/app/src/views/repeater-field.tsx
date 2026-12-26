@@ -24,11 +24,8 @@ import {
   TableRow,
   cn,
 } from "@honocube/ui";
-import {
-  toHumanLabel,
-  unwrapFieldConfig,
-  type RepeaterFieldProps,
-} from "@honocube/core";
+import { toHumanLabel, unwrapFieldConfig } from "@honocube/core";
+import type { RepeaterFieldProps } from "../views/types.js";
 
 /**
  * Dynamic form repeater for arbitrary nested field groups, embedded document arrays,

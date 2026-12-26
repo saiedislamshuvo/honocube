@@ -7,7 +7,8 @@ import {
   SheetTitle,
   SheetDescription,
 } from "@honocube/ui";
-import { type Collection, type FormSheetProps } from "@honocube/core";
+import { type Collection } from "@honocube/core";
+import type { FormSheetProps } from "../views/types.js";
 import { FormView } from "./form-view.js";
 
 export function FormSheet<TCollection extends Collection<any>>({

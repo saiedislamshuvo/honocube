@@ -1,4 +1,4 @@
-import type { FieldConfig } from "../types/fields.js";
+import type { FieldConfig } from "./field-types.js";
 
 const MAX_COMPUTATION_PASSES = 10;
 

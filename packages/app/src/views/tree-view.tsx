@@ -14,14 +14,8 @@ import {
   Loader2,
 } from "lucide-react";
 import { Button, Input, Badge } from "@honocube/ui";
-import {
-  AppContext,
-  useCollectionQuery,
-  type Collection,
-  type InferRecord,
-  type TreeNode,
-  type TreeViewProps,
-} from "@honocube/core";
+import { AppContext, useCollectionQuery, type Collection, type InferRecord } from "@honocube/core";
+import type { TreeNode, TreeViewProps } from "../views/types.js";
 
 /**
  * Builds a hierarchical tree structure from a flat array of records.

@@ -26,6 +26,16 @@ npm install @honocube/ui
 import { Button, Card } from "@honocube/ui";
 ```
 
+Opt-in extras (charts, barcode/QR fields + scanner, analytics cards)
+live behind a separate subpath so the primitives entry stays lean:
+
+```typescript
+import { MetricCard, scannerFieldRenderers } from "@honocube/ui/extras";
+```
+
+Migration: `@honocube/ui-extras` was merged into this package;
+replace that import with `@honocube/ui/extras`.
+
 Components use Tailwind utility classes over semantic design
 tokens. Import the shipped tokens once from your entry CSS
 (Tailwind itself is your app's dependency — this package does not

@@ -1,9 +1,9 @@
-import type { Collection } from "../types/collection.js";
+import type { Collection } from "../config/collection-types.js";
 import type {
   NavigationGroup,
   NavigationItem,
   CustomNavigationLink,
-} from "../types/app.js";
+} from "../config/app-types.js";
 
 export type NavigationItemType = "collection" | "custom_link" | "external";
 

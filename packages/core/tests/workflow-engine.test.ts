@@ -5,7 +5,7 @@ import {
   getStateMetadata,
   getAvailableTransitions,
 } from "../src/workflow/engine.js";
-import type { WorkflowConfig } from "../src/types/workflow.js";
+import type { WorkflowConfig } from "../src/workflow/config-types.js";
 
 const invoiceWorkflow: WorkflowConfig<any> = {
   field: "status",

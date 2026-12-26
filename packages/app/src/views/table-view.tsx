@@ -13,21 +13,8 @@ import {
   EmptyState,
   Button,
 } from "@honocube/ui";
-import {
-  useCollectionList,
-  useApiClient,
-  useBoundCollection,
-  useCollectionAggregate,
-  useMethodPresentation,
-  createResourceBinding,
-  searchEnabled,
-  toHumanLabel,
-  systemFieldsOf,
-  workflowTransitions,
-  type Collection,
-  type BulkAction,
-  type TableViewProps,
-} from "@honocube/core";
+import { useCollectionList, useApiClient, useBoundCollection, useCollectionAggregate, useMethodPresentation, createResourceBinding, searchEnabled, toHumanLabel, systemFieldsOf, workflowTransitions, type Collection, type BulkAction } from "@honocube/core";
+import type { TableViewProps } from "../views/types.js";
 import { TableToolbar } from "./table-toolbar.js";
 import { TablePagination } from "./table-pagination.js";
 import { WorkflowActionBar } from "./workflow-action-bar.js";

@@ -51,7 +51,7 @@ import {
   Input,
   cn,
 } from "@honocube/ui";
-import type { IconPickerFieldProps } from "@honocube/core";
+import type { IconPickerFieldProps } from "../views/types.js";
 
 export const DEFAULT_ICON_REGISTRY: Record<
   string,

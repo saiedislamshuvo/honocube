@@ -16,14 +16,8 @@ import {
   DropdownMenuTrigger,
   cn,
 } from "@honocube/ui";
-import {
-  getCurrentWorkflowState,
-  getStateMetadata,
-  recordIsTrashed,
-  useMethodPresentation,
-  type Collection,
-  type DocumentHeaderProps,
-} from "@honocube/core";
+import { getCurrentWorkflowState, getStateMetadata, recordIsTrashed, useMethodPresentation, type Collection } from "@honocube/core";
+import type { DocumentHeaderProps } from "../views/types.js";
 import { WorkflowActionBar } from "./workflow-action-bar.js";
 
 /**

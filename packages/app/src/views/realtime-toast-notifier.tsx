@@ -1,10 +1,7 @@
 import { useEffect } from "react";
 import { toast } from "@honocube/ui";
-import {
-  useRealtimeClient,
-  type RealtimeToastNotifierProps,
-  type RealtimeEvent,
-} from "@honocube/core";
+import { useRealtimeClient, type RealtimeEvent } from "@honocube/core";
+import type { RealtimeToastNotifierProps } from "../views/types.js";
 
 export function RealtimeToastNotifier({
   client: clientProp,

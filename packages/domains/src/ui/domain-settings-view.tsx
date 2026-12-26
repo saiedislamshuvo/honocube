@@ -22,11 +22,8 @@ import {
   CardDescription,
   CardContent,
 } from "@honocube/ui";
-import {
-  formatDomainUrl,
-  type DomainSettingsViewProps,
-  type DomainMapping,
-} from "@honocube/core";
+import { formatDomainUrl, type DomainMapping } from "@honocube/core";
+import type { DomainSettingsViewProps } from "./types.js";
 import { CustomDomainDialog } from "./custom-domain-dialog.js";
 
 export function DomainSettingsView({

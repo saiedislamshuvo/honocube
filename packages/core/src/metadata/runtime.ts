@@ -1,5 +1,5 @@
-import type { Collection } from "../types/collection.js";
-import type { FieldConfig } from "../types/fields.js";
+import type { Collection } from "../config/collection-types.js";
+import type { FieldConfig } from "../form/field-types.js";
 // Metadata contracts and the pure validators live in
 // @honocube/contracts (core holds no server runtime; the stores and
 // plugin live in @honocube/metadata). Values ride create/update payloads

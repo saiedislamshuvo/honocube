@@ -9,7 +9,7 @@ import {
   DialogFooter,
   Button,
 } from "@honocube/ui";
-import type { UnsavedChangesDialogProps } from "@honocube/core";
+import type { UnsavedChangesDialogProps } from "../views/types.js";
 
 export function UnsavedChangesDialog({
   open,

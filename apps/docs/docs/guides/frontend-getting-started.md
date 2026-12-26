@@ -265,7 +265,7 @@ import { AuditTrailView, createAuditClient } from "@honocube/audit/ui";
 import { WebhookManagerDialog, createWebhooksClient } from "@honocube/webhooks/ui";
 import { MediaLibrary, mediaFieldRenderers } from "@honocube/media/ui";
 import { ImportButton } from "@honocube/import/ui";
-import { MetricCard, scannerFieldRenderers } from "@honocube/ui-extras";
+import { MetricCard, scannerFieldRenderers } from "@honocube/ui/extras";
 ```
 
 Available: `audit`, `webhooks`, `automation`, `notifications`,
@@ -292,8 +292,8 @@ Plugin field types render in generic forms only when registered:
 
 Unregistered image/media/barcode/qrcode fields fall back to a plain
 input preserving the stored value. Chart cards and scanner widgets
-come from `@honocube/ui-extras`; ERP widgets from `@honocube/pack-erp`;
-neither is imported by core/app. There is no jobs admin screen.
+come from `@honocube/ui/extras`; ERP/domain widgets belong in
+your application. Neither is imported by core/app. There is no jobs admin screen.
 
 ## Permissions: grants in, presentation out
 

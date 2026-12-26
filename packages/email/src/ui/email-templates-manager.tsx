@@ -19,7 +19,7 @@ import {
   CardDescription,
   CardContent,
 } from "@honocube/ui";
-import type { EmailTemplatesManagerProps } from "@honocube/core";
+import type { EmailTemplatesManagerProps } from "./types.js";
 import {
   DEFAULT_EMAIL_TEMPLATES,
   DEFAULT_EMAIL_LAYOUT,

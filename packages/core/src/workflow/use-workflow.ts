@@ -1,9 +1,9 @@
 import { useState, useMemo, useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { Collection, InferRecord } from "../types/collection.js";
-import { queryKeys } from "../query/keys.js";
-import { hasMethod } from "../core/contract.js";
-import { useResourceBinding } from "../query/use-resource.js";
+import type { Collection, InferRecord } from "../config/collection-types.js";
+import { queryKeys } from "../client/keys.js";
+import { hasMethod } from "../config/contract.js";
+import { useResourceBinding } from "../client/use-resource.js";
 import {
   getCurrentWorkflowState,
   getStateMetadata,

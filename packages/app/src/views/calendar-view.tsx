@@ -1,12 +1,8 @@
 import React, { useState, useMemo } from "react";
 import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Loader2 } from "lucide-react";
 import { Button } from "@honocube/ui";
-import {
-  useCollectionQuery,
-  type Collection,
-  type InferRecord,
-  type CalendarViewProps,
-} from "@honocube/core";
+import { useCollectionQuery, type Collection, type InferRecord } from "@honocube/core";
+import type { CalendarViewProps } from "../views/types.js";
 
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTH_NAMES = [

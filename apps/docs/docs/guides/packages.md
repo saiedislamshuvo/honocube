@@ -21,7 +21,7 @@ the workspace packages; expect breaking changes before release.
 | **Kernel** | `@honocube/api` | Resources, CRUD, relations, query/search, validation, OCC, naming series, workflow state machines, tenancy/RBAC hooks, event bus + outbox seam. **Zero schema, zero vendors** — everything external is a port. |
 | **Admin (headless)** | `@honocube/core` | Collection/form/table state machines, routing, theme-slot contracts. Never imports api runtime (locked by test). |
 | **Admin (UI)** | `@honocube/ui` | Unopinionated shadcn/Radix primitives. |
-| | `@honocube/ui-extras` | Opt-in charts, barcode/QR fields + scanner widgets, analytics cards. Not imported by core/app. |
+| | `@honocube/ui/extras` | Opt-in subpath of `@honocube/ui`: charts, barcode/QR fields + scanner widgets, analytics cards. Not imported by core/app. |
 | | `@honocube/app` | Generic workspace shell + collection views. Depends only on core/ui — no plugin, chart, or domain-pack hard dependency; not a turnkey app. |
 | **Plugin packages** | `@honocube/audit` | Activity log (`AuditLogStore`) |
 | | `@honocube/webhooks` | Outbox + delivery pipeline + endpoint registry |
@@ -34,7 +34,6 @@ the workspace packages; expect breaking changes before release.
 | | `@honocube/domains` | Multi-tenant domain routing + honest DNS verification |
 | | `@honocube/email` | Email template engine + `EmailPort` sending |
 | | `@honocube/jobs` | Background jobs — `defineJob`/`enqueue` over a pluggable `QueueAdapter` (Cloudflare Queues + in-memory); no routes, no UI, no tables |
-| **Domain packs** | `@honocube/pack-erp` | ERP widgets: `./documents`, `./inventory`, `./org`, `./finance` |
 | **Auth** | *(a port, not a package)* | Honocube ships no auth. Fill `AppConfig.auth` yourself — [bring your own auth](../core-concepts/auth.md#bring-your-own-auth) — or follow the [Better Auth recipe](./better-auth.md) |
 | **Tooling** | `@honocube/cli` | Optional helper; the documented path for plugin tables is copying the per-dialect gist from the [feature-tables guide](./feature-tables.md) into your own schema/migration |
 
@@ -66,7 +65,7 @@ screens is the explicit opt-in. Each `./ui` entry also ships a data
 client (`createAuditClient`, `createWebhooksClient`, …) wired to the
 plugin's real routes; screens stay controlled and take those functions
 as callbacks. Jobs has no admin screen (a later add-on if needed), and
-chart/gantt-type views are plugin territory (`@honocube/ui-extras`),
+chart/gantt-type views are opt-in extras territory (`@honocube/ui/extras`),
 not core/app. Plugin field types (image/media, barcode/QR) render in
 generic forms only when the host registers renderers
 (`mediaFieldRenderers`, `scannerFieldRenderers`); unregistered types
@@ -78,8 +77,8 @@ Third-party plugins use the same contract — see [Writing plugins](./writing-pl
 
 ## Versioning policy (hybrid)
 
-- **Kernel family** — `@honocube/contracts`, `@honocube/api`, `@honocube/core`, `@honocube/ui`, `@honocube/app` (and `ui-extras`) share **one version train**. They are one typegraph; lockstep avoids a compatibility matrix.
-- **Optional packages** — the plugin packages, domain packs, auth adapter and CLI version **independently** (changesets). Their compatibility contract is the peer range on `@honocube/api`/`@honocube/contracts` (`^2`).
+- **Kernel family** — `@honocube/contracts`, `@honocube/api`, `@honocube/core`, `@honocube/ui`, `@honocube/app` share **one version train**. They are one typegraph; lockstep avoids a compatibility matrix.
+- **Optional packages** — the plugin packages, auth adapter and CLI version **independently** (changesets). Their compatibility contract is the peer range on `@honocube/api`/`@honocube/contracts` (`^2`).
 - **Releases are human steps**: publish, tag and version bumps are never agent actions (`AGENTS.md`).
 
 `@honocube/contracts` is the compatibility floor: if two packages agree on contracts major, they compose.

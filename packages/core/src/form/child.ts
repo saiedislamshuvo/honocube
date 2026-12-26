@@ -1,8 +1,8 @@
-import type { Collection } from "../types/collection.js";
+import type { Collection } from "../config/collection-types.js";
 import type { ChildCollectionHelper, CollectionFormReturn } from "./types.js";
 import { getDefaultFormValues } from "./defaults.js";
 import { evaluateComputedFields } from "./computed.js";
-import { defineCollection } from "../core/collection.js";
+import { defineCollection } from "../config/collection.js";
 
 /**
  * Creates a ChildCollectionHelper instance providing row-level operations (add, remove, update, reorder)

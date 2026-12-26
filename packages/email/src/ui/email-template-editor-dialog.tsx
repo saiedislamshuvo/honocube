@@ -29,7 +29,7 @@ import {
   Badge,
   Switch,
 } from "@honocube/ui";
-import type { EmailTemplateEditorDialogProps } from "@honocube/core";
+import type { EmailTemplateEditorDialogProps } from "./types.js";
 import {
   renderEmailTemplate,
   validateTemplateSyntax,

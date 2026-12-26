@@ -3,8 +3,8 @@
  * Generic workspace shell + collection views. Depends only on
  * @honocube/core and @honocube/ui: plugin screens are opt-in via each
  * plugin package's ./ui subpath (e.g. "@honocube/audit/ui",
- * "@honocube/media/ui"), chart/scanner widgets via "@honocube/ui-extras",
- * and ERP domain widgets via "@honocube/pack-erp". Nothing here
+ * "@honocube/media/ui") and chart/scanner widgets via
+ * "@honocube/ui/extras". Nothing here
  * hard-depends on a plugin.
  */
 
@@ -122,3 +122,7 @@ export { toast, Toaster, type ToasterProps } from "@honocube/ui";
 export { WorkspacePage } from "./page/workspace-page.js";
 export { WorkspaceDashboard } from "./page/workspace-dashboard.js";
 export { CollectionDetailPage } from "./page/collection-detail-page.js";
+
+// Shell/view prop types (moved from headless @honocube/core)
+export type * from "./shell/types.js";
+export type * from "./views/types.js";

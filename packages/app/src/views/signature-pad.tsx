@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Button } from "@honocube/ui";
-import type { SignaturePadProps } from "@honocube/core";
+import type { SignaturePadProps } from "../views/types.js";
 
 interface Point {
   x: number;

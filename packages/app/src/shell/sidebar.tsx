@@ -18,12 +18,8 @@ import {
   useSidebar,
   cn,
 } from "@honocube/ui";
-import type {
-  NavigationGroup,
-  NavigationItem,
-  Collection,
-  WorkspaceSidebarProps,
-} from "@honocube/core";
+import type { NavigationGroup, NavigationItem, Collection } from "@honocube/core";
+import type { WorkspaceSidebarProps } from "../shell/types.js";
 import { applyNavigationMenu } from "@honocube/core";
 import { TenantSwitcher } from "./tenant-switcher.js";
 import { UserProfileDropdown } from "./user-profile.js";

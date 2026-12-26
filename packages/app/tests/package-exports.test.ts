@@ -28,8 +28,6 @@ const PLUGINS = [
 
 const PLUGIN_PACKAGES = [
   ...PLUGINS.map((p) => `@honocube/${p}`),
-  "@honocube/pack-erp",
-  "@honocube/ui-extras",
   "@honocube/currency",
   "@honocube/jobs",
 ];
@@ -112,15 +110,15 @@ describe("plugin UI split dependency boundaries", () => {
     }
   });
 
-  it("charts/scanner fields live in ui-extras, not app/core", () => {
+  it("charts/scanner fields live in ui/extras, not app/core", () => {
     for (const pkg of ["app", "core"]) {
       for (const file of sourceFiles(join(packagesRoot, pkg, "src"))) {
         for (const spec of importsOf(file)) {
-          expect(spec).not.toBe("@honocube/ui-extras");
+          expect(spec).not.toBe("@honocube/ui/extras");
         }
       }
     }
-    const extras = readFileSync(join(packagesRoot, "ui-extras/src/index.ts"), "utf8");
+    const extras = readFileSync(join(packagesRoot, "ui/src/extras/index.ts"), "utf8");
     expect(extras).toContain("AnalyticsChartCard");
     expect(extras).toContain("scannerFieldRenderers");
   });

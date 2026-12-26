@@ -1,4 +1,4 @@
-import type { FieldConfig } from "../types/fields.js";
+import type { FieldConfig } from "../form/field-types.js";
 
 /**
  * Converts a snake_case or camelCase identifier into a Title Case human-readable label.

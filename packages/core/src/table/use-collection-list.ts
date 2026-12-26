@@ -5,13 +5,13 @@ import {
   type VisibilityState,
   type RowSelectionState,
 } from "@tanstack/react-table";
-import type { Collection, InferRecord } from "../types/collection.js";
-import { useCollectionQuery } from "../query/use-query.js";
+import type { Collection, InferRecord } from "../config/collection-types.js";
+import { useCollectionQuery } from "../client/use-query.js";
 import { paginationMetaOf } from "../client/api-client.js";
-import { useBoundCollection, useResourceBinding } from "../query/use-resource.js";
+import { useBoundCollection, useResourceBinding } from "../client/use-resource.js";
 import { withMetadataValues } from "../metadata/runtime.js";
 import { useQuery } from "@tanstack/react-query";
-import { queryKeys } from "../query/keys.js";
+import { queryKeys } from "../client/keys.js";
 import { generateColumnsFromCollection } from "./columns.js";
 import { parseTableStateFromUrl, syncUrlState } from "./url-sync.js";
 import type {

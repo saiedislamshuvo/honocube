@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { validateField, validateRecord } from "../src/form/validation.js";
-import type { FieldConfig } from "../src/types/fields.js";
+import type { FieldConfig } from "../src/form/field-types.js";
 
 describe("validateField", () => {
   it("enforces required fields for empty strings, null, undefined, and empty arrays", () => {

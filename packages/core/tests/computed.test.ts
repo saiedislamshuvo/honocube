@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { evaluateComputedFields } from "../src/form/computed.js";
-import type { FieldConfig } from "../src/types/fields.js";
+import type { FieldConfig } from "../src/form/field-types.js";
 
 describe("evaluateComputedFields", () => {
   it("evaluates a single row-level computed field", () => {

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Input } from "@honocube/ui";
-import type { MaskedNumericInputProps } from "@honocube/core";
+import type { MaskedNumericInputProps } from "../views/types.js";
 
 export function getCurrencySymbol(currencyCode: string = "USD", locale = "en-US"): string {
   try {

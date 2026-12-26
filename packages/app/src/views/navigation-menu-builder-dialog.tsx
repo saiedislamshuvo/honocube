@@ -19,12 +19,8 @@ import {
   DialogFooter,
   Badge,
 } from "@honocube/ui";
-import {
-  buildDefaultNavigation,
-  applyNavigationMenu,
-  type NavigationMenuConfig,
-  type NavigationMenuBuilderDialogProps,
-} from "@honocube/core";
+import { buildDefaultNavigation, applyNavigationMenu, type NavigationMenuConfig } from "@honocube/core";
+import type { NavigationMenuBuilderDialogProps } from "../views/types.js";
 import { SidebarCustomizer } from "./sidebar-customizer.js";
 
 export function NavigationMenuBuilderDialog({

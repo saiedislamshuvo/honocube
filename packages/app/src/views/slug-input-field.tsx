@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Lock, Unlock, RefreshCw } from "lucide-react";
 import { Input, Button, cn } from "@honocube/ui";
-import { slugify as defaultSlugify, type SlugInputFieldProps } from "@honocube/core";
+import { slugify as defaultSlugify } from "@honocube/core";
+import type { SlugInputFieldProps } from "../views/types.js";
 
 export function SlugInputField({
   id,

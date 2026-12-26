@@ -16,14 +16,9 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Button, Badge } from "@honocube/ui";
-import {
-  formatRelativeTime,
-  useAuditTrail,
-  type AuditTrailViewProps,
-  type AuditEntry,
-  type AuditFieldDiff,
-  type Collection,
-} from "@honocube/core";
+import { formatRelativeTime, useAuditTrail, type AuditEntry,  type Collection } from "@honocube/core";
+import type { AuditTrailViewProps } from "./types.js";
+import type { AuditFieldDiff } from "@honocube/contracts";
 
 export function AuditTrailView({
   entries: controlledEntries,

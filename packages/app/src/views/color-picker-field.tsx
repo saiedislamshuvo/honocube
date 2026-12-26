@@ -8,7 +8,7 @@ import {
   Input,
   cn,
 } from "@honocube/ui";
-import type { ColorPickerFieldProps } from "@honocube/core";
+import type { ColorPickerFieldProps } from "../views/types.js";
 
 export const DEFAULT_COLOR_PRESETS = [
   "#EF4444", // Red

@@ -15,7 +15,8 @@ import {
   SelectValue,
   Textarea,
 } from "@honocube/ui";
-import { toHumanLabel, type FormFieldProps } from "@honocube/core";
+import { toHumanLabel } from "@honocube/core";
+import type { FormFieldProps } from "../views/types.js";
 import { MaskedNumericInput } from "./masked-numeric-input.js";
 import { DateRangePicker } from "./date-range-picker.js";
 import { PhoneInputField } from "./phone-input-field.js";
@@ -383,7 +384,7 @@ export function FormField({
             // Plugin field type with no renderer registered: plain input
             // preserving the stored value. Register e.g.
             // mediaFieldRenderers from "@honocube/media/ui" or
-            // scannerFieldRenderers from "@honocube/ui-extras".
+            // scannerFieldRenderers from "@honocube/ui/extras".
             return (
               <Input
                 id={name}
@@ -491,7 +492,7 @@ export function FormField({
             // Plugin field type with no renderer registered: plain input
             // preserving the stored value. Register e.g.
             // mediaFieldRenderers from "@honocube/media/ui" or
-            // scannerFieldRenderers from "@honocube/ui-extras".
+            // scannerFieldRenderers from "@honocube/ui/extras".
             return (
               <Input
                 id={name}
@@ -508,7 +509,7 @@ export function FormField({
             // Plugin field type with no renderer registered: plain input
             // preserving the stored value. Register e.g.
             // mediaFieldRenderers from "@honocube/media/ui" or
-            // scannerFieldRenderers from "@honocube/ui-extras".
+            // scannerFieldRenderers from "@honocube/ui/extras".
             return (
               <Input
                 id={name}

@@ -1,4 +1,4 @@
-import type { AppConfig, AppInstance } from "../types/app.js";
+import type { AppConfig, AppInstance } from "../config/app-types.js";
 import { ApiClientError } from "./errors.js";
 
 export interface PaginationParams {

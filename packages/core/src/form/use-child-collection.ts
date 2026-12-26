@@ -1,4 +1,4 @@
-import type { Collection, InferRecord } from "../types/collection.js";
+import type { Collection, InferRecord } from "../config/collection-types.js";
 import type { ChildCollectionHelper, CollectionFormReturn } from "./types.js";
 import { createChildCollectionHelper } from "./child.js";
 

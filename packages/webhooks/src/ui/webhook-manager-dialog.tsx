@@ -22,12 +22,8 @@ import {
   DialogFooter,
   Badge,
 } from "@honocube/ui";
-import {
-  generateWebhookSecret,
-  type WebhookEndpoint,
-  type WebhookDeliveryRecord,
-  type WebhookManagerDialogProps,
-} from "@honocube/core";
+import { generateWebhookSecret, type WebhookEndpoint, type WebhookDeliveryRecord } from "@honocube/core";
+import type { WebhookManagerDialogProps } from "./types.js";
 
 export function WebhookManagerDialog({
   open,

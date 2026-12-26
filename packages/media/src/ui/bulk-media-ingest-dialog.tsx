@@ -21,10 +21,8 @@ import {
   DialogFooter,
   Badge,
 } from "@honocube/ui";
-import {
-  formatFileSize,
-  type BulkMediaIngestDialogProps,
-} from "@honocube/core";
+import { formatFileSize } from "@honocube/core";
+import type { BulkMediaIngestDialogProps } from "./types.js";
 import {
   extractZipArchive,
   matchMediaToRecords,

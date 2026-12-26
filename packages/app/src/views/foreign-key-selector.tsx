@@ -1,6 +1,6 @@
 import * as React from "react";
 import { AsyncCombobox } from "./async-combobox.js";
-import type { ForeignKeySelectorProps } from "@honocube/core";
+import type { ForeignKeySelectorProps } from "../views/types.js";
 
 /**
  * Enterprise foreign key selector component.

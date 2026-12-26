@@ -11,3 +11,4 @@
 export { WebhookManagerDialog } from "./webhook-manager-dialog.js";
 export { WebhookDeliveriesView } from "./webhook-deliveries-view.js";
 export * from "./data.js";
+export type { WebhookManagerDialogProps, WebhookDeliveriesViewProps } from "./types.js";

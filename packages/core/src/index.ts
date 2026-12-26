@@ -1,14 +1,17 @@
 /**
  * @honocube/core
- * Pure headless data layer, state machines, and theme contracts for HonoCube.
+ * Pure headless data layer and state machines for HonoCube.
+ * Folders: config, client, form, table, page, navigation, workflow,
+ * metadata, theme (generic slots), utils. Shell/view prop types live
+ * in @honocube/app; plugin screen props in each plugin ./ui.
  * Contains ZERO UI rendering components, styling tokens, or Tailwind dependencies.
  */
 
 export const VERSION = "2.0.2";
 
 // Core Schemas & Derivation Engine
-export { defineCollection } from "./core/collection.js";
-export { defineApp } from "./core/app.js";
+export { defineCollection } from "./config/collection.js";
+export { defineApp } from "./config/app.js";
 export {
   f,
   field,
@@ -37,7 +40,7 @@ export {
   SignatureFieldBuilder,
   RichTextFieldBuilder,
   RepeaterFieldBuilder,
-} from "./core/builder.js";
+} from "./config/builder.js";
 export {
   fromResource,
   fromDrizzleTable,
@@ -55,8 +58,8 @@ export {
   getZodShape,
   unwrapZodType,
   unwrapResourceConfig,
-} from "./core/derivation.js";
-export type { DerivedCollectionDefinition } from "./core/derivation.js";
+} from "./config/derivation.js";
+export type { DerivedCollectionDefinition } from "./config/derivation.js";
 export {
   DEFAULT_METHODS,
   OPT_IN_METHODS,
@@ -69,18 +72,18 @@ export {
   searchEnabled,
   systemFieldsOf,
   writePayload,
-} from "./core/contract.js";
-export type { WritePayloadOptions } from "./core/contract.js";
+} from "./config/contract.js";
+export type { WritePayloadOptions } from "./config/contract.js";
 
 // Client & Network
 export { createApiClient, paginationMetaOf } from "./client/api-client.js";
-export { createResourceBinding } from "./core/binding.js";
+export { createResourceBinding } from "./client/binding.js";
 export type {
   ResourceBinding,
   ListParams,
   AggregateParams,
   WriteOptions,
-} from "./core/binding.js";
+} from "./client/binding.js";
 export { ApiClientError } from "./client/errors.js";
 export type {
   ApiClient,
@@ -94,30 +97,30 @@ export type {
 export type { ErrorEnvelope } from "./client/errors.js";
 
 // React Query Hooks & Provider
-export { queryKeys } from "./query/keys.js";
-export { AppContext, AppProvider, useApp, useApiClient } from "./query/provider.js";
-export type { AppContextValue, AppProviderProps } from "./query/provider.js";
-export { useCollectionQuery } from "./query/use-query.js";
+export { queryKeys } from "./client/keys.js";
+export { AppContext, AppProvider, useApp, useApiClient } from "./client/provider.js";
+export type { AppContextValue, AppProviderProps } from "./client/provider.js";
+export { useCollectionQuery } from "./client/use-query.js";
 export type {
   UseCollectionDetailOptions,
   UseCollectionListOptions,
   UseCollectionQueryOptions,
-} from "./query/use-query.js";
-export { useCollectionMutation } from "./query/use-mutation.js";
+} from "./client/use-query.js";
+export { useCollectionMutation } from "./client/use-mutation.js";
 export type {
   UseCollectionMutationResult,
   UpdateMutationVariables,
   RemoveMutationVariables,
   TransitionMutationVariables,
-} from "./query/use-mutation.js";
+} from "./client/use-mutation.js";
 export {
   useResourceBinding,
   useMethodPresentation,
   useBoundCollection,
   useCollectionAggregate,
   useAuditTrail,
-} from "./query/use-resource.js";
-export type { BoundCollection } from "./query/use-resource.js";
+} from "./client/use-resource.js";
+export type { BoundCollection } from "./client/use-resource.js";
 
 // Headless Table & List Engine
 export { useCollectionList } from "./table/use-collection-list.js";
@@ -168,7 +171,7 @@ export {
   parseETag,
   isRevisionConflict,
   extractConflictDetails,
-} from "./concurrency/etag.js";
+} from "./client/etag.js";
 
 // Headless Workflow State Machine Engine
 export { useCollectionWorkflow } from "./workflow/use-workflow.js";
@@ -208,104 +211,14 @@ export type {
   ThemeComponents,
 } from "./theme/theme-contract.js";
 
-// Shell & Navigation Types
+// Shell/view prop types live in @honocube/app (generic views), each
+// plugin's ./ui (plugin screens), and @honocube/ui/extras (charts/
+// barcode) — core is headless. The field-renderer contract stays here:
 export type {
-  ShellTenant,
-  ShellUser,
-  BreadcrumbItemData,
-  WorkspaceBreadcrumbsProps,
-  TenantSwitcherProps,
-  UserProfileDropdownProps,
-  SpotlightProps,
-  WorkspaceSidebarProps,
-  WorkspaceTopbarProps,
-  WorkspaceShellProps,
-} from "./shell/types.js";
-
-// View Component Types
-export type {
-  TableViewProps,
-  FormViewProps,
-  FormDialogProps,
-  FormSheetProps,
-  FormPageProps,
-  FormFieldProps,
   FieldRendererProps,
   FieldRenderer,
   FieldRenderers,
-  MaskedNumericInputProps,
-  BarcodeFieldProps,
-  QRCodeFieldProps,
-  SignaturePadProps,
-  RichTextEditorProps,
-  ComboboxOption,
-  AsyncComboboxProps,
-  RepeaterFieldProps,
-  DateRangePickerProps,
-  FloatingSaveBarProps,
-  PhoneInputFieldProps,
-  ColorPickerFieldProps,
-  IconPickerFieldProps,
-  TagsInputFieldProps,
-  SlugInputFieldProps,
-  UnsavedChangesDialogProps,
-  ChildTableProps,
-  KanbanColumn,
-  KanbanViewProps,
-  CalendarViewProps,
-  ListViewProps,
-  GridViewProps,
-  TreeViewProps,
-  TreeNode,
-  SettingsPanelProps,
-  ViewSwitcherProps,
-  CollectionMultiViewProps,
-  WorkflowActionBarProps,
-  DocumentHeaderProps,
-  SidePanelProps,
-  AuditFieldDiff,
-  AuditActivity,
-  DocumentComment,
-  DocumentAttachment,
-  ChartSeries,
-  ChartDataPoint,
-  BaseChartProps,
-  LineChartProps,
-  AreaChartProps,
-  BarChartProps,
-  PieChartItem,
-  DonutChartProps,
-  SparklineProps,
-  MetricCardProps,
-  AnalyticsChartCardProps,
-  SpreadsheetCellChange,
-  SpreadsheetColumn,
-  SpreadsheetViewProps,
-  BarcodeScannerOptions,
-  BarcodeCameraScannerProps,
-  BarcodeScannerDialogProps,
-  RealtimeIndicatorProps,
-  RealtimeToastNotifierProps,
-  BulkMediaIngestDialogProps,
-  BulkMediaIngestButtonProps,
-  NotificationBellProps,
-  NotificationRuleDialogProps,
-  MetadataManagerDialogProps,
-  MetadataFormSectionProps,
-  AutomationRuleDialogProps,
-  AutomationHistoryViewProps,
-  WebhookManagerDialogProps,
-  WebhookDeliveriesViewProps,
-  AuditTrailViewProps,
-  NavigationMenuBuilderDialogProps,
-  SidebarCustomizerProps,
-  ForeignKeySelectorProps,
-  EmailTemplateEditorDialogProps,
-  EmailTemplatesManagerProps,
-  TokenPickerProps,
-  CustomDomainDialogProps,
-  DomainSettingsViewProps,
-} from "./views/types.js";
+} from "./form/types.js";
 
 // Utilities & Formatting
 export { toHumanLabel, formatCellValue, formatFileSize } from "./utils/format.js";
@@ -341,7 +254,7 @@ export type {
   CollectionFilterConfig,
   CollectionAggregateConfig,
   CollectionPaginationConfig,
-} from "./types/collection.js";
+} from "./config/collection-types.js";
 
 export type {
   IFieldBuilder,
@@ -367,7 +280,7 @@ export type {
   ISignatureFieldBuilder,
   IRichTextFieldBuilder,
   IRepeaterFieldBuilder,
-} from "./types/builder.js";
+} from "./config/builder-types.js";
 
 export type {
   BaseFieldType,
@@ -402,7 +315,7 @@ export type {
   RepeaterFieldConfig,
   FieldConfig,
   InferFieldValue,
-} from "./types/fields.js";
+} from "./form/field-types.js";
 
 export type {
   ViewType,
@@ -417,14 +330,14 @@ export type {
   DateFieldKeys,
   NumericFieldKeys,
   TextFieldKeys,
-} from "./types/views.js";
+} from "./page/view-types.js";
 
 export type {
   WorkflowVariant,
   WorkflowState,
   WorkflowTransition,
   WorkflowConfig,
-} from "./types/workflow.js";
+} from "./workflow/config-types.js";
 
 export type {
   AuthType,
@@ -441,7 +354,7 @@ export type {
   ThemeMode,
   ColorPreset,
   ThemeConfig,
-} from "./types/app.js";
+} from "./config/app-types.js";
 
 
 // Realtime SSE / Event Bus Engine
@@ -453,7 +366,7 @@ export {
   useRealtimeClient,
   useRealtimeStatus,
   useRealtimeSubscription,
-} from "./realtime/client.js";
+} from "./client/realtime.js";
 
 export type {
   RealtimeConnectionStatus,
@@ -463,7 +376,7 @@ export type {
   RealtimeStatusListener,
   RealtimeClient,
   RealtimeProviderProps,
-} from "./realtime/client.js";
+} from "./client/realtime.js";
 
 
 // Event-Driven Notification Rules Engine & Multi-Channel Dispatch (Issue #140)
@@ -474,7 +387,7 @@ export {
   evaluateRule,
   renderNotification,
   formatRelativeTime,
-} from "./notifications/rules.js";
+} from "@honocube/contracts";
 
 export type {
   NotificationSeverity,
@@ -486,7 +399,7 @@ export type {
   NotificationRule,
   InAppNotification,
   DispatchedNotification,
-} from "./notifications/rules.js";
+} from "@honocube/contracts";
 
 // Per-resource metadata fields (definitions/values; UI unbound)
 export {
@@ -517,7 +430,7 @@ export type {
   ActionHandler,
   AutomationEngineOptions,
   AutomationEngine,
-} from "./automation/index.js";
+} from "@honocube/contracts";
 
 // Declarative Outbound Webhook Management & Delivery Logging (Issue #143)
 export {
@@ -525,7 +438,7 @@ export {
   isWebhookEventMatch,
   signWebhookPayload,
   verifyWebhookSignature,
-} from "./webhooks/index.js";
+} from "@honocube/contracts";
 
 export type {
   WebhookEndpoint,
@@ -533,7 +446,7 @@ export type {
   WebhookDeliveryFilter,
   WebhookManagerOptions,
   WebhookManager,
-} from "./webhooks/index.js";
+} from "@honocube/contracts";
 
 // Comprehensive Activity Logging & Mutation Audit Trail (Issue #144)
 export type {
@@ -541,8 +454,9 @@ export type {
   AuditManagerOptions,
   AuditQueryFilter,
   AuditEntry,
+  AuditFieldDiff,
   AuditAction,
-} from "./audit/index.js";
+} from "@honocube/contracts";
 
 // Visual Navigation Menu Builder and Sidebar Customizer (Issue #145)
 export {
@@ -563,7 +477,7 @@ export type {
 export {
   isValidDomain,
   formatDomainUrl,
-} from "./domains/types.js";
+} from "@honocube/contracts";
 
 export type {
   DomainType,
@@ -574,7 +488,7 @@ export type {
   DomainManagerOptions,
   DomainResolution,
   DomainManager,
-} from "./domains/types.js";
+} from "@honocube/contracts";
 
 // Multi-Currency Management & Foreign Exchange Rate Conversion (Issue #152)
 export {
@@ -584,7 +498,7 @@ export {
   getCurrencyDefinition,
   formatMoney,
   convertCurrency,
-} from "./currency/types.js";
+} from "@honocube/contracts";
 
 export type {
   CurrencyDefinition,
@@ -593,7 +507,7 @@ export type {
   CurrencyFormatOptions,
   ConversionResult,
   CurrencyManagerConfig,
-} from "./currency/types.js";
+} from "@honocube/contracts";
 
 
 

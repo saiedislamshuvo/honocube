@@ -1,16 +1,8 @@
 import React, { useState, useMemo } from "react";
 import { Plus, Loader2 } from "lucide-react";
 import { Badge, Button, Card, CardContent } from "@honocube/ui";
-import {
-  useCollectionQuery,
-  useCollectionMutation,
-  toHumanLabel,
-  formatCellValue,
-  type Collection,
-  type InferRecord,
-  type KanbanViewProps,
-  type KanbanColumn,
-} from "@honocube/core";
+import { useCollectionQuery, useCollectionMutation, toHumanLabel, formatCellValue, type Collection, type InferRecord } from "@honocube/core";
+import type { KanbanViewProps, KanbanColumn } from "../views/types.js";
 
 export function KanbanView<TCollection extends Collection<any>>({
   collection,

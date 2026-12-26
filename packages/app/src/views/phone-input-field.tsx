@@ -8,7 +8,7 @@ import {
   Input,
   cn,
 } from "@honocube/ui";
-import type { PhoneInputFieldProps } from "@honocube/core";
+import type { PhoneInputFieldProps } from "../views/types.js";
 
 export interface CountryCallingCode {
   iso: string;

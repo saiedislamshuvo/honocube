@@ -9,13 +9,8 @@ import {
   ArrowDownToLine,
 } from "lucide-react";
 import { Button, Badge, Checkbox, cn } from "@honocube/ui";
-import {
-  type Collection,
-  type SpreadsheetColumn,
-  type SpreadsheetCellChange,
-  type SpreadsheetViewProps,
-  toHumanLabel,
-} from "@honocube/core";
+import { type Collection, toHumanLabel } from "@honocube/core";
+import type { SpreadsheetColumn, SpreadsheetCellChange, SpreadsheetViewProps } from "../views/types.js";
 
 // ---------------------------------------------------------------------------
 // Helpers: Spreadsheet Coordinate & Address Conversion

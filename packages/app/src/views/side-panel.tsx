@@ -22,15 +22,8 @@ import {
   Textarea,
   cn,
 } from "@honocube/ui";
-import {
-  formatFileSize,
-  useAuditTrail,
-  type Collection,
-  type SidePanelProps,
-  type AuditActivity,
-  type DocumentComment,
-  type DocumentAttachment,
-} from "@honocube/core";
+import { formatFileSize, useAuditTrail, type Collection } from "@honocube/core";
+import type { SidePanelProps, AuditActivity, DocumentComment, DocumentAttachment } from "../views/types.js";
 
 /**
  * Collaboration and audit side panel for records, featuring field-level activity diffs,

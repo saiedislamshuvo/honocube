@@ -14,20 +14,8 @@ import {
   TabsContent,
   toast,
 } from "@honocube/ui";
-import {
-  AppContext,
-  useCollectionQuery,
-  useCollectionForm,
-  type Collection,
-  type InferRecord,
-  type FormTab,
-  type FormSection,
-  type SubCollectionFieldConfig,
-  type SettingsPanelProps,
-  type FormFieldState,
-  collectionEndpoint,
-  writePayload,
-} from "@honocube/core";
+import { AppContext, useCollectionQuery, useCollectionForm, type Collection, type InferRecord, type FormTab, type FormSection, type SubCollectionFieldConfig, type FormFieldState, collectionEndpoint, writePayload } from "@honocube/core";
+import type { SettingsPanelProps } from "../views/types.js";
 import { FormField } from "./form-field.js";
 import { ChildTable } from "./child-table.js";
 

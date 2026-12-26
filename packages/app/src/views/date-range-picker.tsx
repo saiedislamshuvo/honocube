@@ -8,7 +8,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@honocube/ui";
-import type { DateRangePickerProps } from "@honocube/core";
+import type { DateRangePickerProps } from "../views/types.js";
 
 export interface DateRangePreset {
   label: string;

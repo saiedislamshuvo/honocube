@@ -2,7 +2,7 @@ import * as React from "react";
 import { useState } from "react";
 import { FolderArchive } from "lucide-react";
 import { Button } from "@honocube/ui";
-import type { BulkMediaIngestButtonProps } from "@honocube/core";
+import type { BulkMediaIngestButtonProps } from "./types.js";
 import { BulkMediaIngestDialog } from "./bulk-media-ingest-dialog.js";
 
 export function BulkMediaIngestButton({

@@ -3,7 +3,8 @@ import { SidebarInset, SidebarProvider, Toaster, cn } from "@honocube/ui";
 import { WorkspaceSidebar } from "./sidebar.js";
 import { WorkspaceTopbar } from "./topbar.js";
 import { Spotlight } from "./spotlight.js";
-import { isHonoCubeTheme, type WorkspaceShellProps } from "@honocube/core";
+import { isHonoCubeTheme } from "@honocube/core";
+import type { WorkspaceShellProps } from "../shell/types.js";
 
 /**
  * Root Next.js application workspace shell layout (`app/(workspace)/layout.tsx`)

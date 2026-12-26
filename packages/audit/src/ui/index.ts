@@ -10,3 +10,4 @@
 
 export { AuditTrailView } from "./audit-trail-view.js";
 export * from "./data.js";
+export type { AuditTrailViewProps } from "./types.js";

@@ -15,7 +15,8 @@ import {
   TableHead,
   TableCell,
 } from "@honocube/ui";
-import { toHumanLabel, type ChildTableProps } from "@honocube/core";
+import { toHumanLabel } from "@honocube/core";
+import type { ChildTableProps } from "../views/types.js";
 
 export function ChildTable({
   name,

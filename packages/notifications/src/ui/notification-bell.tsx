@@ -13,11 +13,8 @@ import {
 import {
   Badge,
 } from "@honocube/ui";
-import {
-  formatRelativeTime,
-  type NotificationBellProps,
-  type NotificationSeverity,
-} from "@honocube/core";
+import { formatRelativeTime, type NotificationSeverity } from "@honocube/core";
+import type { NotificationBellProps } from "./types.js";
 
 export function NotificationBell({
   notifications = [],

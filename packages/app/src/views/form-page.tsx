@@ -1,7 +1,8 @@
 import React from "react";
 import { ArrowLeft } from "lucide-react";
 import { Button, Card, CardContent, CardHeader } from "@honocube/ui";
-import { type Collection, type FormPageProps } from "@honocube/core";
+import { type Collection } from "@honocube/core";
+import type { FormPageProps } from "../views/types.js";
 import { FormView } from "./form-view.js";
 
 export function FormPage<TCollection extends Collection<any>>({

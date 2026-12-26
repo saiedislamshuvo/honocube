@@ -7,7 +7,7 @@ import {
   renderNotification,
   formatRelativeTime,
   type NotificationRule,
-} from "../src/notifications/rules.js";
+} from "@honocube/contracts";
 
 describe("Event-Driven Notification Rules Engine Core (Issue #140)", () => {
   describe("getNestedValue", () => {

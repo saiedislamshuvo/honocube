@@ -14,3 +14,4 @@ export { BulkMediaIngestDialog, type BulkMediaStep } from "./bulk-media-ingest-d
 export { BulkMediaIngestButton } from "./bulk-media-ingest-button.js";
 export * from "./data.js";
 export { mediaFieldRenderers } from "./field-renderers.js";
+export type { BulkMediaIngestDialogProps, BulkMediaIngestButtonProps } from "./types.js";

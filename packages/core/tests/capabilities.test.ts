@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { evaluateFieldCapability } from "../src/form/capabilities.js";
-import type { FieldConfig } from "../src/types/fields.js";
+import type { FieldConfig } from "../src/form/field-types.js";
 
 describe("evaluateFieldCapability", () => {
   it("evaluates static visibility and disabled flags", () => {

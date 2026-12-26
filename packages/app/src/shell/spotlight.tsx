@@ -10,7 +10,7 @@ import {
   CommandItem,
   CommandShortcut,
 } from "@honocube/ui";
-import type { SpotlightProps } from "@honocube/core";
+import type { SpotlightProps } from "../shell/types.js";
 
 /**
  * Global Spotlight command palette (⌘K / Ctrl+K) enabling instant search,

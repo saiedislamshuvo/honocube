@@ -1,12 +1,8 @@
 import React, { useState } from "react";
 import { Loader2, Lock } from "lucide-react";
 import { Button, cn } from "@honocube/ui";
-import {
-  useCollectionWorkflow,
-  useMethodPresentation,
-  type Collection,
-  type WorkflowActionBarProps,
-} from "@honocube/core";
+import { useCollectionWorkflow, useMethodPresentation, type Collection } from "@honocube/core";
+import type { WorkflowActionBarProps } from "../views/types.js";
 
 /**
  * Contextual workflow transition buttons matching available state transitions.

@@ -1,22 +1,22 @@
 import { useState, useMemo, useEffect, useCallback, useRef, useContext } from "react";
 import { useForm, useStore } from "@tanstack/react-form";
-import type { Collection, InferRecord } from "../types/collection.js";
-import { useCollectionQuery } from "../query/use-query.js";
-import { useCollectionMutation } from "../query/use-mutation.js";
-import { useApiClient, AppContext } from "../query/provider.js";
+import type { Collection, InferRecord } from "../config/collection-types.js";
+import { useCollectionQuery } from "../client/use-query.js";
+import { useCollectionMutation } from "../client/use-mutation.js";
+import { useApiClient, AppContext } from "../client/provider.js";
 import { getDefaultFormValues } from "./defaults.js";
 import { evaluateComputedFields } from "./computed.js";
 import { evaluateFieldCapability } from "./capabilities.js";
 import { validateField, validateRecord } from "./validation.js";
 import { createChildCollectionHelper } from "./child.js";
 import { useCollectionWorkflow } from "../workflow/use-workflow.js";
-import { useBoundCollection, useResourceBinding } from "../query/use-resource.js";
+import { useBoundCollection, useResourceBinding } from "../client/use-resource.js";
 import { withMetadataValues } from "../metadata/runtime.js";
 import { useQuery } from "@tanstack/react-query";
-import { queryKeys } from "../query/keys.js";
-import { extractConflictDetails } from "../concurrency/etag.js";
-import { systemFieldsOf } from "../core/contract.js";
-import type { RevisionConflict, ConflictResolutionAction } from "../concurrency/types.js";
+import { queryKeys } from "../client/keys.js";
+import { extractConflictDetails } from "../client/etag.js";
+import { systemFieldsOf } from "../config/contract.js";
+import type { RevisionConflict, ConflictResolutionAction } from "../client/concurrency-types.js";
 import type {
   CollectionFormOptions,
   CollectionFormReturn,

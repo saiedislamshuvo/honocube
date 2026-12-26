@@ -15,11 +15,8 @@ import {
   DialogFooter,
   Badge,
 } from "@honocube/ui";
-import type {
-  MetadataFieldDefinition,
-  MetadataFieldType,
-  MetadataManagerDialogProps,
-} from "@honocube/core";
+import type { MetadataFieldDefinition, MetadataFieldType } from "@honocube/core";
+import type { MetadataManagerDialogProps } from "./types.js";
 
 export function MetadataManagerDialog({
   open,

@@ -1,4 +1,4 @@
-import type { AppInstance } from "../types/app.js";
+import type { AppInstance } from "../config/app-types.js";
 import type { WorkspaceResolvedRoute } from "./types.js";
 
 /**

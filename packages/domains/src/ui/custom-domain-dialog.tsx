@@ -28,11 +28,8 @@ import {
   TableRow,
   TableCell,
 } from "@honocube/ui";
-import {
-  isValidDomain,
-  formatDomainUrl,
-  type CustomDomainDialogProps,
-} from "@honocube/core";
+import { isValidDomain, formatDomainUrl } from "@honocube/core";
+import type { CustomDomainDialogProps } from "./types.js";
 
 export function CustomDomainDialog({
   open,
