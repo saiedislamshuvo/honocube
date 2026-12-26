@@ -439,6 +439,63 @@ export function createWebhookPlugin(options: WebhookPluginOptions): Plugin {
         return c.json({ data: redactEndpoint(endpoint) });
       });
 
+      // PUT/PATCH /webhooks/:id — update an endpoint in place.
+      // Partial: omitted fields keep their stored values (secret is
+      // write-only, so omitting it keeps the current secret; sending
+      // one rotates it). A new url is re-validated against the
+      // egress policy; id/tenantId are immutable. Another tenant's
+      // endpoint reads as 404, exactly like GET/DELETE.
+      const updateEndpoint = async (c: any) => {
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const existing = await endpointStore.get(c.req.param("id"), tenant.scope);
+        if (!existing || !tenantScopeMatches(tenant.scope, existing.tenantId)) {
+          return c.json({ error: "Webhook endpoint not found" }, 404);
+        }
+        const body = await c.req.json().catch(() => null);
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          return c.json({ error: "JSON object body is required" }, 400);
+        }
+        const { tenantId: _bodyTenant, id: _bodyId, ...rest } = body;
+        if (rest.url !== undefined) {
+          if (!rest.url) return c.json({ error: "url must not be empty" }, 400);
+          try {
+            await assertOutboundUrl(rest.url, options.outbound);
+          } catch (error: any) {
+            if (error instanceof OutboundUrlError) {
+              return c.json({ error: error.message, code: error.code, reason: error.reason }, 400);
+            }
+            throw error;
+          }
+        }
+        if (rest.secret !== undefined && !rest.secret) {
+          return c.json({ error: "secret must not be empty; omit it to keep the current secret" }, 400);
+        }
+        const updates: Partial<WebhookEndpoint> = {};
+        for (const key of ["url", "secret", "events", "enabled", "headers", "name", "description"] as const) {
+          if (rest[key] !== undefined) (updates as any)[key] = rest[key];
+        }
+        if (updates.events !== undefined && !updates.events?.length) {
+          updates.events = ["*"];
+        }
+        try {
+          const updated = await endpointStore.update(
+            c.req.param("id"),
+            updates,
+            tenant.scope
+          );
+          if (!updated) return c.json({ error: "Webhook endpoint not found" }, 404);
+          return c.json({ data: redactEndpoint(updated) });
+        } catch (error: any) {
+          if (isPluginTenantConflictError(error)) {
+            return c.json({ error: error.message, code: error.code }, 409);
+          }
+          throw error;
+        }
+      };
+      api.put("/webhooks/:id", updateEndpoint);
+      api.patch("/webhooks/:id", updateEndpoint);
+
       // DELETE /webhooks/:id
       api.delete("/webhooks/:id", async (c: any) => {
         const tenant = requireTenant(c, options.tenancy);

@@ -250,3 +250,87 @@ describe("createWebhookPlugin — kernel outbox seam + admin routes (Issue #238)
     expect((await api.request("/webhooks/deliveries")).status).toBe(404);
   });
 });
+
+describe("webhook endpoint update route", () => {
+  it("PUT/PATCH update in place, secret write-only, tenant-scoped", async () => {
+    const { adapter } = await createTestDb();
+    const endpointStore = createMemoryWebhookEndpointStore();
+    const app = createApp({
+      adapter,
+      getContext: (c: any) => ({ tenantId: c.req.header("x-tenant") || undefined }),
+      plugins: [
+        createWebhookPlugin({
+          authorize: async () => true,
+          endpointStore,
+          outboxStore: createMemoryOutboxStore(),
+          deliveryStore: createMemoryDeliveryStore(),
+        }),
+      ],
+    } as any);
+    const api = app.defineApi({});
+    const as = (tenant: string) => ({
+      headers: { "content-type": "application/json", "x-tenant": tenant },
+    });
+
+    const created = await api.request("/webhooks", {
+      method: "POST", ...as("tenant-a"),
+      body: JSON.stringify({
+        id: "wh1", url: "https://hooks.test/a", secret: "s1",
+        events: ["posts.create"],
+      }),
+    });
+    expect(created.status).toBe(201);
+
+    // Partial update: url/events change, secret omitted = kept, and
+    // the response never carries the secret.
+    const updated = await api.request("/webhooks/wh1", {
+      method: "PUT", ...as("tenant-a"),
+      body: JSON.stringify({ url: "https://hooks.test/b", enabled: false }),
+    });
+    expect(updated.status).toBe(200);
+    const body: any = await updated.json();
+    expect(body.data.url).toBe("https://hooks.test/b");
+    expect(body.data.enabled).toBe(false);
+    expect(body.data.events).toEqual(["posts.create"]);
+    expect(body.data.secret).toBeUndefined();
+    expect(body.data.hasSecret).toBe(true);
+    expect((await endpointStore.get("wh1", { tenantId: "tenant-a" } as any))?.secret).toBe("s1");
+
+    // PATCH rotates the secret; empty secret/url and a blocked url 400.
+    expect(
+      (await api.request("/webhooks/wh1", {
+        method: "PATCH", ...as("tenant-a"),
+        body: JSON.stringify({ secret: "s2" }),
+      })).status
+    ).toBe(200);
+    expect((await endpointStore.get("wh1", { tenantId: "tenant-a" } as any))?.secret).toBe("s2");
+    for (const bad of [{ secret: "" }, { url: "" }, { url: "http://127.0.0.1/hook" }]) {
+      expect(
+        (await api.request("/webhooks/wh1", {
+          method: "PUT", ...as("tenant-a"), body: JSON.stringify(bad),
+        })).status
+      ).toBe(400);
+    }
+
+    // Missing and cross-tenant endpoints read as 404; tenantId in the
+    // body cannot move the endpoint.
+    expect(
+      (await api.request("/webhooks/nope", {
+        method: "PUT", ...as("tenant-a"),
+        body: JSON.stringify({ enabled: true }),
+      })).status
+    ).toBe(404);
+    expect(
+      (await api.request("/webhooks/wh1", {
+        method: "PUT", ...as("tenant-b"),
+        body: JSON.stringify({ url: "https://evil.test/x" }),
+      })).status
+    ).toBe(404);
+    const moved = await api.request("/webhooks/wh1", {
+      method: "PUT", ...as("tenant-a"),
+      body: JSON.stringify({ tenantId: "tenant-b", enabled: true }),
+    });
+    expect(moved.status).toBe(200);
+    expect(((await moved.json()) as any).data.tenantId).toBe("tenant-a");
+  });
+});
