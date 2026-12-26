@@ -61,6 +61,8 @@ describe("audit table gists", () => {
     expect(gistSql("mysql")).not.toMatch(/text\s+PRIMARY KEY/i);
     expect(gistSql("mysql")).toContain("`id` varchar(64) PRIMARY KEY");
     expect(gistSql("mysql")).toContain("`diff` json");
+    // UTC instant: datetime(3), never session-TZ timestamp (live-verified).
+    expect(gistSql("mysql")).toContain("`timestamp` datetime(3) NOT NULL");
     expect(gistSql("postgresql")).toContain('"diff" jsonb');
     expect(gistSql("postgresql")).toContain('"timestamp" timestamptz NOT NULL');
   });
@@ -256,7 +258,7 @@ describe("audit adapter — mysql (SIMULATED, SQL-generation only)", () => {
           rows: [[
             "a1", "posts", "1", "update", "u9", null, "kernel", "tenant-a",
             entry.diff, entry.oldData, entry.newData, entry.metadata,
-            null, null, new Date(entry.timestamp),
+            null, null, entry.timestamp.replace("T", " ").replace("Z", ""),
           ]],
         };
       }

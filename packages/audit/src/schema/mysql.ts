@@ -2,9 +2,14 @@
  * MySQL table factory for the audit log.
  * The single column contract — `schema/mysql.sql` and the docs gist are
  * generated from this factory (scripts/generate-table-gists.mjs).
+ * Instant columns are `datetime(3)`, never `timestamp`: the canonical
+ * value is a UTC ISO instant, and MySQL TIMESTAMP converts through
+ * the session time zone, caps at 2038, and (without fsp) drops
+ * milliseconds — all live-verified. DATETIME(3) stores the UTC wall
+ * time Drizzle's date-mode mapper writes/reads, ms-exact, to 9999.
  */
 
-import { mysqlTable, varchar, text, json, timestamp, index } from "drizzle-orm/mysql-core";
+import { mysqlTable, varchar, text, json, datetime, index } from "drizzle-orm/mysql-core";
 
 export function declareAuditTable(name = "audit_logs") {
   return mysqlTable(name, {
@@ -22,7 +27,7 @@ export function declareAuditTable(name = "audit_logs") {
     metadata: json("metadata"),
     ip: varchar("ip", { length: 64 }),
     userAgent: text("user_agent"),
-    timestamp: timestamp("timestamp").notNull(),
+    timestamp: datetime("timestamp", { fsp: 3 }).notNull(),
   }, (table) => [
     // Record trail / filtered entries: tenant + resource + record,
     // newest first (perf B). Record/timestamp indexes serve

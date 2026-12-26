@@ -5,6 +5,11 @@
  * Indexed/key strings are varchar (never TEXT PRIMARY KEY); long
  * values (filename/url/path) are text. Attachments are deliberately
  * not a table here yet — `collection`/`record_id` carry the link.
+ * Instant columns are `datetime(3)`, never `timestamp`: the canonical
+ * value is a UTC ISO instant, and MySQL TIMESTAMP converts through
+ * the session time zone, caps at 2038, and (without fsp) drops
+ * milliseconds — all live-verified. DATETIME(3) stores the UTC wall
+ * time Drizzle's date-mode mapper writes/reads, ms-exact, to 9999.
  */
 
 import {
@@ -12,7 +17,7 @@ import {
   varchar,
   text,
   bigint,
-  timestamp,
+  datetime,
   index,
 } from "drizzle-orm/mysql-core";
 
@@ -29,8 +34,8 @@ export function declareMediaAssetTable(name = "media_assets") {
     recordId: varchar("record_id", { length: 64 }),
     collection: varchar("collection", { length: 191 }),
     tenantId: varchar("tenant_id", { length: 64 }),
-    createdAt: timestamp("created_at"),
-    updatedAt: timestamp("updated_at"),
+    createdAt: datetime("created_at", { fsp: 3 }),
+    updatedAt: datetime("updated_at", { fsp: 3 }),
   }, (table) => [
     // Asset list: tenant + collection/record filters (perf B); the
     // collection/record index serves system-scope collection lookups.

@@ -169,7 +169,7 @@ CREATE TABLE "exchange_rates" (
 #### MySQL — `declareExchangeRateTable`
 
 ```ts
-import { decimal, mysqlTable, primaryKey, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { datetime, decimal, mysqlTable, primaryKey, varchar } from "drizzle-orm/mysql-core";
 
 export const exchangeRates = mysqlTable("exchange_rates", {
   from: varchar("from_code", { length: 16 }).notNull(),
@@ -177,7 +177,7 @@ export const exchangeRates = mysqlTable("exchange_rates", {
   rate: decimal("rate", { precision: 20, scale: 10 }).notNull(),
   inverseRate: decimal("inverse_rate", { precision: 20, scale: 10 }),
   source: varchar("source", { length: 191 }),
-  updatedAt: timestamp("updated_at").notNull(),
+  updatedAt: datetime("updated_at", { fsp: 3 }).notNull(),
 }, (t) => [
   primaryKey({ columns: [t.from, t.to] }),
 ]);
@@ -190,7 +190,7 @@ CREATE TABLE `exchange_rates` (
   `rate` decimal(20, 10) NOT NULL,
   `inverse_rate` decimal(20, 10) NULL,
   `source` varchar(191) NULL,
-  `updated_at` timestamp NOT NULL,
+  `updated_at` datetime(3) NOT NULL,
   PRIMARY KEY (`from_code`, `to_code`)
 );
 ```

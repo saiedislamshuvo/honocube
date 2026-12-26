@@ -62,6 +62,16 @@ the factory are generated from one source, so they cannot disagree —
 if you rename a table or a column, edit your copy of the gist and map
 the adapter to it; you own the table.
 
+MySQL instant columns in the gists are `datetime(3)`, never
+`timestamp`: the canonical value is a UTC ISO instant, and MySQL
+`TIMESTAMP` converts through the session time zone, caps at 2038,
+and drops milliseconds without fractional-seconds precision.
+`DATETIME(3)` stores the UTC wall time, millisecond-exact. If you
+created a table from an earlier gist with `timestamp` columns,
+migrate them (`ALTER TABLE ... MODIFY col datetime(3)`) under a
+UTC session (`SET time_zone = '+00:00'`) so stored instants keep
+their meaning.
+
 Naming: kernel tables keep the `honocube_` prefix
 (`honocube_idempotency`, `honocube_naming_counter`,
 `honocube_write_guard`); plugin tables use plain feature names

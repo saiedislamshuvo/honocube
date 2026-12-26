@@ -86,6 +86,10 @@ describe("webhook table gists", () => {
     expect(gistSql("mysql")).not.toMatch(/text\s+PRIMARY KEY/i);
     expect(gistSql("mysql")).toContain("`attempt` int NOT NULL DEFAULT 1");
     expect(gistSql("mysql")).toContain("`payload` json");
+    // next_retry_at must accept far-future years: datetime(3), not
+    // 2038-capped timestamp (live-verified ER_TRUNCATED_WRONG_VALUE).
+    expect(gistSql("mysql")).toContain("`next_retry_at` datetime(3) NULL");
+    expect(gistSql("mysql")).toContain("`created_at` datetime(3) NOT NULL");
     expect(gistSql("postgresql")).toContain('"payload" jsonb');
     expect(gistSql("postgresql")).toContain('"created_at" timestamptz NOT NULL');
   });
@@ -364,8 +368,8 @@ describe("webhook stores — mysql (SIMULATED, SQL-generation only)", () => {
           rows: [[
             "ep1", null, null, "https://hooks.test/a", "whsec_a",
             ["orders.*"], { "x-key": "v" }, 1, "tenant-a",
-            new Date("2026-12-24T10:00:00.000Z"),
-            new Date("2026-12-24T10:00:00.000Z"),
+            "2026-12-24 10:00:00.000",
+            "2026-12-24 10:00:00.000",
           ]],
         };
       }

@@ -12,8 +12,8 @@ CREATE TABLE `media_assets` (
   `record_id` varchar(64) NULL,
   `collection` varchar(191) NULL,
   `tenant_id` varchar(64) NULL,
-  `created_at` timestamp NULL,
-  `updated_at` timestamp NULL
+  `created_at` datetime(3) NULL,
+  `updated_at` datetime(3) NULL
 );
 CREATE INDEX `media_assets_tenant_collection_record_idx` ON `media_assets` (`tenant_id`, `collection`, `record_id`);
 CREATE INDEX `media_assets_record_idx` ON `media_assets` (`collection`, `record_id`);

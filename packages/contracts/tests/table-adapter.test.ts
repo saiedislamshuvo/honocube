@@ -177,6 +177,13 @@ describe("column shaping helpers (Phase 2)", () => {
     expect(shapeTimestampForColumn(pgTimestamptz, iso)).toBe(iso);
     expect(shapeTimestampForColumn(text, new Date(iso))).toBe(iso);
     expect(shapeTimestampForColumn(mysqlTimestamp, null)).toBeNull();
+    // MySQL DATETIME string-mode: UTC wall time, no T/Z literal.
+    expect(
+      shapeTimestampForColumn(
+        { columnType: "MySqlDateTimeString", dataType: "string" },
+        "2026-12-24T10:00:00.123Z"
+      )
+    ).toBe("2026-12-24 10:00:00.123");
     expect(shapeTimestampForColumn(text, "not-a-date")).toBe("not-a-date");
   });
 
@@ -184,6 +191,10 @@ describe("column shaping helpers (Phase 2)", () => {
     const iso = "2026-12-24T10:00:00.000Z";
     expect(parseTimestampColumn(new Date(iso))).toBe(iso);
     expect(parseTimestampColumn("2026-12-24 10:00:00+00")).toBe(iso);
+    // Naive MySQL DATETIME output is UTC wall time, ms preserved.
+    expect(parseTimestampColumn("2026-12-24 10:00:00.123")).toBe(
+      "2026-12-24T10:00:00.123Z"
+    );
     expect(parseTimestampColumn(iso)).toBe(iso);
     expect(parseTimestampColumn(null)).toBeUndefined();
   });

@@ -2,9 +2,14 @@
  * MySQL table factories for the webhook package.
  * The single column contract — `schema/mysql.sql` and the docs gists are
  * generated from these factories (scripts/generate-table-gists.mjs).
+ * Instant columns are `datetime(3)`, never `timestamp`: the canonical
+ * value is a UTC ISO instant, and MySQL TIMESTAMP converts through
+ * the session time zone, caps at 2038, and (without fsp) drops
+ * milliseconds — all live-verified. DATETIME(3) stores the UTC wall
+ * time Drizzle's date-mode mapper writes/reads, ms-exact, to 9999.
  */
 
-import { mysqlTable, varchar, text, json, timestamp, int, boolean, index } from "drizzle-orm/mysql-core";
+import { mysqlTable, varchar, text, json, datetime, int, boolean, index } from "drizzle-orm/mysql-core";
 
 export function declareOutboxTable(name = "webhook_outbox") {
   return mysqlTable(name, {
@@ -18,9 +23,9 @@ export function declareOutboxTable(name = "webhook_outbox") {
     status: varchar("status", { length: 16 }).notNull().default("pending"),
     attempts: int("attempts").notNull().default(0),
     lastError: text("last_error"),
-    nextRetryAt: timestamp("next_retry_at"),
-    createdAt: timestamp("created_at").notNull(),
-    updatedAt: timestamp("updated_at"),
+    nextRetryAt: datetime("next_retry_at", { fsp: 3 }),
+    createdAt: datetime("created_at", { fsp: 3 }).notNull(),
+    updatedAt: datetime("updated_at", { fsp: 3 }),
   }, (table) => [
     // Due-work poll: status + retry time (perf B).
     index(`${name}_status_retry_idx`).on(table.status, table.nextRetryAt),
@@ -41,7 +46,7 @@ export function declareWebhookDeliveryTable(name = "webhook_deliveries") {
     requestPayload: json("request_payload"),
     responseBody: text("response_body"),
     tenantId: varchar("tenant_id", { length: 64 }),
-    timestamp: timestamp("timestamp").notNull(),
+    timestamp: datetime("timestamp", { fsp: 3 }).notNull(),
   }, (table) => [
     // Delivery log list: tenant scope, newest first (perf B).
     index(`${name}_tenant_timestamp_idx`).on(table.tenantId, table.timestamp),
@@ -59,8 +64,8 @@ export function declareWebhookEndpointTable(name = "webhook_endpoints") {
     headers: json("headers"),
     enabled: boolean("enabled").notNull().default(true),
     tenantId: varchar("tenant_id", { length: 64 }),
-    createdAt: timestamp("created_at"),
-    updatedAt: timestamp("updated_at"),
+    createdAt: datetime("created_at", { fsp: 3 }),
+    updatedAt: datetime("updated_at", { fsp: 3 }),
   }, (table) => [
     // Endpoint list is tenant-scoped (perf B).
     index(`${name}_tenant_idx`).on(table.tenantId),

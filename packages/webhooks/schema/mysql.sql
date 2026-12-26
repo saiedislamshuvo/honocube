@@ -12,9 +12,9 @@ CREATE TABLE `webhook_outbox` (
   `status` varchar(16) NOT NULL DEFAULT 'pending',
   `attempts` int NOT NULL DEFAULT 0,
   `last_error` text NULL,
-  `next_retry_at` timestamp NULL,
-  `created_at` timestamp NOT NULL,
-  `updated_at` timestamp NULL
+  `next_retry_at` datetime(3) NULL,
+  `created_at` datetime(3) NOT NULL,
+  `updated_at` datetime(3) NULL
 );
 CREATE INDEX `webhook_outbox_status_retry_idx` ON `webhook_outbox` (`status`, `next_retry_at`);
 CREATE TABLE `webhook_deliveries` (
@@ -30,7 +30,7 @@ CREATE TABLE `webhook_deliveries` (
   `request_payload` json NULL,
   `response_body` text NULL,
   `tenant_id` varchar(64) NULL,
-  `timestamp` timestamp NOT NULL
+  `timestamp` datetime(3) NOT NULL
 );
 CREATE INDEX `webhook_deliveries_tenant_timestamp_idx` ON `webhook_deliveries` (`tenant_id`, `timestamp`);
 CREATE TABLE `webhook_endpoints` (
@@ -43,7 +43,7 @@ CREATE TABLE `webhook_endpoints` (
   `headers` json NULL,
   `enabled` boolean NOT NULL DEFAULT true,
   `tenant_id` varchar(64) NULL,
-  `created_at` timestamp NULL,
-  `updated_at` timestamp NULL
+  `created_at` datetime(3) NULL,
+  `updated_at` datetime(3) NULL
 );
 CREATE INDEX `webhook_endpoints_tenant_idx` ON `webhook_endpoints` (`tenant_id`);

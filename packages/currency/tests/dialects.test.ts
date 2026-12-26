@@ -81,6 +81,7 @@ describe("currency table gists", () => {
       'CREATE UNIQUE INDEX "currencies_base_unique" ON "currencies" ("is_base") WHERE "is_base" = 1'
     );
     expect(gistSql("mysql")).toContain("`rate` decimal(20, 10) NOT NULL");
+    expect(gistSql("mysql")).toContain("`updated_at` datetime(3) NOT NULL");
     // MySQL has no partial indexes: no base index, transactional guard.
     expect(gistSql("mysql")).not.toContain("base_unique");
     expect(gistSql("mysql")).not.toMatch(/text\s+PRIMARY KEY/i);
@@ -225,7 +226,7 @@ describe("currency adapters — mysql (SIMULATED, SQL-generation only)", () => {
     const db = drizzleMysqlProxy(async (sqlText, params, method) => {
       seen.push({ sql: sqlText, params, method });
       if (method === "all" && sqlText.includes("exchange_rates")) {
-        return { rows: [["EUR", "USD", "0.1000000000", "10.0000000000", "test", new Date(rate.updatedAt)]] };
+        return { rows: [["EUR", "USD", "0.1000000000", "10.0000000000", "test", rate.updatedAt.replace("T", " ").replace("Z", "")]] };
       }
       if (method === "all") {
         return { rows: [["USD", "US Dollar", "$", 2, null, null, null, 1, 1]] };

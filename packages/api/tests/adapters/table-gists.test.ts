@@ -97,8 +97,9 @@ describe("kernel table gists", () => {
     expect(lite.sql).toContain('"enabled" integer NOT NULL DEFAULT true');
     expect(lite.typescript).toContain('integer("enabled", { mode: "boolean" })');
 
-    const { mysqlTable, varchar, boolean: myBoolean, timestamp: myTs } =
-      await import("drizzle-orm/mysql-core");
+    const {
+      mysqlTable, varchar, boolean: myBoolean, timestamp: myTs, datetime: myDt,
+    } = await import("drizzle-orm/mysql-core");
     const my = deriveTableGist(
       "probe",
       "mysql",
@@ -107,12 +108,21 @@ describe("kernel table gists", () => {
         id: varchar("id", { length: 64 }).primaryKey(),
         enabled: myBoolean("enabled").notNull().default(true),
         createdAt: myTs("created_at").notNull(),
+        updatedAt: myDt("updated_at", { fsp: 3 }).notNull(),
+        retryAt: myDt("retry_at", { mode: "string", fsp: 3 }),
       })
     );
     // MySQL simulated/SQL-generation tier: shape assertions only.
     expect(my.sql).toContain("`id` varchar(64) PRIMARY KEY");
     expect(my.sql).not.toMatch(/text\s+PRIMARY KEY/i);
     expect(my.sql).toContain("`created_at` timestamp NOT NULL");
+    // fsp is rendered in both SQL and TS gists (datetime(3) instants).
+    expect(my.sql).toContain("`updated_at` datetime(3) NOT NULL");
+    expect(my.sql).toContain("`retry_at` datetime(3) NULL");
+    expect(my.typescript).toContain('datetime("updated_at", { fsp: 3 })');
+    expect(my.typescript).toContain(
+      'datetime("retry_at", { mode: "string", fsp: 3 })'
+    );
   });
 
   it("fails loudly on a column type it cannot render faithfully", async () => {

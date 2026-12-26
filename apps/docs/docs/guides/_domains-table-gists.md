@@ -95,7 +95,7 @@ CREATE INDEX "tenant_domains_tenant_idx" ON "tenant_domains" ("tenant_id");
 #### MySQL — `declareTenantDomainTable`
 
 ```ts
-import { boolean, index, json, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+import { boolean, datetime, index, json, mysqlTable, text, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 
 export const tenantDomains = mysqlTable("tenant_domains", {
   id: varchar("id", { length: 64 }).primaryKey(),
@@ -107,9 +107,9 @@ export const tenantDomains = mysqlTable("tenant_domains", {
   verificationToken: varchar("verification_token", { length: 191 }).notNull(),
   dnsRecords: json("dns_records").notNull(),
   sslStatus: varchar("ssl_status", { length: 32 }).notNull(),
-  verifiedAt: timestamp("verified_at"),
-  createdAt: timestamp("created_at").notNull(),
-  updatedAt: timestamp("updated_at").notNull(),
+  verifiedAt: datetime("verified_at", { fsp: 3 }),
+  createdAt: datetime("created_at", { fsp: 3 }).notNull(),
+  updatedAt: datetime("updated_at", { fsp: 3 }).notNull(),
   error: text("error"),
 }, (t) => [
   uniqueIndex("tenant_domains_domain_unique").on(t.domain),
@@ -128,9 +128,9 @@ CREATE TABLE `tenant_domains` (
   `verification_token` varchar(191) NOT NULL,
   `dns_records` json NOT NULL,
   `ssl_status` varchar(32) NOT NULL,
-  `verified_at` timestamp NULL,
-  `created_at` timestamp NOT NULL,
-  `updated_at` timestamp NOT NULL,
+  `verified_at` datetime(3) NULL,
+  `created_at` datetime(3) NOT NULL,
+  `updated_at` datetime(3) NOT NULL,
   `error` text NULL
 );
 CREATE UNIQUE INDEX `tenant_domains_domain_unique` ON `tenant_domains` (`domain`);

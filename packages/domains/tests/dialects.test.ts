@@ -63,6 +63,7 @@ describe("domains table gists", () => {
     );
     expect(gistSql("postgresql")).toContain('"dns_records" jsonb NOT NULL');
     expect(gistSql("mysql")).toContain("`domain` varchar(255) NOT NULL");
+    expect(gistSql("mysql")).toContain("`created_at` datetime(3) NOT NULL");
     expect(gistSql("mysql")).toContain(
       "CREATE UNIQUE INDEX `tenant_domains_domain_unique` ON `tenant_domains` (`domain`)"
     );
@@ -184,7 +185,8 @@ describe("domains adapter — mysql (SIMULATED, SQL-generation only)", () => {
     const row = [
       "dom-1", "portal.acme.com", "tenant-a", "custom_domain", "pending",
       1, "tok-123", mapping.dnsRecords, "provisioning", null,
-      new Date(mapping.createdAt), new Date(mapping.updatedAt), null,
+      mapping.createdAt.replace("T", " ").replace("Z", ""),
+      mapping.updatedAt.replace("T", " ").replace("Z", ""), null,
     ];
     const db = drizzleMysqlProxy(async (sqlText, params, method) => {
       seen.push({ sql: sqlText, params, method });
