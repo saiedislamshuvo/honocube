@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { createApp } from "../../src/core/factory.js";
+import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts, users } from "../fixtures/db.js";
 
 describe("Detail/slug responses re-authorize current records; not response-cached (issues #326/#341, H11)", () => {

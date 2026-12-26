@@ -9,7 +9,7 @@ import {
   buildFts5Subquery, buildFts5RankedIdQuery, buildTsvectorCondition,
   sanitizeFulltextQuery, buildFulltextCondition, indexableSearchFields,
   buildSearchSubqueries, syncVirtualTableRecord, invalidSearchConfig,
-} from "../../src/search/engine.js";
+} from "../../src/data/search/engine.js";
 
 /**
  * Risk-target coverage: search-engine branches. The security-relevant

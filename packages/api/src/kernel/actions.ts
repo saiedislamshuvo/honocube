@@ -1,6 +1,6 @@
-import { validateWith } from "../core/validation.js";
+import { validateWith } from "../kernel/validation.js";
 import type { ResourceMethodName } from "./method-registry.js";
-import { resolveAppContext } from "../auth/request-context.js";
+import { resolveAppContext } from "../policy/request-context.js";
 
 /** Custom actions inherit the resource policy of the mapped operation. */
 const ACTION_METHOD_MAP: Record<string, ResourceMethodName> = {

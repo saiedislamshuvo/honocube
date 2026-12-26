@@ -5,7 +5,7 @@ import {
   nextVersionValue,
   preconditionFailedError,
   occFailedError,
-} from "../utils/occ.js";
+} from "../policy/occ.js";
 
 /**
  * Optimistic concurrency helpers (ETag/If-Match handling). OCC decisions are

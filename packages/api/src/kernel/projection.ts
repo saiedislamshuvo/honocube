@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import type { ResolvedTenancyContext } from "../tenancy/index.js";
+import type { ResolvedTenancyContext } from "../policy/tenancy.js";
 import { isRecursable } from "./guards.js";
 import { isRecordIndependentFieldRule } from "../policy/access/field.js";
 

@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
 import { getTableColumns } from "drizzle-orm";
 import { sqliteTable, integer, text } from "drizzle-orm/sqlite-core";
-import { createDrizzleAdapter } from "../../src/adapters/drizzle.js";
+import { createDrizzleAdapter } from "../../src/data/drizzle.js";
 import {
   isWritePacket, normalizeWriteResult, assumedCapabilities,
-} from "../../src/adapters/base.js";
+} from "../../src/data/base.js";
 
 /**
  * Risk-target coverage: driver detection / capabilities matrix and

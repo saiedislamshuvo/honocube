@@ -4,7 +4,7 @@ import {
   parseIfMatchToken,
   versionsMatch,
   preconditionFailedError,
-} from "../utils/occ.js";
+} from "../policy/occ.js";
 
 /**
  * Deletes a single record through the shared write pipeline. The handler

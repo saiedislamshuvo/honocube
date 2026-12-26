@@ -1,4 +1,4 @@
-import { parseBatchCreateBody } from "../core/validation.js";
+import { parseBatchCreateBody } from "../kernel/validation.js";
 import { assertBatchSize } from "./batch-shared.js";
 
 /**

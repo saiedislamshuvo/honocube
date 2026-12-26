@@ -1,4 +1,4 @@
-import type { Actor } from "./port.js";
+import type { Actor } from "./auth-port.js";
 
 /**
  * Resolves who is calling through the configured auth port, or by inspecting

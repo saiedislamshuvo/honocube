@@ -1,5 +1,5 @@
 import { ApiError } from "../utils/errors.js";
-import { parseBatchTransitionBody } from "../core/validation.js";
+import { parseBatchTransitionBody } from "../kernel/validation.js";
 import { loadBatchRows } from "./batch-shared.js";
 import { checkRowAccess } from "../policy/access/permission.js";
 

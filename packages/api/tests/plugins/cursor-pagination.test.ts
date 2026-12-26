@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { sqliteTable, integer, text } from "drizzle-orm/sqlite-core";
-import { createApp } from "../../src/core/factory.js";
+import { createApp } from "../../src/config/factory.js";
 import { createTestDb } from "../fixtures/db.js";
 
 const itemsTable = sqliteTable("test_cursor_items", {

@@ -2,4 +2,4 @@
 export {
   buildTsvectorCondition,
   syncVirtualTableRecord,
-} from "../../search/engine.js";
+} from "../../data/search/engine.js";

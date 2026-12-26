@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { createDrizzleAdapter } from "../../src/adapters/drizzle.js";
+import { createDrizzleAdapter } from "../../src/data/drizzle.js";
 import { createTestDb, users } from "../fixtures/db.js";
 
 describe("createDrizzleAdapter", () => {

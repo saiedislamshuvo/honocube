@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { z } from "zod";
-import { createApp } from "../../src/core/factory.js";
-import { createDrizzleAdapter } from "../../src/adapters/drizzle.js";
+import { createApp } from "../../src/config/factory.js";
+import { createDrizzleAdapter } from "../../src/data/drizzle.js";
 
 /**
  * Live dialect conformance suite — parametrized by HONOCUBE_DIALECT

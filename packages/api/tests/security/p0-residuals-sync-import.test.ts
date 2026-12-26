@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { sqliteTable, integer, text } from "drizzle-orm/sqlite-core";
-import { createApp } from "../../src/core/factory.js";
-import { generateOpenApiSpec } from "../../src/utils/openapi.js";
+import { createApp } from "../../src/config/factory.js";
+import { generateOpenApiSpec } from "../../src/http/spec.js";
 import { getMethodDefinition } from "../../src/kernel/method-registry.js";
 import { createTestDb, posts, users, tags } from "../fixtures/db.js";
 import { createImportPlugin } from "../../../import/src/index.js";

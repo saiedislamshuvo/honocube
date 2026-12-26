@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { createApp } from "../../src/core/factory.js";
-import { generateOpenApiSpec } from "../../src/utils/openapi.js";
+import { createApp } from "../../src/config/factory.js";
+import { generateOpenApiSpec } from "../../src/http/spec.js";
 import {
   RESOURCE_METHOD_REGISTRY,
   resolveResourceMethods,

@@ -1,4 +1,4 @@
-import type { AdapterCapabilities } from "../adapters/base.js";
+import type { AdapterCapabilities } from "../data/base.js";
 
 /**
  * Safe-subset multi-row INSERT planning for atomic batch creates.

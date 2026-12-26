@@ -7,7 +7,7 @@ import {
   resolveSearchStrategy,
   buildSearchSubqueries,
   buildLikeCondition,
-} from "../search/engine.js";
+} from "../data/search/engine.js";
 
 /**
  * Runs aggregation queries (metrics, grouping, date buckets, timeframe filters)

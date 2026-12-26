@@ -1,4 +1,4 @@
-import { ApiError } from "./errors.js";
+import { ApiError } from "../utils/errors.js";
 
 /**
  * Optimistic concurrency control primitives.

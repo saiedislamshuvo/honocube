@@ -2,7 +2,7 @@
  * Subscriber-cap guard for the realtime event streams.
  *
  * Tenant/type visibility filtering lives in exactly one place — the
- * event bus (`realtime/event-bus.ts`), which precomputes allow-sets
+ * event bus (`events/event-bus.ts`), which precomputes allow-sets
  * at subscribe time — and bus events are constructed ids-only by the
  * publisher (`events/publisher.ts`). Earlier duplicates of both rules
  * (`matchesTenantFilter`, `matchesRealtimeFilter`, `toIdsOnlyEvent`)

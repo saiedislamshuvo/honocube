@@ -1,6 +1,6 @@
 import type { Context, MiddlewareHandler, Hono } from "hono";
 import type { MergeSchemaPath, Schema } from "hono/types";
-import type { DatabaseAdapter, DatabaseStrategy } from "./adapters/base.js";
+import type { DatabaseAdapter, DatabaseStrategy } from "./data/base.js";
 import type { ResourceMethodName } from "./kernel/method-registry.js";
 
 export type { ResourceMethodName, ResourceOperationName } from "./kernel/method-registry.js";

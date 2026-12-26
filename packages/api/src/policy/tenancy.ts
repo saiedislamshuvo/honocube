@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { ApiError } from "../utils/errors.js";
 import type { TenancyValue } from "../types.js";
-import type { DatabaseAdapter } from "../adapters/base.js";
+import type { DatabaseAdapter } from "../data/base.js";
 import { isTrustProxy } from "../http/request-info.js";
 
 export interface ResolvedTenancyContext {

@@ -1,4 +1,4 @@
-import { parseBatchDeleteBody } from "../core/validation.js";
+import { parseBatchDeleteBody } from "../kernel/validation.js";
 import { loadBatchRows } from "./batch-shared.js";
 import { checkRowAccess } from "../policy/access/permission.js";
 

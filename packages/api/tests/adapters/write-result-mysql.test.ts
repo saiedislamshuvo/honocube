@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { createDrizzleAdapter } from "../../src/adapters/drizzle.js";
-import { normalizeWriteResult } from "../../src/adapters/base.js";
+import { createDrizzleAdapter } from "../../src/data/drizzle.js";
+import { normalizeWriteResult } from "../../src/data/base.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 
 // P0.2 foundation: WriteResult + capabilities + predicate composition.

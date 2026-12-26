@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { z } from "zod";
-import { createApp } from "../../src/core/factory.js";
+import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 
 function workflowResource(app: any) {
@@ -80,7 +80,7 @@ describe("Unified auth permission port (issue #334)", () => {
   });
 
   it("normalizes third-party actor permission arguments to the runtime app context", async () => {
-    const { authorizePermission, toContractsPermissionInput } = await import("../../src/auth/permission.js");
+    const { authorizePermission, toContractsPermissionInput } = await import("../../src/policy/auth-permission.js");
     let called: any[] = [];
     const auth = {
       can: (context: any, action: string, resource: any) => {

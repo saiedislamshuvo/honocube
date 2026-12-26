@@ -1,6 +1,6 @@
 import { getClientIp, getUserAgent, isTrustProxy } from "../http/request-info.js";
-import { computeFieldDiff, sanitizeAuditSnapshot } from "../extensions/audit-helpers.js";
-import { syncVirtualTableRecord, indexableSearchFields } from "../search/engine.js";
+import { computeFieldDiff, sanitizeAuditSnapshot } from "../plugin/audit-helpers.js";
+import { syncVirtualTableRecord, indexableSearchFields } from "../data/search/engine.js";
 import { projectSystemRecord, systemDiffSets } from "./project-system.js";
 
 /**

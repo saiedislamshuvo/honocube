@@ -5,7 +5,7 @@ import {
   buildFts5RankedIdQuery,
   buildSearchSubqueries,
   buildLikeCondition,
-} from "../search/engine.js";
+} from "../data/search/engine.js";
 import { parseLimit, parsePage } from "./pagination.js";
 import { deniedReadFields } from "../policy/access/field.js";
 import { resolveTrashedAccess } from "./trashed.js";

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
-import { createApp } from "../../src/core/factory.js";
+import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts, users, tags, postTags, comments } from "../fixtures/db.js";
 
 import { createImportPlugin } from "../../../import/src/index.js";

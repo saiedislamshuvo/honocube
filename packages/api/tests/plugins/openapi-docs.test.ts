@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { createApp } from "../../src/core/factory.js";
-import { generateOpenApiSpec } from "../../src/utils/openapi.js";
+import { createApp } from "../../src/config/factory.js";
+import { generateOpenApiSpec } from "../../src/http/spec.js";
 import { createTestDb, posts, users } from "../fixtures/db.js";
 
 describe("OpenAPI 3.1 & Interactive Scalar Documentation Engine", () => {

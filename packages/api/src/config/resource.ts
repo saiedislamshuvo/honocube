@@ -1,5 +1,5 @@
 import type { Context, MiddlewareHandler } from "hono";
-import type { DatabaseAdapter } from "../adapters/base.js";
+import type { DatabaseAdapter } from "../data/base.js";
 import type { StandardSchemaV1 } from "../types.js";
 
 /**

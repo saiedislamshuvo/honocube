@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { createApp } from "../../src/core/factory.js";
+import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 
 // P0.2 / H4+H22: a CAS mismatch in a batch must roll back the WHOLE batch

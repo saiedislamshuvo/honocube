@@ -5,7 +5,7 @@
  * Every operation a resource can expose is declared exactly once here with
  * its route, HTTP verb, and gating. Mounted routes (`kernel/resource.ts`),
  * permission/role/authorize action names (`types.ts`, `policy/`), OpenAPI
- * paths (`utils/openapi.ts`), and the typed `ResourceSchema` operations are
+ * paths (`http/spec.ts`), and the typed `ResourceSchema` operations are
  * all derived from — or contract-tested against — this registry, so an
  * operation cannot exist without being permission-able, documented, and
  * typed.

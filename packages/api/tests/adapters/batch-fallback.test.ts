@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { pgTable, serial, text as pgText } from "drizzle-orm/pg-core";
-import { createApp } from "../../src/core/factory.js";
-import { createDrizzleAdapter } from "../../src/adapters/drizzle.js";
+import { createApp } from "../../src/config/factory.js";
+import { createDrizzleAdapter } from "../../src/data/drizzle.js";
 import { createTestDb, posts, comments } from "../fixtures/db.js";
 
 describe("Batch Strategy Fallback & Dialect Portability", () => {

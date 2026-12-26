@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { z } from "zod";
-import { createApp } from "../../src/core/factory.js";
+import { createApp } from "../../src/config/factory.js";
 import { realtimeStreamResponse } from "../../src/events/stream.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 

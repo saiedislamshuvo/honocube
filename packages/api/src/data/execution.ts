@@ -1,4 +1,4 @@
-import { assumedCapabilities, type DatabaseAdapter, type DatabaseStrategy } from "../adapters/base.js";
+import { assumedCapabilities, type DatabaseAdapter, type DatabaseStrategy } from "./base.js";
 import { ApiError } from "../utils/errors.js";
 import { flushAfterCommit, discardAfterCommit, createRequestContext } from "./post-commit.js";
 

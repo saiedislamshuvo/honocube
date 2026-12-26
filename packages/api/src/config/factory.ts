@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { AppConfig, ApiOptions, ApiApp, ExtractVersion, InferSelect, InferInsert, ResourceConfig, ResourceApp } from "../types.js";
-import { createApp as createAppImpl } from "../config/create-app.js";
+import { createApp as createAppImpl } from "./create-app.js";
 import { buildApi } from "../http/api-builder.js";
 import { defineResourceRouter } from "../kernel/resource.js";
 

@@ -4,17 +4,17 @@ import { sql, getTableColumns } from "drizzle-orm";
 import { pgTable, integer as pgInt, text as pgText, timestamp as pgTs, bigint as pgBig, decimal as pgDec, PgDialect } from "drizzle-orm/pg-core";
 import { mysqlTable, int as myInt, varchar as myVarchar, datetime as myDt, timestamp as myTs, bigint as myBig, decimal as myDec, MySqlDialect } from "drizzle-orm/mysql-core";
 import { sqliteTable, integer as sqInt, text as sqText } from "drizzle-orm/sqlite-core";
-import { createApp } from "../../src/core/factory.js";
-import { createDrizzleAdapter } from "../../src/adapters/drizzle.js";
+import { createApp } from "../../src/config/factory.js";
+import { createDrizzleAdapter } from "../../src/data/drizzle.js";
 import { createTestDb, posts } from "../fixtures/db.js";
-import { nextVersionValue } from "../../src/utils/occ.js";
+import { nextVersionValue } from "../../src/policy/occ.js";
 import { errorChainMatches } from "../../src/utils/errors.js";
 import { stampForColumn, coerceForColumn, valuesEqual } from "../../src/kernel/column-values.js";
 import { buildDateBucketSql } from "../../src/kernel/date-buckets.js";
 import { formatMetricValue } from "../../src/kernel/aggregate.js";
 import {
   resolveSearchStrategy, buildLikeCondition, sanitizeFulltextQuery,
-} from "../../src/search/engine.js";
+} from "../../src/data/search/engine.js";
 import { seedSqliteNamingCounter } from "../../src/schema/sqlite.js";
 
 const pgItems = pgTable("items", {

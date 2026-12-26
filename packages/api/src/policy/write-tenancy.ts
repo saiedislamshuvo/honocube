@@ -1,6 +1,6 @@
 import { ApiError } from "../utils/errors.js";
 import { applyWriteTenant as applyTenantContract } from "@honocube/contracts";
-import type { ResolvedTenancyContext } from "../tenancy/index.js";
+import type { ResolvedTenancyContext } from "../policy/tenancy.js";
 
 /** API's error-envelope adapter for the dependency-free membership policy. */
 export function applyWriteTenant(data: Record<string, any>, tenancy: ResolvedTenancyContext): void {

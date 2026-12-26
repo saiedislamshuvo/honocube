@@ -7,4 +7,4 @@ export type {
   DatabaseStrategy,
   FindFirstOptions,
   FindManyOptions,
-} from "../adapters/base.js";
+} from "./base.js";

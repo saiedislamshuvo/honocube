@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { createApp } from "../../src/core/factory.js";
-import { createMemoryIdempotencyStorage } from "../../src/utils/idempotency.js";
+import { createApp } from "../../src/config/factory.js";
+import { createMemoryIdempotencyStorage } from "../../src/infra/idempotency.js";
 import { IdempotencyRecord, IdempotencyStorage } from "../../src/types.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 
