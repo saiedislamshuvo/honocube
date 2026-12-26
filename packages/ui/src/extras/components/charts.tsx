@@ -1,5 +1,5 @@
 import * as React from "react";
-import { cn } from "../lib/utils.js";
+import { cn } from "../../lib/utils.js";
 
 export const DEFAULT_CHART_COLORS = [
   "#3B82F6", // Blue

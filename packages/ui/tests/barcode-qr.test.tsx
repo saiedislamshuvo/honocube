@@ -6,7 +6,7 @@ import {
   QRCode,
   encodeBarcode,
   encodeQRCode,
-} from "../src/index.js";
+} from "../src/extras/index.js";
 
 describe("Barcode visual rendering primitive", () => {
   it("encodes and renders Code128 barcode SVG with text", () => {

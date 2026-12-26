@@ -7,7 +7,7 @@ import {
   DialogDescription,
   DialogTrigger,
   Button,
-} from "@honocube/ui";
+} from "../../index.js";
 import { ScanBarcode, X } from "lucide-react";
 import type { BarcodeScannerDialogProps } from "@honocube/contracts";
 import { BarcodeCameraScanner } from "./barcode-camera-scanner.js";

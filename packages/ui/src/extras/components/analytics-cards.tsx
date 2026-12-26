@@ -9,9 +9,9 @@ import {
   CardHeader,
   CardTitle,
   cn,
-} from "@honocube/ui";
+} from "../../index.js";
 import { Sparkline } from "./charts.js";
-import type { AnalyticsChartCardProps, MetricCardProps } from "@honocube/core";
+import type { AnalyticsChartCardProps, MetricCardProps } from "../types.js";
 
 /**
  * Metric summary KPI card displaying a primary metric value, optional trend percentage,

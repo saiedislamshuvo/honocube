@@ -9,7 +9,7 @@ import {
   DonutChart,
   ChartLegend,
   DEFAULT_CHART_COLORS,
-} from "../src/index.js";
+} from "../src/extras/index.js";
 
 describe("Interactive Analytics Chart Components (Issue #131)", () => {
   const sampleTimeData = [

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { Camera, SwitchCamera, Zap, AlertCircle, Check } from "lucide-react";
-import { Button, Input } from "@honocube/ui";
+import { Button, Input } from "../../index.js";
 import type { BarcodeCameraScannerProps } from "@honocube/contracts";
 import { playScanBeep } from "../lib/use-barcode-scanner.js";
 

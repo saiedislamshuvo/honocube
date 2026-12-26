@@ -29,7 +29,7 @@ function tokensUsed(): Set<string> {
   const tokens = new Set<string>();
   const pattern =
     /\b(?:bg|text|border|ring|fill|stroke|divide|outline|from|to|via)-((?:background|foreground|card|popover|primary|secondary|muted|accent|destructive|border|input|ring|sidebar)(?:-[a-z]+)?)(?:\/[0-9]+)?\b/g;
-  for (const pkg of ["ui", "app", "ui-extras"]) {
+  for (const pkg of ["ui", "app"]) {
     for (const file of walk(join(repoRoot, "packages", pkg, "src"))) {
       const source = readFileSync(file, "utf8");
       for (const match of source.matchAll(pattern)) tokens.add(match[1]);

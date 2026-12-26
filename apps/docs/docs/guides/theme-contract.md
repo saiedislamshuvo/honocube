@@ -91,7 +91,7 @@ Helpers exported by `@honocube/core`:
 
 `@honocube/ui` stays **unopinionated presentation primitives** (shadcn/ui + Radix): buttons, dialogs, selects, tables, tooltips. A theme may restyle or replace them freely; nothing in `@honocube/ui` knows about workspaces, collections, or workflows.
 
-Two deliberate exceptions live outside the primitives today (charts and barcode/QR encoders) and are scheduled to move to an `@honocube/ui-extras` package — see [RFC 0002 §8](https://github.com/saiedislamshuvo/honocube/blob/main/rfcs/0002-kernel-boundaries.md).
+Charts and barcode/QR encoders live outside the primitives in the opt-in `@honocube/ui/extras` subpath of the same package.
 
 ---
 
@@ -103,8 +103,8 @@ The prop vocabulary a theme consumes is **generic slot contracts only** — that
 |---|---|
 | Theme slot props (`TableViewProps`, `FormFieldProps`, `Shell`…) | `@honocube/core` |
 | Shared type contracts (`ChartSeries`, scanner props, email template types…) | `@honocube/contracts` |
-| Domain widget props (documents, inventory, org, finance) | `@honocube/pack-erp` |
-| Component-internal props (charts, barcode/QR) | `@honocube/ui-extras` |
+| Domain widget props (documents, inventory, org, finance) | your application / owning plugin `./ui` |
+| Component-internal props (charts, barcode/QR) | `@honocube/ui/extras` |
 
 If you are adding a prop type, ask which row it falls in before putting it in core.
 

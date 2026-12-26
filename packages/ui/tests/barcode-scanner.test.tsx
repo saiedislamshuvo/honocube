@@ -7,7 +7,7 @@ import {
   BarcodeScannerDialog,
   BarcodeField,
   QRCodeField,
-} from "../src/index.js";
+} from "../src/extras/index.js";
 
 // Helper component for testing useBarcodeScanner
 function ScannerConsumer({

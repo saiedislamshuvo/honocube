@@ -5,7 +5,7 @@ import {
   MetricCard,
   AnalyticsChartCard,
   LineChart,
-} from "../src/index.js";
+} from "../src/extras/index.js";
 
 describe("Dashboard Analytics Cards (Issue #131)", () => {
   describe("MetricCard", () => {

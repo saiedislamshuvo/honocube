@@ -3,8 +3,8 @@
  * Generic workspace shell + collection views. Depends only on
  * @honocube/core and @honocube/ui: plugin screens are opt-in via each
  * plugin package's ./ui subpath (e.g. "@honocube/audit/ui",
- * "@honocube/media/ui"), chart/scanner widgets via "@honocube/ui-extras",
- * and ERP domain widgets via "@honocube/pack-erp". Nothing here
+ * "@honocube/media/ui") and chart/scanner widgets via
+ * "@honocube/ui/extras". Nothing here
  * hard-depends on a plugin.
  */
 

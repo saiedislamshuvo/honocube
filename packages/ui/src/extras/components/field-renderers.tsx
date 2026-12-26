@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { FieldRendererProps, FieldRenderers } from "@honocube/core";
+import type { FieldRendererProps, FieldRenderers } from "../types.js";
 import { BarcodeField } from "./barcode-field.js";
 import { QRCodeField } from "./qr-code-field.js";
 

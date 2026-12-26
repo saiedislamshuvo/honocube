@@ -1,7 +1,7 @@
 /**
- * @honocube/ui-extras — chart and barcode/QR components beyond the
- * unopinionated shadcn primitives. (RFC 0002 §8 decision 6: extracted from
- * @honocube/ui; delegation to Recharts/qrcode is the eventual P3 end state.)
+ * @honocube/ui/extras — opt-in chart and barcode/QR components beyond
+ * the unopinionated shadcn primitives. Separate subpath import so the
+ * primitives entry stays lean; nothing in core/app imports this.
  */
 
 export {
@@ -40,3 +40,13 @@ export { MetricCard, AnalyticsChartCard } from "./components/analytics-cards.js"
 export { BarcodeField } from "./components/barcode-field.js";
 export { QRCodeField } from "./components/qr-code-field.js";
 export { scannerFieldRenderers } from "./components/field-renderers.js";
+
+export type {
+  BarcodeFieldProps,
+  QRCodeFieldProps,
+  MetricCardProps,
+  AnalyticsChartCardProps,
+  FieldRendererProps,
+  FieldRenderer,
+  FieldRenderers,
+} from "./types.js";

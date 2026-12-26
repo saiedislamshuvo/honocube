@@ -383,7 +383,7 @@ export function FormField({
             // Plugin field type with no renderer registered: plain input
             // preserving the stored value. Register e.g.
             // mediaFieldRenderers from "@honocube/media/ui" or
-            // scannerFieldRenderers from "@honocube/ui-extras".
+            // scannerFieldRenderers from "@honocube/ui/extras".
             return (
               <Input
                 id={name}
@@ -491,7 +491,7 @@ export function FormField({
             // Plugin field type with no renderer registered: plain input
             // preserving the stored value. Register e.g.
             // mediaFieldRenderers from "@honocube/media/ui" or
-            // scannerFieldRenderers from "@honocube/ui-extras".
+            // scannerFieldRenderers from "@honocube/ui/extras".
             return (
               <Input
                 id={name}
@@ -508,7 +508,7 @@ export function FormField({
             // Plugin field type with no renderer registered: plain input
             // preserving the stored value. Register e.g.
             // mediaFieldRenderers from "@honocube/media/ui" or
-            // scannerFieldRenderers from "@honocube/ui-extras".
+            // scannerFieldRenderers from "@honocube/ui/extras".
             return (
               <Input
                 id={name}

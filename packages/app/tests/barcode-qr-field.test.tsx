@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { defineApp, defineCollection, f, AppProvider } from "@honocube/core";
 import { FormView } from "@honocube/app";
-import { BarcodeField, QRCodeField, scannerFieldRenderers } from "../src/index.js";
+import { BarcodeField, QRCodeField, scannerFieldRenderers } from "@honocube/ui/extras";
 
 describe("Barcode & QR Code Visual Rendering Primitives (Issue #134)", () => {
   describe("f.barcode() Fluent Builder", () => {

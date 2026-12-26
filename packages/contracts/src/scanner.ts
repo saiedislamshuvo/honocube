@@ -1,6 +1,6 @@
 /**
  * Generic barcode scanner contracts (camera/keyboard-wedge hardware), shared
- * by @honocube/ui-extras and the theme-slot vocabulary.
+ * by @honocube/ui/extras and the theme-slot vocabulary.
  */
 
 export interface BarcodeScannerOptions {

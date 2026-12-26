@@ -1,8 +1,8 @@
 import * as React from "react";
 import { ScanBarcode } from "lucide-react";
-import { Input, Button } from "@honocube/ui";
+import { Input, Button } from "../../index.js";
 import { Barcode, type BarcodeFormat } from "./barcode.js";
-import type { BarcodeFieldProps } from "@honocube/core";
+import type { BarcodeFieldProps } from "../types.js";
 import { BarcodeScannerDialog } from "./barcode-scanner-dialog.js";
 
 export const BarcodeField: React.FC<BarcodeFieldProps> = ({

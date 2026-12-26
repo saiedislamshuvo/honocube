@@ -47,7 +47,7 @@ import, Tailwind v3 config).
 ## Notes
 
 - Workspace UI built on `@honocube/core` (headless data layer) + `@honocube/ui` (primitives) only — no plugin, chart, or domain-pack hard dependency. Buildable packages with tests; templates/turnkey packaging come later.
-- Plugin screens are opt-in imports from the owning plugin package: `@honocube/audit/ui`, `@honocube/webhooks/ui`, `@honocube/automation/ui`, `@honocube/notifications/ui`, `@honocube/email/ui`, `@honocube/domains/ui`, `@honocube/media/ui`, `@honocube/metadata/ui`, `@honocube/import/ui` (each with a `create<Plugin>Client` data layer wired to the plugin's routes). Charts/barcode/QR: `@honocube/ui-extras`. ERP widgets: `@honocube/pack-erp`. Plugin field types render in forms only via host-registered `fieldRenderers`.
+- Plugin screens are opt-in imports from the owning plugin package: `@honocube/audit/ui`, `@honocube/webhooks/ui`, `@honocube/automation/ui`, `@honocube/notifications/ui`, `@honocube/email/ui`, `@honocube/domains/ui`, `@honocube/media/ui`, `@honocube/metadata/ui`, `@honocube/import/ui` (each with a `create<Plugin>Client` data layer wired to the plugin's routes). Charts/barcode/QR: `@honocube/ui/extras`. ERP/domain widgets belong in your application. Plugin field types render in forms only via host-registered `fieldRenderers`.
 - React 18/19 and TanStack Query/Table/Form are peer dependencies.
 - The frontend is a proof of concept relative to the backend kernel — evaluate it as such; the headless `@honocube/api` + `@honocube/core` surface is the stable contract.
 

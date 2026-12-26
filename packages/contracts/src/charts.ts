@@ -1,5 +1,5 @@
 /**
- * Chart prop contracts shared by @honocube/ui-extras (components) and the
+ * Chart prop contracts shared by @honocube/ui/extras (components) and the
  * theme-slot vocabulary in core. (RFC 0002 §8 decision 6, Phase 5.)
  */
 
