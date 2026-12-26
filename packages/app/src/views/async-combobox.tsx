@@ -14,11 +14,8 @@ import {
   PopoverTrigger,
   cn,
 } from "@honocube/ui";
-import {
-  AppContext,
-  type AsyncComboboxProps,
-  type ComboboxOption,
-} from "@honocube/core";
+import { AppContext } from "@honocube/core";
+import type { AsyncComboboxProps, ComboboxOption } from "../views/types.js";
 import { FormDialog } from "./form-dialog.js";
 
 /**

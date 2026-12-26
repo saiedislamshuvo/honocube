@@ -18,17 +18,8 @@ import {
   DialogFooter,
   Badge,
 } from "@honocube/ui";
-import {
-  evaluateRule,
-  renderNotification,
-  type NotificationRule,
-  type NotificationCondition,
-  type NotificationChannelConfig,
-  type NotificationChannelType,
-  type NotificationSeverity,
-  type ConditionOperator,
-  type NotificationRuleDialogProps,
-} from "@honocube/core";
+import { evaluateRule, renderNotification, type NotificationRule, type NotificationCondition, type NotificationChannelConfig, type NotificationChannelType, type NotificationSeverity, type ConditionOperator } from "@honocube/core";
+import type { NotificationRuleDialogProps } from "./types.js";
 
 export function NotificationRuleDialog({
   open,

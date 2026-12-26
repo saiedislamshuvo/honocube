@@ -11,3 +11,4 @@
 export { AutomationRuleDialog } from "./automation-rule-dialog.js";
 export { AutomationHistoryView } from "./automation-history-view.js";
 export * from "./data.js";
+export type { AutomationRuleDialogProps, AutomationHistoryViewProps } from "./types.js";

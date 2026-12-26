@@ -1,11 +1,7 @@
 import * as React from "react";
 import { Badge, cn } from "@honocube/ui";
-import {
-  useRealtimeStatus,
-  useRealtimeClient,
-  type RealtimeIndicatorProps,
-  type RealtimeConnectionStatus,
-} from "@honocube/core";
+import { useRealtimeStatus, useRealtimeClient, type RealtimeConnectionStatus } from "@honocube/core";
+import type { RealtimeIndicatorProps } from "../views/types.js";
 
 export function RealtimeIndicator({
   client: clientProp,

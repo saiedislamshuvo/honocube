@@ -18,17 +18,8 @@ import {
   DialogFooter,
   Badge,
 } from "@honocube/ui";
-import {
-  evaluateCondition,
-  interpolateTemplate,
-  type AutomationRule,
-  type AutomationCondition,
-  type AutomationActionConfig,
-  type AutomationActionType,
-  type AutomationTriggerEvent,
-  type ConditionOperator,
-  type AutomationRuleDialogProps,
-} from "@honocube/core";
+import { evaluateCondition, interpolateTemplate, type AutomationRule, type AutomationCondition, type AutomationActionConfig, type AutomationActionType, type AutomationTriggerEvent, type ConditionOperator } from "@honocube/core";
+import type { AutomationRuleDialogProps } from "./types.js";
 
 export function AutomationRuleDialog({
   open,

@@ -7,7 +7,8 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@honocube/ui";
-import { type Collection, type FormDialogProps } from "@honocube/core";
+import { type Collection } from "@honocube/core";
+import type { FormDialogProps } from "../views/types.js";
 import { FormView } from "./form-view.js";
 
 export function FormDialog<TCollection extends Collection<any>>({

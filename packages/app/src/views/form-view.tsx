@@ -14,15 +14,8 @@ import {
   TabsContent,
   toast,
 } from "@honocube/ui";
-import {
-  useCollectionForm,
-  useMethodPresentation,
-  type Collection,
-  type FormTab,
-  type FormSection,
-  type SubCollectionFieldConfig,
-  type FormViewProps,
-} from "@honocube/core";
+import { useCollectionForm, useMethodPresentation, type Collection, type FormTab, type FormSection, type SubCollectionFieldConfig } from "@honocube/core";
+import type { FormViewProps } from "../views/types.js";
 import { FormField } from "./form-field.js";
 import { ChildTable } from "./child-table.js";
 import { FloatingSaveBar } from "./floating-save-bar.js";

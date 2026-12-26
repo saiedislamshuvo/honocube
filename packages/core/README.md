@@ -8,12 +8,19 @@ Contains **ZERO** UI rendering components, styling tokens, or Tailwind/Radix dep
 > the next release (npm `latest` for `@honocube/api` is **2.0.2**).
 > Clone the monorepo and use the workspace package meanwhile.
 
-> **Charter** (RFC 0003 Phase 5.5): `src/views/types.ts` holds the **generic
-> theme-slot vocabulary only** — the props a theme must accept. Domain prop
-> types (documents, inventory, org, finance) live in `@honocube/pack-erp`;
-> shared type contracts live in `@honocube/contracts`; component props for
-> extras live with `@honocube/ui-extras`. Core must never import
-> `@honocube/api` runtime (locked by `tests/no-api-imports.test.ts`).
+> **Charter**: core is headless — `src/` is `config`, `client`, `form`,
+> `table`, `page`, `navigation`, `workflow`, `metadata`, `theme`
+> (generic slots only), `utils`. Shell/view prop types live in
+> `@honocube/app`; plugin screen props in each plugin's `./ui`; chart/
+> barcode props in `@honocube/ui/extras`; shared contracts in
+> `@honocube/contracts` (re-exported here for convenience). Core must
+> never import `@honocube/api` runtime (locked by
+> `tests/no-api-imports.test.ts`).
+>
+> Migration: shell/view prop types (`TableViewProps`, `WorkspaceShellProps`,
+> …) moved from `@honocube/core` to `@honocube/app`; plugin dialog props
+> to the owning plugin's `./ui`; `MetricCardProps`/`BarcodeFieldProps`/…
+> to `@honocube/ui/extras`.
 
 ## Overview
 

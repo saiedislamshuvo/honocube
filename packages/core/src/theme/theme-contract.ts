@@ -1,108 +1,31 @@
 import type React from "react";
-import type { ThemeMode, ColorPreset } from "../types/app.js";
-import type {
-  WorkspaceShellProps,
-  WorkspaceSidebarProps,
-  WorkspaceTopbarProps,
-} from "../shell/types.js";
-import type {
-  WorkspaceDashboardProps,
-  CollectionDetailPageProps,
-  WorkspacePageProps,
-} from "../page/types.js";
-import type {
-  TableViewProps,
-  FormViewProps,
-  FormPageProps,
-  FormDialogProps,
-  FormSheetProps,
-  CollectionMultiViewProps,
-  KanbanViewProps,
-  CalendarViewProps,
-  ListViewProps,
-  GridViewProps,
-  TreeViewProps,
-  SpreadsheetViewProps,
-  SettingsPanelProps,
-  ChildTableProps,
-  SidePanelProps,
-  DocumentHeaderProps,
-  WorkflowActionBarProps,
-  FormFieldProps,
-} from "../views/types.js";
+import type { ThemeMode, ColorPreset } from "../config/app-types.js";
 
 /**
- * Component slots that can be customized or replaced by a HonoCube theme.
+ * Component slots that can be customized or replaced by a theme.
+ * Core is headless: slots are untyped component slots here; the
+ * typed slot vocabulary (shell/view prop types) lives in
+ * @honocube/app, which can parameterize HonoCubeTheme<AppThemeComponents>.
  */
 export interface ThemeComponents {
-  /**
-   * Main workspace shell layout.
-   */
-  Shell?: React.ComponentType<WorkspaceShellProps>;
-
-  /**
-   * Navigation sidebar within the shell.
-   */
-  Sidebar?: React.ComponentType<WorkspaceSidebarProps>;
-
-  /**
-   * Top bar header within the shell.
-   */
-  Topbar?: React.ComponentType<WorkspaceTopbarProps>;
-
-  /**
-   * Default workspace home dashboard.
-   */
-  Dashboard?: React.ComponentType<WorkspaceDashboardProps>;
-
-  /**
-   * Page catch-all router component.
-   */
-  Page?: React.ComponentType<WorkspacePageProps>;
-
-  /**
-   * Collection views.
-   */
-  views?: {
-    table?: React.ComponentType<TableViewProps<any>>;
-    form?: React.ComponentType<FormViewProps<any>>;
-    formPage?: React.ComponentType<FormPageProps<any>>;
-    formDialog?: React.ComponentType<FormDialogProps<any>>;
-    formSheet?: React.ComponentType<FormSheetProps<any>>;
-    multiView?: React.ComponentType<CollectionMultiViewProps<any>>;
-    detail?: React.ComponentType<CollectionDetailPageProps<any>>;
-    kanban?: React.ComponentType<KanbanViewProps<any>>;
-    calendar?: React.ComponentType<CalendarViewProps<any>>;
-    list?: React.ComponentType<ListViewProps<any>>;
-    grid?: React.ComponentType<GridViewProps<any>>;
-    tree?: React.ComponentType<TreeViewProps<any>>;
-    spreadsheet?: React.ComponentType<SpreadsheetViewProps<any>>;
-    singleton?: React.ComponentType<SettingsPanelProps<any>>;
-    settings?: React.ComponentType<SettingsPanelProps<any>>;
-    childTable?: React.ComponentType<ChildTableProps>;
-    sidePanel?: React.ComponentType<SidePanelProps<any>>;
-    documentHeader?: React.ComponentType<DocumentHeaderProps<any>>;
-    workflowActionBar?: React.ComponentType<WorkflowActionBarProps<any>>;
-  };
-
-  /**
-   * Custom field input renderers by field type or name.
-   */
-  fields?: Record<string, React.ComponentType<FormFieldProps>>;
-
-  /**
-   * Custom 404 / not found view.
-   */
+  Shell?: React.ComponentType<any>;
+  Sidebar?: React.ComponentType<any>;
+  Topbar?: React.ComponentType<any>;
+  Dashboard?: React.ComponentType<any>;
+  Page?: React.ComponentType<any>;
+  views?: Record<string, React.ComponentType<any>>;
+  fields?: Record<string, React.ComponentType<any>>;
   notFound?: React.ComponentType<{
     collectionName?: string;
     onNavigate?: (href: string) => void;
   }>;
+  [slot: string]: unknown;
 }
 
 /**
  * Formal contract for HonoCube themes and layout templates.
  */
-export interface HonoCubeTheme {
+export interface HonoCubeTheme<TComponents = ThemeComponents> {
   /**
    * Unique identifier of the theme (e.g., "default", "twenty", "erpnext", "corporate").
    */
@@ -131,34 +54,36 @@ export interface HonoCubeTheme {
   /**
    * Component slots for shell, views, and fields.
    */
-  components?: ThemeComponents;
+  components?: TComponents;
 }
 
 /**
  * Helper to define and validate a HonoCube theme with type safety.
  */
-export function createTheme(theme: HonoCubeTheme): HonoCubeTheme {
+export function createTheme<TComponents = ThemeComponents>(
+  theme: HonoCubeTheme<TComponents>
+): HonoCubeTheme<TComponents> {
   return {
     ...theme,
     components: {
-      ...theme.components,
+      ...(theme.components as any),
       views: {
-        ...theme.components?.views,
+        ...(theme.components as any)?.views,
       },
       fields: {
-        ...theme.components?.fields,
+        ...(theme.components as any)?.fields,
       },
-    },
+    } as TComponents,
   };
 }
 
 /**
  * Resolves a theme against a fallback or base theme.
  */
-export function resolveTheme(
-  customTheme?: HonoCubeTheme,
-  baseTheme?: HonoCubeTheme
-): HonoCubeTheme | undefined {
+export function resolveTheme<TComponents = ThemeComponents>(
+  customTheme?: HonoCubeTheme<TComponents>,
+  baseTheme?: HonoCubeTheme<TComponents>
+): HonoCubeTheme<TComponents> | undefined {
   if (!customTheme && !baseTheme) return undefined;
   if (!customTheme) return baseTheme;
   if (!baseTheme) return customTheme;
@@ -166,17 +91,17 @@ export function resolveTheme(
     ...baseTheme,
     ...customTheme,
     components: {
-      ...baseTheme.components,
-      ...customTheme.components,
+      ...(baseTheme.components as any),
+      ...(customTheme.components as any),
       views: {
-        ...baseTheme.components?.views,
-        ...customTheme.components?.views,
+        ...(baseTheme.components as any)?.views,
+        ...(customTheme.components as any)?.views,
       },
       fields: {
-        ...baseTheme.components?.fields,
-        ...customTheme.components?.fields,
+        ...(baseTheme.components as any)?.fields,
+        ...(customTheme.components as any)?.fields,
       },
-    },
+    } as TComponents,
   };
 }
 

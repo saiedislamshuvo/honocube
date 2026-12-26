@@ -11,3 +11,4 @@
 export { DomainSettingsView } from "./domain-settings-view.js";
 export { CustomDomainDialog } from "./custom-domain-dialog.js";
 export * from "./data.js";
+export type { CustomDomainDialogProps, DomainSettingsViewProps } from "./types.js";

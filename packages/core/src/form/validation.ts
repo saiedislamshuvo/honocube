@@ -1,4 +1,4 @@
-import type { FieldConfig } from "../types/fields.js";
+import type { FieldConfig } from "./field-types.js";
 import { evaluateFieldCapability } from "./capabilities.js";
 
 /**

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Input, Textarea, Switch } from "@honocube/ui";
-import type { MetadataFormSectionProps } from "@honocube/core";
+import type { MetadataFormSectionProps } from "./types.js";
 
 export function MetadataFormSection({
   metadata = [],

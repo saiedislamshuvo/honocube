@@ -1,7 +1,7 @@
 import React from "react";
 import { Check, Loader2, Undo2, AlertCircle } from "lucide-react";
 import { Button } from "@honocube/ui";
-import { type FloatingSaveBarProps } from "@honocube/core";
+import type { FloatingSaveBarProps } from "../views/types.js";
 
 export function FloatingSaveBar({
   isDirty = false,

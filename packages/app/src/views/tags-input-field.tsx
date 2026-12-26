@@ -1,7 +1,7 @@
 import React, { useState, useRef, useCallback } from "react";
 import { X } from "lucide-react";
 import { Badge, cn } from "@honocube/ui";
-import type { TagsInputFieldProps } from "@honocube/core";
+import type { TagsInputFieldProps } from "../views/types.js";
 
 export function TagsInputField({
   id,

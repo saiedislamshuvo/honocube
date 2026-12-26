@@ -64,7 +64,7 @@ export const myTheme: HonoCubeTheme = createTheme({
 | **Fields** | `fields.default` + per-type/per-name overrides | Input widgets (date pickers, masked numerics, signature pads) |
 | **Fallback** | `notFound` | 404 / unknown-collection state |
 
-Every slot component receives its full typed props from `@honocube/core` (`TableViewProps`, `FormViewProps`, `FormFieldProps`, …) — implement the slot, keep the contract, and the headless engines keep working.
+Every slot component receives its full typed props from `@honocube/app` (`TableViewProps`, `FormViewProps`, `FormFieldProps`, …) — implement the slot, keep the contract, and the headless engines keep working.
 
 ---
 
@@ -97,16 +97,16 @@ Charts and barcode/QR encoders live outside the primitives in the opt-in `@honoc
 
 ## Where slot types live (the core charter)
 
-The prop vocabulary a theme consumes is **generic slot contracts only** — that is `@honocube/core`'s `views/types.ts` (RFC 0003 Phase 5.5). Domain prop types do not belong there:
+The prop vocabulary a theme consumes is **generic slot contracts only** — that is `@honocube/app`'s `src/views/types.ts` + `src/shell/types.ts`. Core keeps only the generic `HonoCubeTheme<TComponents>` slot shape. Domain prop types do not belong there:
 
 | Type kind | Home |
 |---|---|
-| Theme slot props (`TableViewProps`, `FormFieldProps`, `Shell`…) | `@honocube/core` |
+| Theme slot props (`TableViewProps`, `FormFieldProps`, `Shell`…) | `@honocube/app` |
 | Shared type contracts (`ChartSeries`, scanner props, email template types…) | `@honocube/contracts` |
 | Domain widget props (documents, inventory, org, finance) | your application / owning plugin `./ui` |
 | Component-internal props (charts, barcode/QR) | `@honocube/ui/extras` |
 
-If you are adding a prop type, ask which row it falls in before putting it in core.
+If you are adding a prop type, ask which row it falls in before putting it in app — and never in headless core.
 
 ---
 

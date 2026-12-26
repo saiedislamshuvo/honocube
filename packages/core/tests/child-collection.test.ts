@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { defineCollection } from "../src/core/collection.js";
+import { defineCollection } from "../src/config/collection.js";
 import { createChildCollectionHelper } from "../src/form/child.js";
 import { evaluateComputedFields } from "../src/form/computed.js";
 

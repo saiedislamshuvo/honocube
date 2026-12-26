@@ -1,5 +1,5 @@
 import type { ColumnDef, Row, Table, VisibilityState } from "@tanstack/react-table";
-import type { Collection, InferRecord } from "../types/collection.js";
+import type { Collection, InferRecord } from "../config/collection-types.js";
 import type { ApiClientError } from "../client/errors.js";
 
 export type SortOrder = "asc" | "desc";

@@ -14,11 +14,8 @@ import {
   Sparkles,
 } from "lucide-react";
 import { Button, Badge } from "@honocube/ui";
-import {
-  formatRelativeTime,
-  type AutomationHistoryViewProps,
-  type AutomationExecutionResult,
-} from "@honocube/core";
+import { formatRelativeTime, type AutomationExecutionResult } from "@honocube/core";
+import type { AutomationHistoryViewProps } from "./types.js";
 
 export function AutomationHistoryView({
   logs = [],

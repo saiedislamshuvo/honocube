@@ -11,3 +11,4 @@
 export { NotificationBell } from "./notification-bell.js";
 export { NotificationRuleDialog } from "./notification-rule-dialog.js";
 export * from "./data.js";
+export type { NotificationBellProps, NotificationRuleDialogProps } from "./types.js";

@@ -1,5 +1,5 @@
-import type { FieldConfig } from "../types/fields.js";
-import type { WorkflowConfig } from "../types/workflow.js";
+import type { FieldConfig } from "./field-types.js";
+import type { WorkflowConfig } from "../workflow/config-types.js";
 import type { FieldCapabilityState } from "./types.js";
 import { isRecordLocked } from "../workflow/engine.js";
 

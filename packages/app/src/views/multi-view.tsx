@@ -1,9 +1,6 @@
 import React, { useState, useMemo } from "react";
-import {
-  type Collection,
-  type ViewType,
-  type CollectionMultiViewProps,
-} from "@honocube/core";
+import { type Collection, type ViewType } from "@honocube/core";
+import type { CollectionMultiViewProps } from "../views/types.js";
 import { ViewSwitcher } from "./view-switcher.js";
 import { TableView } from "./table-view.js";
 import { KanbanView } from "./kanban-view.js";
@@ -129,7 +126,7 @@ export function CollectionMultiView<TCollection extends Collection<any>>({
             return (
               <TreeComponent
                 collection={collection}
-                onNodeClick={handleRecordClick ? (rec) => handleRecordClick(rec) : undefined}
+                onNodeClick={handleRecordClick ? (rec: any) => handleRecordClick(rec) : undefined}
               />
             );
 

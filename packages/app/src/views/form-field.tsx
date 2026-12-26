@@ -15,7 +15,8 @@ import {
   SelectValue,
   Textarea,
 } from "@honocube/ui";
-import { toHumanLabel, type FormFieldProps } from "@honocube/core";
+import { toHumanLabel } from "@honocube/core";
+import type { FormFieldProps } from "../views/types.js";
 import { MaskedNumericInput } from "./masked-numeric-input.js";
 import { DateRangePicker } from "./date-range-picker.js";
 import { PhoneInputField } from "./phone-input-field.js";

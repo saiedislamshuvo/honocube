@@ -1,5 +1,5 @@
 import type { ColumnDef } from "@tanstack/react-table";
-import type { Collection, InferRecord } from "../types/collection.js";
+import type { Collection, InferRecord } from "../config/collection-types.js";
 import { toHumanLabel, formatCellValue } from "../utils/format.js";
 
 export function generateColumnsFromCollection<TCollection extends Collection<any>>(

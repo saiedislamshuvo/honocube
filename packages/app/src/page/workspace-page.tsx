@@ -231,7 +231,7 @@ function WorkspacePageInner({
               <SettingsComp
                 collection={route.collection}
                 activeTab={route.recordId ? String(route.recordId) : undefined}
-                onTabChange={(tabKey) => handleNavigate(`/${route.collection?.name}/${tabKey}`)}
+                onTabChange={(tabKey: string) => handleNavigate(`/${route.collection?.name}/${tabKey}`)}
               />
             );
           })()}

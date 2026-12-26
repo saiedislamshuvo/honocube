@@ -122,3 +122,7 @@ export { toast, Toaster, type ToasterProps } from "@honocube/ui";
 export { WorkspacePage } from "./page/workspace-page.js";
 export { WorkspaceDashboard } from "./page/workspace-dashboard.js";
 export { CollectionDetailPage } from "./page/collection-detail-page.js";
+
+// Shell/view prop types (moved from headless @honocube/core)
+export type * from "./shell/types.js";
+export type * from "./views/types.js";

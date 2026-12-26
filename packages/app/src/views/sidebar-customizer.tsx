@@ -23,11 +23,8 @@ import {
   CardContent,
   cn,
 } from "@honocube/ui";
-import type {
-  NavigationMenuGroupConfig,
-  NavigationMenuItemConfig,
-  SidebarCustomizerProps,
-} from "@honocube/core";
+import type { NavigationMenuGroupConfig, NavigationMenuItemConfig } from "@honocube/core";
+import type { SidebarCustomizerProps } from "../views/types.js";
 
 export function SidebarCustomizer({
   availableCollections = [],

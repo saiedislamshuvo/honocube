@@ -1,5 +1,5 @@
-import type { Collection, InferRecord } from "../types/collection.js";
-import type { FieldConfig } from "../types/fields.js";
+import type { Collection, InferRecord } from "../config/collection-types.js";
+import type { FieldConfig } from "./field-types.js";
 import { evaluateComputedFields } from "./computed.js";
 
 /**

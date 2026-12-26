@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@honocube/ui";
-import type { RichTextEditorProps, RichTextToolbarTool } from "@honocube/core";
+import type { RichTextToolbarTool } from "@honocube/core";
+import type { RichTextEditorProps } from "../views/types.js";
 
 export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   id,

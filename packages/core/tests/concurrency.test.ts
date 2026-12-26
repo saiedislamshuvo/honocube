@@ -7,12 +7,12 @@ import {
   parseETag,
   isRevisionConflict,
   extractConflictDetails,
-} from "../src/concurrency/etag.js";
-import { defineCollection } from "../src/core/collection.js";
-import { f } from "../src/core/builder.js";
-import { useCollectionMutation } from "../src/query/use-mutation.js";
+} from "../src/client/etag.js";
+import { defineCollection } from "../src/config/collection.js";
+import { f } from "../src/config/builder.js";
+import { useCollectionMutation } from "../src/client/use-mutation.js";
 import { useCollectionForm } from "../src/form/use-collection-form.js";
-import { AppProvider } from "../src/query/provider.js";
+import { AppProvider } from "../src/client/provider.js";
 import { ApiClientError } from "../src/client/errors.js";
 
 describe("Concurrency Primitives & OCC Helpers", () => {

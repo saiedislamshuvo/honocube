@@ -11,3 +11,4 @@
 export { MetadataManagerDialog } from "./metadata-manager-dialog.js";
 export { MetadataFormSection } from "./metadata-form-section.js";
 export * from "./data.js";
+export type { MetadataManagerDialogProps, MetadataFormSectionProps } from "./types.js";

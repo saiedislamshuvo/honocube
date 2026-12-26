@@ -1,6 +1,6 @@
 import type React from "react";
-import type { AppInstance } from "../types/app.js";
-import type { Collection, InferRecord } from "../types/collection.js";
+import type { AppInstance } from "../config/app-types.js";
+import type { Collection, InferRecord } from "../config/collection-types.js";
 import type { HonoCubeTheme } from "../theme/theme-contract.js";
 
 export type WorkspaceRouteType =

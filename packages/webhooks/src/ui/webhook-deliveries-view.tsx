@@ -14,12 +14,8 @@ import {
   Send,
 } from "lucide-react";
 import { Button, Badge } from "@honocube/ui";
-import {
-  formatRelativeTime,
-  type WebhookDeliveriesViewProps,
-  type WebhookDeliveryRecord,
-  type WebhookEndpoint,
-} from "@honocube/core";
+import { formatRelativeTime, type WebhookDeliveryRecord, type WebhookEndpoint } from "@honocube/core";
+import type { WebhookDeliveriesViewProps } from "./types.js";
 
 export function WebhookDeliveriesView({
   deliveries = [],

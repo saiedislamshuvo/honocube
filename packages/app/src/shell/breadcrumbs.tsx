@@ -8,11 +8,8 @@ import {
   BreadcrumbSeparator,
   cn,
 } from "@honocube/ui";
-import {
-  toHumanLabel,
-  type WorkspaceBreadcrumbsProps,
-  type BreadcrumbItemData,
-} from "@honocube/core";
+import { toHumanLabel } from "@honocube/core";
+import type { WorkspaceBreadcrumbsProps, BreadcrumbItemData } from "../shell/types.js";
 
 /**
  * Parses pathname into a hierarchical breadcrumb trail mapped against app collections.

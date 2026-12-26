@@ -8,12 +8,8 @@ import {
   CardDescription,
   CardContent,
 } from "@honocube/ui";
-import {
-  useCollectionQuery,
-  type Collection,
-  type InferRecord,
-  type GridViewProps,
-} from "@honocube/core";
+import { useCollectionQuery, type Collection, type InferRecord } from "@honocube/core";
+import type { GridViewProps } from "../views/types.js";
 
 export function GridView<TCollection extends Collection<any>>({
   collection,

@@ -1,7 +1,9 @@
 import type { FormApi } from "@tanstack/react-form";
-import type { Collection, InferRecord } from "../types/collection.js";
+import type React from "react";
+import type { Collection, InferRecord } from "../config/collection-types.js";
+import type { FieldConfig } from "./field-types.js";
 import type { UseWorkflowReturn } from "../workflow/types.js";
-import type { RevisionConflict, ConflictResolutionAction } from "../concurrency/types.js";
+import type { RevisionConflict, ConflictResolutionAction } from "../client/concurrency-types.js";
 
 export type { RevisionConflict, ConflictResolutionAction };
 
@@ -256,3 +258,20 @@ export interface CollectionFormReturn<TCollection extends Collection<any>> {
     mergedValues?: Partial<InferRecord<TCollection>>
   ) => Promise<void>;
 }
+
+/**
+ * Host-registered field renderer contract (plugin/extras field types
+ * render in generic forms only when the host registers a renderer).
+ * Headless shape only — the components live in app/plugin/extras UI.
+ */
+export interface FieldRendererProps {
+  name: string;
+  field: FieldConfig<any>;
+  value: any;
+  onChange: (value: any) => void;
+  disabled?: boolean;
+  values?: Record<string, any>;
+  hasError?: boolean;
+}
+export type FieldRenderer = React.ComponentType<FieldRendererProps>;
+export type FieldRenderers = Record<string, FieldRenderer>;

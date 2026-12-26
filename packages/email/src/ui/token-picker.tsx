@@ -9,7 +9,7 @@ import {
   PopoverTrigger,
   Badge,
 } from "@honocube/ui";
-import type { TokenPickerProps } from "@honocube/core";
+import type { TokenPickerProps } from "./types.js";
 import {
   STANDARD_EMAIL_TOKENS,
   type EmailTokenDefinition,

@@ -1,13 +1,8 @@
 import React, { useMemo } from "react";
 import { ChevronRight, Loader2 } from "lucide-react";
 import { Badge } from "@honocube/ui";
-import {
-  useCollectionQuery,
-  formatCellValue,
-  type Collection,
-  type InferRecord,
-  type ListViewProps,
-} from "@honocube/core";
+import { useCollectionQuery, formatCellValue, type Collection, type InferRecord } from "@honocube/core";
+import type { ListViewProps } from "../views/types.js";
 
 export function ListView<TCollection extends Collection<any>>({
   collection,
