@@ -16,7 +16,7 @@ CREATE TABLE `audit_logs` (
   `metadata` json NULL,
   `ip` varchar(64) NULL,
   `user_agent` text NULL,
-  `timestamp` timestamp NOT NULL
+  `timestamp` datetime(3) NOT NULL
 );
 CREATE INDEX `audit_logs_tenant_record_timestamp_idx` ON `audit_logs` (`tenant_id`, `resource`, `record_id`, `timestamp`);
 CREATE INDEX `audit_logs_record_idx` ON `audit_logs` (`resource`, `record_id`);

@@ -9,6 +9,11 @@
  * no partial indexes, so single-base enforcement here is the
  * adapter's transactional `setBaseCurrency` (PostgreSQL/SQLite also
  * carry a partial unique index).
+ * Instant columns are `datetime(3)`, never `timestamp`: the canonical
+ * value is a UTC ISO instant, and MySQL TIMESTAMP converts through
+ * the session time zone, caps at 2038, and (without fsp) drops
+ * milliseconds — all live-verified. DATETIME(3) stores the UTC wall
+ * time Drizzle's date-mode mapper writes/reads, ms-exact, to 9999.
  */
 
 import {
@@ -17,7 +22,7 @@ import {
   int,
   boolean,
   decimal,
-  timestamp,
+  datetime,
   primaryKey,
 } from "drizzle-orm/mysql-core";
 
@@ -42,7 +47,7 @@ export function declareExchangeRateTable(name = "exchange_rates") {
     rate: decimal("rate", { precision: 20, scale: 10 }).notNull(),
     inverseRate: decimal("inverse_rate", { precision: 20, scale: 10 }),
     source: varchar("source", { length: 191 }),
-    updatedAt: timestamp("updated_at").notNull(),
+    updatedAt: datetime("updated_at", { fsp: 3 }).notNull(),
   }, (table) => [primaryKey({ columns: [table.from, table.to] })]);
 }
 

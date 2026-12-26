@@ -316,7 +316,13 @@ export function shapeTimestampForColumn(
   if (value === null || value === undefined) return null;
   const when = value instanceof Date ? value : new Date(String(value));
   if (Number.isNaN(when.getTime())) return value;
-  return column?.dataType === "date" ? when : when.toISOString();
+  if (column?.dataType === "date") return when;
+  // MySQL DATETIME string-mode columns store UTC wall time; ISO text
+  // with T/Z is not a valid DATETIME literal.
+  if (column?.columnType === "MySqlDateTimeString") {
+    return when.toISOString().replace("T", " ").replace("Z", "");
+  }
+  return when.toISOString();
 }
 
 /**
@@ -329,7 +335,11 @@ export function parseTimestampColumn(value: unknown): string | undefined {
   if (value === null || value === undefined) return undefined;
   if (value instanceof Date) return value.toISOString();
   const text = String(value);
-  const when = new Date(text);
+  // Naive "YYYY-MM-DD HH:mm:ss(.fff)" is MySQL DATETIME output: UTC
+  // wall time by contract, not local time (new Date would read it
+  // in the process time zone and shift the instant).
+  const naive = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(text);
+  const when = new Date(naive ? `${text.replace(" ", "T")}Z` : text);
   return Number.isNaN(when.getTime()) ? text : when.toISOString();
 }
 

@@ -91,7 +91,7 @@ CREATE INDEX "media_assets_record_idx" ON "media_assets" ("collection", "record_
 #### MySQL — `declareMediaAssetTable`
 
 ```ts
-import { bigint, index, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { bigint, datetime, index, mysqlTable, text, varchar } from "drizzle-orm/mysql-core";
 
 export const mediaAssets = mysqlTable("media_assets", {
   id: varchar("id", { length: 64 }).primaryKey(),
@@ -104,8 +104,8 @@ export const mediaAssets = mysqlTable("media_assets", {
   recordId: varchar("record_id", { length: 64 }),
   collection: varchar("collection", { length: 191 }),
   tenantId: varchar("tenant_id", { length: 64 }),
-  createdAt: timestamp("created_at"),
-  updatedAt: timestamp("updated_at"),
+  createdAt: datetime("created_at", { fsp: 3 }),
+  updatedAt: datetime("updated_at", { fsp: 3 }),
 }, (t) => [
   index("media_assets_tenant_collection_record_idx").on(t.tenantId, t.collection, t.recordId),
   index("media_assets_record_idx").on(t.collection, t.recordId),
@@ -124,8 +124,8 @@ CREATE TABLE `media_assets` (
   `record_id` varchar(64) NULL,
   `collection` varchar(191) NULL,
   `tenant_id` varchar(64) NULL,
-  `created_at` timestamp NULL,
-  `updated_at` timestamp NULL
+  `created_at` datetime(3) NULL,
+  `updated_at` datetime(3) NULL
 );
 CREATE INDEX `media_assets_tenant_collection_record_idx` ON `media_assets` (`tenant_id`, `collection`, `record_id`);
 CREATE INDEX `media_assets_record_idx` ON `media_assets` (`collection`, `record_id`);

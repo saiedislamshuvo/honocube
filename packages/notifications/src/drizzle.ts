@@ -197,8 +197,18 @@ export function createDrizzleNotificationStore<TDb = any, TTable = any>(
         return rows.length;
       }
       const raw: any = await query;
+      // Drizzle/mysql2 resolves writes to a [ResultSetHeader, fields]
+      // tuple, so the packet is raw[0], not raw (live-MySQL verified:
+      // reading raw.affectedRows reported 0 for a landed update).
+      const packet =
+        Array.isArray(raw) &&
+        raw[0] !== null &&
+        typeof raw[0] === "object" &&
+        "affectedRows" in raw[0]
+          ? raw[0]
+          : raw;
       const changed = Number(
-        raw?.affectedRows ?? raw?.rowsAffected ?? raw?.rowCount ?? raw?.changes ?? raw?.meta?.changes ?? 0
+        packet?.affectedRows ?? packet?.rowsAffected ?? packet?.rowCount ?? packet?.changes ?? packet?.meta?.changes ?? 0
       );
       return Number.isFinite(changed) ? changed : 0;
     },

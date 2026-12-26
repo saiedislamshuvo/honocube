@@ -18,6 +18,6 @@ CREATE TABLE `exchange_rates` (
   `rate` decimal(20, 10) NOT NULL,
   `inverse_rate` decimal(20, 10) NULL,
   `source` varchar(191) NULL,
-  `updated_at` timestamp NOT NULL,
+  `updated_at` datetime(3) NOT NULL,
   PRIMARY KEY (`from_code`, `to_code`)
 );

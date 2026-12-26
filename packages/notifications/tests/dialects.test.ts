@@ -249,4 +249,18 @@ describe("notifications adapters — mysql (SIMULATED, SQL-generation only)", ()
     expect(got?.template).toEqual(rule.template);
     expect(got?.matchAll).toBe(true);
   });
+
+  it("markAllAsRead reads the count from the mysql2 [header, fields] tuple", async () => {
+    // Live-MySQL regression: Drizzle/mysql2 resolves an UPDATE to
+    // [ResultSetHeader, fields]; reading .affectedRows off the tuple
+    // reported 0 for a landed update.
+    const chain: any = {
+      set: () => chain,
+      $dynamic: () => chain,
+      where: () => Promise.resolve([{ affectedRows: 2, insertId: 0 }, []]),
+    };
+    const db = { update: () => chain };
+    const store = createDrizzleNotificationStore({ db, table: mysqlNotifications() });
+    expect(await store.markAllAsRead(tenantScope("tenant-a"))).toBe(2);
+  });
 });

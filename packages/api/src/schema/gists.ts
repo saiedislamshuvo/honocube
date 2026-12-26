@@ -60,6 +60,7 @@ interface ColumnInfo {
   precision?: number;
   scale?: number;
   withTimezone?: boolean;
+  fsp?: number;
   notNull: boolean;
   primary: boolean;
   default: unknown;
@@ -115,9 +116,11 @@ function sqlType(dialect: TableDialect, column: ColumnInfo): string {
         case "MySqlBigInt64": return "bigint";
         case "MySqlBoolean": return "boolean";
         case "MySqlTimestamp":
-        case "MySqlTimestampString": return "timestamp";
+        case "MySqlTimestampString":
+          return column.fsp === undefined ? "timestamp" : `timestamp(${column.fsp})`;
         case "MySqlDateTime":
-        case "MySqlDateTimeString": return "datetime";
+        case "MySqlDateTimeString":
+          return column.fsp === undefined ? "datetime" : `datetime(${column.fsp})`;
         case "MySqlDecimal":
           return column.precision !== undefined
             ? `decimal(${column.precision}, ${column.scale ?? 0})`
@@ -180,10 +183,22 @@ function tsBuilder(dialect: TableDialect, column: ColumnInfo): string {
         case "MySqlBigInt53": return `bigint(${name}, { mode: "number" })`;
         case "MySqlBigInt64": return `bigint(${name}, { mode: "bigint" })`;
         case "MySqlBoolean": return `boolean(${name})`;
-        case "MySqlTimestamp": return `timestamp(${name})`;
-        case "MySqlTimestampString": return `timestamp(${name}, { mode: "string" })`;
-        case "MySqlDateTime": return `datetime(${name})`;
-        case "MySqlDateTimeString": return `datetime(${name}, { mode: "string" })`;
+        case "MySqlTimestamp":
+          return column.fsp === undefined
+            ? `timestamp(${name})`
+            : `timestamp(${name}, { fsp: ${column.fsp} })`;
+        case "MySqlTimestampString":
+          return column.fsp === undefined
+            ? `timestamp(${name}, { mode: "string" })`
+            : `timestamp(${name}, { mode: "string", fsp: ${column.fsp} })`;
+        case "MySqlDateTime":
+          return column.fsp === undefined
+            ? `datetime(${name})`
+            : `datetime(${name}, { fsp: ${column.fsp} })`;
+        case "MySqlDateTimeString":
+          return column.fsp === undefined
+            ? `datetime(${name}, { mode: "string" })`
+            : `datetime(${name}, { mode: "string", fsp: ${column.fsp} })`;
         case "MySqlDecimal":
           return column.precision !== undefined
             ? `decimal(${name}, { precision: ${column.precision}, scale: ${column.scale ?? 0} })`
@@ -299,6 +314,7 @@ export function deriveTableGist(
     precision: column.precision,
     scale: column.scale,
     withTimezone: column.withTimezone,
+    fsp: column.fsp,
     notNull: Boolean(column.notNull),
     primary: Boolean(column.primary),
     default: column.default,

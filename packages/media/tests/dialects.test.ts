@@ -62,6 +62,7 @@ describe("media table gists", () => {
     expect(gistSql("postgresql")).toContain('"size" bigint NOT NULL DEFAULT 0');
     expect(gistSql("postgresql")).toContain('"created_at" timestamptz NULL');
     expect(gistSql("mysql")).toContain("`size` bigint NOT NULL DEFAULT 0");
+    expect(gistSql("mysql")).toContain("`created_at` datetime(3) NULL");
     expect(gistSql("mysql")).not.toMatch(/text\s+PRIMARY KEY/i);
     expect(gistSql("mysql")).toContain("`id` varchar(64) PRIMARY KEY");
   });
@@ -171,7 +172,7 @@ describe("media adapter — mysql (SIMULATED, SQL-generation only)", () => {
         return { rows: [[
           "med-1", "movie.mp4", "video/mp4", 3_000_000_000,
           asset.url, null, "abc123", "3", "products", "tenant-a",
-          new Date(asset.createdAt), null,
+          asset.createdAt.replace("T", " ").replace("Z", ""), null,
         ]] };
       }
       return { rows: [{ insertId: 0, affectedRows: 1 }] };

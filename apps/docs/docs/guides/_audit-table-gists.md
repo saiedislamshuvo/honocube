@@ -107,7 +107,7 @@ CREATE INDEX "audit_logs_timestamp_idx" ON "audit_logs" ("timestamp");
 #### MySQL — `declareAuditTable`
 
 ```ts
-import { index, json, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { datetime, index, json, mysqlTable, text, varchar } from "drizzle-orm/mysql-core";
 
 export const auditLogs = mysqlTable("audit_logs", {
   id: varchar("id", { length: 64 }).primaryKey(),
@@ -124,7 +124,7 @@ export const auditLogs = mysqlTable("audit_logs", {
   metadata: json("metadata"),
   ip: varchar("ip", { length: 64 }),
   userAgent: text("user_agent"),
-  timestamp: timestamp("timestamp").notNull(),
+  timestamp: datetime("timestamp", { fsp: 3 }).notNull(),
 }, (t) => [
   index("audit_logs_tenant_record_timestamp_idx").on(t.tenantId, t.resource, t.recordId, t.timestamp),
   index("audit_logs_record_idx").on(t.resource, t.recordId),
@@ -148,7 +148,7 @@ CREATE TABLE `audit_logs` (
   `metadata` json NULL,
   `ip` varchar(64) NULL,
   `user_agent` text NULL,
-  `timestamp` timestamp NOT NULL
+  `timestamp` datetime(3) NOT NULL
 );
 CREATE INDEX `audit_logs_tenant_record_timestamp_idx` ON `audit_logs` (`tenant_id`, `resource`, `record_id`, `timestamp`);
 CREATE INDEX `audit_logs_record_idx` ON `audit_logs` (`resource`, `record_id`);

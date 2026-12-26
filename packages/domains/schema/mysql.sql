@@ -11,9 +11,9 @@ CREATE TABLE `tenant_domains` (
   `verification_token` varchar(191) NOT NULL,
   `dns_records` json NOT NULL,
   `ssl_status` varchar(32) NOT NULL,
-  `verified_at` timestamp NULL,
-  `created_at` timestamp NOT NULL,
-  `updated_at` timestamp NOT NULL,
+  `verified_at` datetime(3) NULL,
+  `created_at` datetime(3) NOT NULL,
+  `updated_at` datetime(3) NOT NULL,
   `error` text NULL
 );
 CREATE UNIQUE INDEX `tenant_domains_domain_unique` ON `tenant_domains` (`domain`);

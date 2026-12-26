@@ -4,6 +4,11 @@
  * are generated from this factory (scripts/generate-table-gists.mjs).
  * The normalized domain is varchar(255) so the unique index is
  * MySQL-valid (never TEXT PRIMARY KEY / indexed TEXT).
+ * Instant columns are `datetime(3)`, never `timestamp`: the canonical
+ * value is a UTC ISO instant, and MySQL TIMESTAMP converts through
+ * the session time zone, caps at 2038, and (without fsp) drops
+ * milliseconds — all live-verified. DATETIME(3) stores the UTC wall
+ * time Drizzle's date-mode mapper writes/reads, ms-exact, to 9999.
  */
 
 import {
@@ -12,7 +17,7 @@ import {
   text,
   boolean,
   json,
-  timestamp,
+  datetime,
   index,
   uniqueIndex,
 } from "drizzle-orm/mysql-core";
@@ -28,9 +33,9 @@ export function declareTenantDomainTable(name = "tenant_domains") {
     verificationToken: varchar("verification_token", { length: 191 }).notNull(),
     dnsRecords: json("dns_records").notNull(),
     sslStatus: varchar("ssl_status", { length: 32 }).notNull(),
-    verifiedAt: timestamp("verified_at"),
-    createdAt: timestamp("created_at").notNull(),
-    updatedAt: timestamp("updated_at").notNull(),
+    verifiedAt: datetime("verified_at", { fsp: 3 }),
+    createdAt: datetime("created_at", { fsp: 3 }).notNull(),
+    updatedAt: datetime("updated_at", { fsp: 3 }).notNull(),
     error: text("error"),
   }, (table) => [
     // Race-safe uniqueness of the normalized domain across all tenants

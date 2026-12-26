@@ -91,7 +91,7 @@ CREATE INDEX "webhook_outbox_status_retry_idx" ON "webhook_outbox" ("status", "n
 #### MySQL — `declareOutboxTable`
 
 ```ts
-import { index, int, json, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { datetime, index, int, json, mysqlTable, text, varchar } from "drizzle-orm/mysql-core";
 
 export const webhookOutbox = mysqlTable("webhook_outbox", {
   id: varchar("id", { length: 64 }).primaryKey(),
@@ -104,9 +104,9 @@ export const webhookOutbox = mysqlTable("webhook_outbox", {
   status: varchar("status", { length: 16 }).notNull().default("pending"),
   attempts: int("attempts").notNull().default(0),
   lastError: text("last_error"),
-  nextRetryAt: timestamp("next_retry_at"),
-  createdAt: timestamp("created_at").notNull(),
-  updatedAt: timestamp("updated_at"),
+  nextRetryAt: datetime("next_retry_at", { fsp: 3 }),
+  createdAt: datetime("created_at", { fsp: 3 }).notNull(),
+  updatedAt: datetime("updated_at", { fsp: 3 }),
 }, (t) => [
   index("webhook_outbox_status_retry_idx").on(t.status, t.nextRetryAt),
 ]);
@@ -124,9 +124,9 @@ CREATE TABLE `webhook_outbox` (
   `status` varchar(16) NOT NULL DEFAULT 'pending',
   `attempts` int NOT NULL DEFAULT 0,
   `last_error` text NULL,
-  `next_retry_at` timestamp NULL,
-  `created_at` timestamp NOT NULL,
-  `updated_at` timestamp NULL
+  `next_retry_at` datetime(3) NULL,
+  `created_at` datetime(3) NOT NULL,
+  `updated_at` datetime(3) NULL
 );
 CREATE INDEX `webhook_outbox_status_retry_idx` ON `webhook_outbox` (`status`, `next_retry_at`);
 ```
@@ -222,7 +222,7 @@ CREATE INDEX "webhook_deliveries_tenant_timestamp_idx" ON "webhook_deliveries" (
 #### MySQL — `declareWebhookDeliveryTable`
 
 ```ts
-import { index, int, json, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { datetime, index, int, json, mysqlTable, text, varchar } from "drizzle-orm/mysql-core";
 
 export const webhookDeliveries = mysqlTable("webhook_deliveries", {
   id: varchar("id", { length: 64 }).primaryKey(),
@@ -237,7 +237,7 @@ export const webhookDeliveries = mysqlTable("webhook_deliveries", {
   requestPayload: json("request_payload"),
   responseBody: text("response_body"),
   tenantId: varchar("tenant_id", { length: 64 }),
-  timestamp: timestamp("timestamp").notNull(),
+  timestamp: datetime("timestamp", { fsp: 3 }).notNull(),
 }, (t) => [
   index("webhook_deliveries_tenant_timestamp_idx").on(t.tenantId, t.timestamp),
 ]);
@@ -257,7 +257,7 @@ CREATE TABLE `webhook_deliveries` (
   `request_payload` json NULL,
   `response_body` text NULL,
   `tenant_id` varchar(64) NULL,
-  `timestamp` timestamp NOT NULL
+  `timestamp` datetime(3) NOT NULL
 );
 CREATE INDEX `webhook_deliveries_tenant_timestamp_idx` ON `webhook_deliveries` (`tenant_id`, `timestamp`);
 ```
@@ -345,7 +345,7 @@ CREATE INDEX "webhook_endpoints_tenant_idx" ON "webhook_endpoints" ("tenant_id")
 #### MySQL — `declareWebhookEndpointTable`
 
 ```ts
-import { boolean, index, json, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { boolean, datetime, index, json, mysqlTable, text, varchar } from "drizzle-orm/mysql-core";
 
 export const webhookEndpoints = mysqlTable("webhook_endpoints", {
   id: varchar("id", { length: 64 }).primaryKey(),
@@ -357,8 +357,8 @@ export const webhookEndpoints = mysqlTable("webhook_endpoints", {
   headers: json("headers"),
   enabled: boolean("enabled").notNull().default(true),
   tenantId: varchar("tenant_id", { length: 64 }),
-  createdAt: timestamp("created_at"),
-  updatedAt: timestamp("updated_at"),
+  createdAt: datetime("created_at", { fsp: 3 }),
+  updatedAt: datetime("updated_at", { fsp: 3 }),
 }, (t) => [
   index("webhook_endpoints_tenant_idx").on(t.tenantId),
 ]);
@@ -375,8 +375,8 @@ CREATE TABLE `webhook_endpoints` (
   `headers` json NULL,
   `enabled` boolean NOT NULL DEFAULT true,
   `tenant_id` varchar(64) NULL,
-  `created_at` timestamp NULL,
-  `updated_at` timestamp NULL
+  `created_at` datetime(3) NULL,
+  `updated_at` datetime(3) NULL
 );
 CREATE INDEX `webhook_endpoints_tenant_idx` ON `webhook_endpoints` (`tenant_id`);
 ```
