@@ -64,8 +64,12 @@ export interface MetadataPluginOptions {
   /** Seed definitions at boot (registered into the store). */
   seed?: MetadataFieldDefinition[];
   /**
-   * Guards the tenant-facing routes: definition reads, validation,
-   * and per-record values. It does NOT grant definition writes —
+   * Guards the tenant-facing routes: definition reads and validation.
+   * Per-record values additionally require the composed record's own
+   * permission (detail to read, update to write/delete — the same
+   * permission as editing the record, fail-closed); this hook alone
+   * never grants value access to a composed resource. It does NOT
+   * grant definition writes —
    * definitions are shared by every tenant, so redefining them is
    * operator-level (see `authorizeDefinitions`). A tenant admin
    * authorized here cannot redefine fields for other tenants.
@@ -427,6 +431,42 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
       }
       const api = guardPluginApp(ctx.app, authorization, "metadata");
 
+      // Per-record authorization: values belong to a record, so the
+      // record's own policy decides — detail to read values, update
+      // to write/delete them (same permission as editing the
+      // record). Composed resources carry the kernel seam; a value
+      // store for a resource absent from this composition is the
+      // routes/service-only mounting, where `authorize`/`public`
+      // above remains the only gate. A composed resource without
+      // the seam fails closed rather than skipping the check.
+      const composed = new Map(
+        Object.values(ctx.resources ?? {}).map((info) => [info.name, info])
+      );
+      const authorizeRecord = async (
+        c: any,
+        resource: string,
+        action: "detail" | "update",
+        recordId: string
+      ): Promise<Response | null> => {
+        const info = composed.get(resource);
+        if (!info) return null;
+        if (!info.authorizeRecord) {
+          return c.json(
+            { error: "Unauthorized to manage metadata for this record." },
+            403
+          );
+        }
+        const appContext = c.get?.("appContext") ?? {};
+        const result = await info.authorizeRecord(c, appContext, action, recordId);
+        if (result.allowed) return null;
+        return result.status === 404
+          ? c.json({ error: "Record not found" }, 404)
+          : c.json(
+              { error: "Unauthorized to manage metadata for this record." },
+              403
+            );
+      };
+
       // Tenant-facing routes: requireTenant first (403 unresolved).
       // Values are tenant-scoped (another tenant's row is
       // invisible); definition reads serve the shared shape to
@@ -526,6 +566,15 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
             400
           );
         }
+        for (const recordId of recordIds) {
+          const denied = await authorizeRecord(
+            c,
+            c.req.param("resource"),
+            "detail",
+            recordId
+          );
+          if (denied) return denied;
+        }
         try {
           const values = await service.getValuesMany(
             tenant.scope,
@@ -545,6 +594,13 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         await seeded;
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
+        const denied = await authorizeRecord(
+          c,
+          c.req.param("resource"),
+          "detail",
+          c.req.param("recordId")
+        );
+        if (denied) return denied;
         try {
           const { values, record } = await service.getValues(
             tenant.scope,
@@ -568,6 +624,13 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         await seeded;
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
+        const denied = await authorizeRecord(
+          c,
+          c.req.param("resource"),
+          "update",
+          c.req.param("recordId")
+        );
+        if (denied) return denied;
         const body = await c.req.json();
         const values = body?.values ?? body ?? {};
         try {
@@ -597,6 +660,13 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         await seeded;
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
+        const denied = await authorizeRecord(
+          c,
+          c.req.param("resource"),
+          "update",
+          c.req.param("recordId")
+        );
+        if (denied) return denied;
         try {
           const removed = await service.deleteValues(
             tenant.scope,

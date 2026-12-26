@@ -182,13 +182,17 @@ A resource with no registered value store answers 404
 `METADATA_NOT_ENABLED`; invalid values answer 422
 `METADATA_VALIDATION` with per-field `errors`. Metadata is served
 only through these routes/service — it is never projected into
-resource list/detail responses, so it cannot leak past the resource's
-own permissions; your `authorize` hook decides who may read/write
-it. Note the value routes do not check that the record exists or
-apply the resource's own per-record permissions — there is no
-kernel record-access seam for plugins yet — so gate value access
-in `authorize` (the context carries the route path, including
-resource and record id) if record-level rules matter.
+resource list/detail responses. For a composed resource, value
+routes also apply the record's own permissions through the kernel
+record-authorization seam, fail-closed: reading values needs the
+record's `detail` permission, writing/deleting values needs its
+`update` permission — the same permission as editing the record.
+Record-independent denial answers 403 (identical for missing ids);
+a missing, out-of-scope, or row-denied record answers 404. The
+plugin `authorize` hook is an additional gate, never a substitute.
+(Routes/service-only mounting, where the resource is not composed
+in this app, has no record to check against; `authorize`/`public`
+is the only gate there.)
 
 ## Payload metadata: validated and persisted on write
 

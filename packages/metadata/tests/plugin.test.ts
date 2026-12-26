@@ -316,4 +316,71 @@ describe("createMetadataPlugin — bulk values for list pages", () => {
       (await api.request("/metadata/unknown_resource?recordIds=1")).status
     ).toBe(404);
   });
+
+  it("per-record values need the record's own permission (detail read, update write)", async () => {
+    const { adapter, client } = await setup();
+    await client.execute(
+      "INSERT INTO purchase_orders (id, title) VALUES (1, 'Mine'), (2, 'Locked')"
+    );
+    let role = "viewer";
+    const app = createApp({
+      adapter,
+      getContext: () => ({ role }),
+      plugins: [
+        memoryPlugin({
+          seed: [warrantyDef],
+          // Plugin gate passes for everyone: the record policy below
+          // is what must decide value access.
+          authorize: async () => true,
+        }),
+      ],
+    } as any);
+    const resource = app.defineResource({
+      name: "purchase_orders",
+      table: purchaseOrders,
+      metadata: true,
+      validator: z.object({
+        title: z.string(),
+        metadata: z.record(z.string(), z.unknown()).optional(),
+      }),
+      roles: {
+        detail: ["viewer", "editor"],
+        update: ["editor"],
+        create: ["editor"],
+      },
+      // Row-level: record 2 is locked even for editors.
+      authorize: async (_ctx: any, action: string, record: any) =>
+        !(action === "update" && record?.id === 2),
+    } as any);
+    const api = app.defineApi({ purchase_orders: resource });
+    const json = { headers: { "content-type": "application/json" } };
+    const put = (id: number) =>
+      api.request(`/metadata/purchase_orders/${id}`, {
+        method: "PUT", ...json,
+        body: JSON.stringify({ values: { warrantyMonths: 12 } }),
+      });
+
+    // Viewer: detail allowed, update denied — values read, not write.
+    expect((await api.request("/metadata/purchase_orders/1")).status).toBe(200);
+    expect((await put(1)).status).toBe(403);
+    expect(
+      (await api.request("/metadata/purchase_orders/1", { method: "DELETE" })).status
+    ).toBe(403);
+    // Preload denial is identical for a missing id (no existence leak).
+    expect((await put(999)).status).toBe(403);
+
+    // Editor: write allowed on own record, row-locked record 404s,
+    // missing record 404s.
+    role = "editor";
+    expect((await put(1)).status).toBe(200);
+    expect((await put(2)).status).toBe(404);
+    expect((await put(999)).status).toBe(404);
+    expect((await api.request("/metadata/purchase_orders/999")).status).toBe(404);
+    expect(
+      (await api.request("/metadata/purchase_orders?recordIds=1,999")).status
+    ).toBe(404);
+    expect(
+      (await api.request("/metadata/purchase_orders?recordIds=1")).status
+    ).toBe(200);
+  });
 });
