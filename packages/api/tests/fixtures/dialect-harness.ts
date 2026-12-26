@@ -68,18 +68,20 @@ export function renderSql(
 
 /**
  * Simulated MySQL executor: records every statement (rendered SQL +
- * params) and answers through the handler, whose return value is the
- * driver packet the adapter sees (rows array, or an OkPacket-shaped
- * object with `insertId`/`affectedRows`). This verifies SQL
- * generation and packet handling only — it is not a MySQL server and
- * must be labelled simulated wherever it is used.
+ * params) and answers through the handler (rows array, or an
+ * OkPacket-shaped object with `insertId`/`affectedRows`). The result
+ * is wrapped in the [result, fields] tuple Drizzle/mysql2 actually
+ * resolves — bare packets hid a live bug where every mutation looked
+ * landed. This verifies SQL generation and packet handling only —
+ * it is not a MySQL server and must be labelled simulated wherever
+ * it is used.
  */
 export function createSimulatedMysqlExecutor(handler: SimulatedMysqlHandler) {
   const statements: SimulatedStatement[] = [];
   const run = async (query: unknown) => {
     const statement = renderSql("mysql", query);
     statements.push(statement);
-    return handler(statement);
+    return [await handler(statement), []];
   };
   return {
     statements,

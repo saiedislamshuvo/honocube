@@ -130,9 +130,30 @@ export interface ExecResult {
  */
 export function normalizeExecResult(raw: any): ExecResult {
   if (Array.isArray(raw)) {
-    // MySQL tuple [rows, fields] vs a plain rows array.
+    // Drizzle/mysql2 resolves every statement to a [result, fields]
+    // tuple: [rows, fields] for selects, [ResultSetHeader, fields]
+    // for writes. The header must not be mistaken for rows — doing
+    // so made every MySQL mutation look landed (rows.length === 2)
+    // and cleanup counts read as 2 (live-MySQL verified).
     if (raw.length === 2 && Array.isArray(raw[0]) && Array.isArray(raw[1])) {
       return { rows: raw[0], changes: null, insertId: null };
+    }
+    const head = raw[0];
+    if (
+      raw.length === 2 &&
+      head !== null &&
+      typeof head === "object" &&
+      !Array.isArray(head) &&
+      (typeof head.affectedRows === "number" ||
+        typeof head.insertId === "number") &&
+      (raw[1] === undefined || Array.isArray(raw[1]))
+    ) {
+      return {
+        rows: [],
+        changes:
+          typeof head.affectedRows === "number" ? head.affectedRows : null,
+        insertId: typeof head.insertId === "number" ? head.insertId : null,
+      };
     }
     return { rows: raw, changes: null, insertId: null };
   }
