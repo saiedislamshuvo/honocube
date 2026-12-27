@@ -4,12 +4,15 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * Stylesheet contract (Phase 3): every semantic color token the
- * components reference (bg-primary, text-muted-foreground,
+ * Stylesheet contract: every semantic color token the components
+ * reference (bg-primary, text-muted-foreground,
  * border-sidebar-border, …) must be defined by the shipped
  * @honocube/ui/styles.css — light, dark, and the Tailwind v4
- * `@theme inline` mapping — and the stylesheet must be exported,
- * published, and marked as a side effect so bundlers keep it.
+ * `@theme inline` mapping — the stylesheet must be exported,
+ * published, and marked as a side effect so bundlers keep it, and
+ * the utility classes themselves must ship compiled to plain CSS
+ * so generated screens are styled with one import and no host
+ * Tailwind wiring.
  */
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(packageRoot, "../..");
@@ -64,5 +67,29 @@ describe("@honocube/ui styles.css contract", () => {
     }
     const appCss = readFileSync(join(repoRoot, "packages/app/styles.css"), "utf8");
     expect(appCss).toContain('@import "@honocube/ui/styles.css"');
+  });
+
+  it("ships compiled utilities so one import styles screens without host Tailwind", () => {
+    expect(css).toContain("GENERATED UTILITIES START");
+    expect(css).toContain("GENERATED UTILITIES END");
+    // Layout, color, state, responsive, and overlay-animation rules
+    // the generated screens rely on, as plain CSS declarations.
+    for (const rule of [
+      ".flex{display:flex}",
+      ".bg-primary{background-color:hsl(var(--primary))}",
+      ".text-muted-foreground{color:hsl(var(--muted-foreground))}",
+      ".border{border-width:1px;border-style:solid}",
+      ".rounded-lg{border-radius:var(--radius)}",
+      ".hover\\:bg-muted:hover{background-color:hsl(var(--muted))}",
+      '[data-state="open"]{animation:hc-enter',
+      "@media (min-width:640px)",
+      "@keyframes hc-spin",
+      ".space-y-4 > :not([hidden]) ~ :not([hidden]){margin-top:1rem}",
+    ]) {
+      expect(css, rule).toContain(rule);
+    }
+    // Hundreds of rules, not a token-only stub.
+    const generated = css.split("GENERATED UTILITIES START")[1] ?? "";
+    expect(generated.split("{").length).toBeGreaterThan(500);
   });
 });

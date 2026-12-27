@@ -1,7 +1,7 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { Plus, Loader2 } from "lucide-react";
 import { Badge, Button, Card, CardContent } from "@honocube/ui";
-import { useCollectionQuery, useCollectionMutation, toHumanLabel, formatCellValue, type Collection, type InferRecord } from "@honocube/core";
+import { useCollectionQuery, useCollectionMutation, useRelationLabels, relationLabel, selectOptionOf, hasMethod, kanbanMovePlan, toHumanLabel, formatCellValue, type Collection, type InferRecord } from "@honocube/core";
 import type { KanbanViewProps, KanbanColumn } from "../views/types.js";
 
 export function KanbanView<TCollection extends Collection<any>>({
@@ -35,6 +35,33 @@ export function KanbanView<TCollection extends Collection<any>>({
       return override ? { ...rec, ...override } : rec;
     });
   }, [rawData, localOverrides]);
+
+  const relationLabels = useRelationLabels(
+    collection,
+    records as Array<Record<string, unknown>>
+  );
+  const [moveError, setMoveError] = useState<string | null>(null);
+
+  // Drop optimistic overrides once the server data agrees.
+  useEffect(() => {
+    setLocalOverrides((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const [id, override] of Object.entries(prev)) {
+        const raw = rawData.find((r: any) => String(r.id) === id) as any;
+        if (
+          raw &&
+          Object.entries(override).every(
+            ([key, value]) => String(raw[key]) === String(value)
+          )
+        ) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [rawData]);
 
   const groupByField = String(groupBy || collection.kanban?.groupBy || "status");
   const fieldConfig = collection.getField(groupByField);
@@ -88,11 +115,17 @@ export function KanbanView<TCollection extends Collection<any>>({
     ];
   }, [customColumns, fieldConfig, collection.workflow, records, groupByField]);
 
-  // Handle card moving between columns
+  // Handle card moving between columns. When the board groups by
+  // the workflow status field, a drag is a workflow transition
+  // (POST /:id/transition) — never a PATCH of the status column,
+  // which would bypass transition guards, roles, and hooks. A plain
+  // PATCH is only for boards with no workflow on the group field.
   const handleMoveCard = async (recordId: string | number, targetColumn: string) => {
     const targetRecord = records.find((r: any) => String(r.id) === String(recordId));
     if (!targetRecord) return;
-    if (String(targetRecord[groupByField]) === targetColumn) return;
+    const fromColumn = String((targetRecord as any)[groupByField]);
+    if (fromColumn === targetColumn) return;
+    setMoveError(null);
 
     // Optimistically update
     setLocalOverrides((prev) => ({
@@ -100,13 +133,62 @@ export function KanbanView<TCollection extends Collection<any>>({
       [String(recordId)]: { [groupByField]: targetColumn },
     }));
 
-    if (onCardMove) {
-      await onCardMove(targetRecord, targetColumn);
-    } else {
+    const revert = (message: string) => {
+      setLocalOverrides((prev) => {
+        const next = { ...prev };
+        delete next[String(recordId)];
+        return next;
+      });
+      setMoveError(message);
+    };
+
+    try {
+      if (onCardMove) {
+        await onCardMove(targetRecord, targetColumn);
+        return;
+      }
+      const plan = kanbanMovePlan(
+        collection,
+        groupByField,
+        fromColumn,
+        targetColumn,
+        hasMethod(collection, "transition")
+      );
+      if (plan.kind === "blocked") {
+        revert(plan.reason);
+        return;
+      }
+      if (plan.kind === "transition") {
+        let reason: string | undefined;
+        if (plan.requireReason) {
+          const entered =
+            typeof window !== "undefined"
+              ? window.prompt(
+                  `Reason for "${toHumanLabel(plan.action)}" (required):`
+                )
+              : null;
+          if (!entered?.trim()) {
+            revert("A reason is required for this transition.");
+            return;
+          }
+          reason = entered.trim();
+        }
+        await mutation.transition.mutateAsync({
+          id: recordId,
+          action: plan.action,
+          reason,
+          expectedState: fromColumn,
+        });
+        return;
+      }
       await mutation.update.mutateAsync({
         id: recordId,
-        [groupByField]: targetColumn,
-      } as any);
+        data: { [groupByField]: targetColumn } as any,
+      });
+    } catch (error) {
+      revert(
+        error instanceof Error ? error.message : "Could not move this card."
+      );
     }
   };
 
@@ -132,6 +214,15 @@ export function KanbanView<TCollection extends Collection<any>>({
 
   return (
     <div className={`space-y-4 ${className}`}>
+      {moveError && (
+        <div
+          data-testid="kanban-move-error"
+          role="alert"
+          className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+        >
+          {moveError}
+        </div>
+      )}
       {queryResult.isLoading && records.length === 0 ? (
         <div className="flex flex-col items-center justify-center p-12 text-muted-foreground">
           <Loader2 className="h-6 w-6 animate-spin mb-2" />
@@ -195,6 +286,15 @@ export function KanbanView<TCollection extends Collection<any>>({
                 {/* 1. Column Header */}
                 <div className="flex items-center justify-between pb-1 border-b">
                   <div className="flex items-center gap-2">
+                    {selectOptionOf(fieldConfig, column.value)?.color && (
+                      <span
+                        aria-hidden="true"
+                        className="h-2.5 w-2.5 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: selectOptionOf(fieldConfig, column.value)?.color,
+                        }}
+                      />
+                    )}
                     <span className="font-semibold text-sm">{column.label}</span>
                     <Badge variant="secondary" className="px-1.5 py-0 text-xs font-normal">
                       {columnItems.length}
@@ -230,13 +330,24 @@ export function KanbanView<TCollection extends Collection<any>>({
                       record[titleKey] ??
                       record.name ??
                       record.id;
+                    const subtitleField = cardConfig?.subtitle
+                      ? collection.getField(cardConfig.subtitle)
+                      : undefined;
                     const subtitleVal =
-                      cardConfig?.subtitle && record[cardConfig.subtitle]
-                        ? String(record[cardConfig.subtitle])
+                      cardConfig?.subtitle && record[cardConfig.subtitle] !== undefined && record[cardConfig.subtitle] !== null && record[cardConfig.subtitle] !== ""
+                        ? relationLabel(relationLabels, cardConfig.subtitle, record[cardConfig.subtitle]) ??
+                          formatCellValue(record[cardConfig.subtitle], subtitleField)
                         : undefined;
+                    const badgeField = cardConfig?.badge
+                      ? collection.getField(cardConfig.badge)
+                      : undefined;
+                    const badgeOption = badgeField
+                      ? selectOptionOf(badgeField, record[cardConfig!.badge!])
+                      : undefined;
                     const badgeVal =
-                      cardConfig?.badge && record[cardConfig.badge]
-                        ? String(record[cardConfig.badge])
+                      cardConfig?.badge && record[cardConfig.badge] !== undefined && record[cardConfig.badge] !== null && record[cardConfig.badge] !== ""
+                        ? relationLabel(relationLabels, cardConfig.badge, record[cardConfig.badge]) ??
+                          formatCellValue(record[cardConfig.badge], badgeField)
                         : undefined;
                     const amountVal =
                       cardConfig?.value && record[cardConfig.value] !== undefined
@@ -267,7 +378,14 @@ export function KanbanView<TCollection extends Collection<any>>({
                               {String(titleVal)}
                             </span>
                             {badgeVal && (
-                              <Badge variant="outline" className="text-[10px] px-1.5 py-0 capitalize flex-shrink-0">
+                              <Badge variant="outline" className="text-[10px] px-1.5 py-0 flex-shrink-0">
+                                {badgeOption?.color && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="h-2 w-2 rounded-full shrink-0"
+                                    style={{ backgroundColor: badgeOption.color }}
+                                  />
+                                )}
                                 {badgeVal}
                               </Badge>
                             )}

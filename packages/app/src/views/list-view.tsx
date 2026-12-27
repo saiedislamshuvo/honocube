@@ -1,7 +1,7 @@
 import React, { useMemo } from "react";
 import { ChevronRight, Loader2 } from "lucide-react";
 import { Badge } from "@honocube/ui";
-import { useCollectionQuery, formatCellValue, type Collection, type InferRecord } from "@honocube/core";
+import { useCollectionQuery, useRelationLabels, relationLabel, selectOptionOf, formatCellValue, type Collection, type InferRecord } from "@honocube/core";
 import type { ListViewProps } from "../views/types.js";
 
 export function ListView<TCollection extends Collection<any>>({
@@ -24,6 +24,13 @@ export function ListView<TCollection extends Collection<any>>({
     return Array.isArray(data) ? (data as InferRecord<TCollection>[]) : [];
   }, [queryResult.data]);
 
+  const relationLabels = useRelationLabels(
+    collection,
+    records as Array<Record<string, unknown>>
+  );
+  const display = (record: any, key: string) =>
+    relationLabel(relationLabels, key, record[key]) ??
+    formatCellValue(record[key], collection.getField(key));
   const listConfig = collection.list;
   const titleField = String(propTitleField || listConfig?.title || "title");
   const subtitleField = propSubtitleField || listConfig?.subtitle || "subtitle";
@@ -45,12 +52,23 @@ export function ListView<TCollection extends Collection<any>>({
         <div className="rounded-lg border bg-card divide-y overflow-hidden shadow-sm">
           {records.map((record: any) => {
             const rawTitle = record[titleField] ?? record.name ?? record.id;
-            const title = String(rawTitle ?? "");
-            const subtitle = subtitleField && record[subtitleField] ? String(record[subtitleField]) : undefined;
+            const title =
+              relationLabel(relationLabels, titleField, record[titleField]) ??
+              String(rawTitle ?? "");
+            const subtitle =
+              subtitleField && record[subtitleField] !== undefined && record[subtitleField] !== null && record[subtitleField] !== ""
+                ? display(record, subtitleField)
+                : undefined;
             const metaVal = metaField && record[metaField] !== undefined
-              ? formatCellValue(record[metaField], collection.getField(metaField))
+              ? display(record, metaField)
               : undefined;
-            const badgeVal = badgeField && record[badgeField] ? String(record[badgeField]) : undefined;
+            const badgeVal =
+              badgeField && record[badgeField] !== undefined && record[badgeField] !== null && record[badgeField] !== ""
+                ? display(record, badgeField)
+                : undefined;
+            const badgeColor = badgeField
+              ? selectOptionOf(collection.getField(badgeField), record[badgeField])?.color
+              : undefined;
 
             const initials = title
               .split(" ")
@@ -92,7 +110,14 @@ export function ListView<TCollection extends Collection<any>>({
                 {/* Right: Badge & Chevron */}
                 <div className="flex items-center gap-3 flex-shrink-0 ml-4">
                   {badgeVal && (
-                    <Badge variant="outline" className="text-xs capitalize font-normal">
+                    <Badge variant="outline" className="text-xs font-normal">
+                      {badgeColor && (
+                        <span
+                          aria-hidden="true"
+                          className="h-2 w-2 rounded-full shrink-0"
+                          style={{ backgroundColor: badgeColor }}
+                        />
+                      )}
                       {badgeVal}
                     </Badge>
                   )}

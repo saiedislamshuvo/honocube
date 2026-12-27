@@ -29,19 +29,23 @@ import { AppProvider, ThemeProvider, WorkspacePage, WorkspaceShell } from "@hono
 
 `AppProvider` sets up the TanStack QueryClient for you (explicit
 `queryClient` prop wins, an ancestor `QueryClientProvider` is
-reused, otherwise a default is created). Styling: import the
-shipped design tokens once from your entry CSS — Tailwind is your
-app's dependency, at your version; no `@honocube/*` package
-depends on it:
+reused, otherwise a default is created). Styling: one import styles
+the generated screens — **no host Tailwind wiring required**. The
+shipped stylesheet carries zinc tokens, a minimal base, and the
+utility classes the views use, compiled to plain CSS:
 
 ```css
-@import "tailwindcss"; /* Tailwind v4 hosts */
 @import "@honocube/app/styles.css";
 ```
 
-Guide: `apps/docs/docs/guides/frontend-getting-started.md` (frontend
-config separate from the backend definition, optional resource
-import, Tailwind v3 config).
+Generated screens display relation labels instead of raw foreign
+keys, exact currency/decimal/percent values (`minorUnits: 2` for
+cents fields), and select-option colors; kanban drags on a workflow
+board go through the transition endpoint, never a status PATCH;
+the table toolbar offers config-driven filter operators and saved
+named views (config-declared plus localStorage-persisted); calendar
+events span start→end. Guide:
+`apps/docs/docs/guides/frontend-getting-started.md`.
 
 ## Notes
 

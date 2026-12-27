@@ -14,7 +14,7 @@ import {
   PopoverTrigger,
   cn,
 } from "@honocube/ui";
-import { AppContext } from "@honocube/core";
+import { AppContext, collectionEndpoint } from "@honocube/core";
 import type { AsyncComboboxProps, ComboboxOption } from "../views/types.js";
 import { FormDialog } from "./form-dialog.js";
 
@@ -87,6 +87,18 @@ export function AsyncCombobox({
     }
     return undefined;
   }, [createCollection, target, appContext?.app]);
+
+  // Relation endpoint: explicit prop wins, then the target
+  // collection's declared endpoint (resources live in routes —
+  // /admin/companies, not a guessed /api/companies), then the
+  // legacy /api/<target> guess for unregistered targets.
+  const relationBasePath =
+    endpoint ||
+    (resolvedTargetCollection
+      ? collectionEndpoint(resolvedTargetCollection)
+      : target
+        ? `/api/${target}`
+        : undefined);
 
   // Debounce search input
   React.useEffect(() => {
@@ -162,7 +174,7 @@ export function AsyncCombobox({
         }
 
         if (target || endpoint) {
-          const basePath = endpoint || `/api/${target}`;
+          const basePath = relationBasePath!;
           const detailPath = `${basePath}/${encodeURIComponent(strVal)}`;
 
           // Remote reads go through the API client only: a raw fetch
@@ -199,7 +211,7 @@ export function AsyncCombobox({
       isMounted = false;
       controller.abort();
     };
-  }, [value, target, endpoint, labelKey, subtitleKey, resolveOption, appContext?.client, staticOptions, optionsList, resolvedOption]);
+  }, [value, target, endpoint, relationBasePath, labelKey, subtitleKey, resolveOption, appContext?.client, staticOptions, optionsList, resolvedOption]);
 
   // Main data loader function
   const loadData = React.useCallback(
@@ -248,7 +260,7 @@ export function AsyncCombobox({
 
         // Mode C: Standard HonoCube API endpoint query
         if (target || endpoint) {
-          const basePath = endpoint || `/api/${target}`;
+          const basePath = relationBasePath!;
           const params: Record<string, any> = {
             page: targetPage,
             limit: pageSize,
@@ -479,7 +491,7 @@ export function AsyncCombobox({
       }
 
       if (target || endpoint) {
-        const basePath = endpoint || `/api/${target}`;
+        const basePath = relationBasePath!;
         const payload: Record<string, any> = {
           [labelKey]: quickName.trim(),
           ...filterParams,
