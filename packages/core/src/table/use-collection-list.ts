@@ -13,6 +13,7 @@ import { withMetadataValues } from "../metadata/runtime.js";
 import { useQuery } from "@tanstack/react-query";
 import { queryKeys } from "../client/keys.js";
 import { generateColumnsFromCollection } from "./columns.js";
+import { useRelationLabels } from "../client/relation-labels.js";
 import { parseTableStateFromUrl, syncUrlState } from "./url-sync.js";
 import type {
   CollectionListOptions,
@@ -178,10 +179,19 @@ export function useCollectionList<TCollection extends Collection<any>>(
   const hasPrev =
     (paginationMeta as any).hasPrev ?? paginationMeta.hasPrevious ?? page > 1;
 
+  // Relation cells display target labels, not raw foreign keys.
+  const relationLabels = useRelationLabels(
+    collection,
+    data as Array<Record<string, unknown>>
+  );
+
   // 5. TanStack Table Columns & Instance
   const columns = useMemo(
-    () => generateColumnsFromCollection(collection, customColumns),
-    [collection, customColumns]
+    () =>
+      generateColumnsFromCollection(collection, customColumns, {
+        relationLabels,
+      }),
+    [collection, customColumns, relationLabels]
   );
 
   const table = useReactTable({
@@ -301,6 +311,7 @@ export function useCollectionList<TCollection extends Collection<any>>(
     table,
     rows: table.getRowModel().rows,
     columns,
+    relationLabels,
     data,
     rawResponse: queryResult.data,
     isLoading: queryResult.isLoading,

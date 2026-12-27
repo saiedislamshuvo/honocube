@@ -1,4 +1,4 @@
-import type { FieldConfig } from "../form/field-types.js";
+import type { FieldConfig, SelectOption } from "../form/field-types.js";
 import { formatMoney, formatDecimal } from "@honocube/contracts";
 
 /**
@@ -25,10 +25,81 @@ export function formatFileSize(bytes?: number): string {
 }
 
 /**
+ * Shifts a decimal string by `places` powers of ten, exactly (string
+ * arithmetic, never float): shiftDecimal("4800000", -2) -> "48000.00".
+ * Non-decimal input is returned unchanged.
+ */
+export function shiftDecimal(value: string, places: number): string {
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(value.trim());
+  if (!match || places === 0) return value;
+  const sign = match[1];
+  const digits = match[2] + (match[3] ?? "");
+  const scale = (match[3] ?? "").length - places;
+  let intPart: string;
+  let fracPart: string;
+  if (scale <= 0) {
+    intPart = digits + "0".repeat(-scale);
+    fracPart = "";
+  } else if (scale >= digits.length) {
+    intPart = "0";
+    fracPart = "0".repeat(scale - digits.length) + digits;
+  } else {
+    intPart = digits.slice(0, digits.length - scale);
+    fracPart = digits.slice(digits.length - scale);
+  }
+  intPart = intPart.replace(/^0+(?=\d)/, "");
+  return sign + intPart + (fracPart ? `.${fracPart}` : "");
+}
+
+function formatPercent(
+  value: unknown,
+  scale: "points" | "fraction" | undefined,
+  decimals?: number
+): string {
+  const raw = String(value).trim();
+  if (!/^-?\d+(\.\d+)?$/.test(raw)) return String(value);
+  const points = scale === "fraction" ? shiftDecimal(raw, 2) : raw;
+  try {
+    return `${formatDecimal(points, { scale: decimals })}%`;
+  } catch {
+    return `${points}%`;
+  }
+}
+
+/** The select option matching a stored value, if the field declares one. */
+export function selectOptionOf(
+  field: FieldConfig<any> | undefined,
+  value: unknown
+): SelectOption<any> | undefined {
+  if (!field || field.type !== "select" || !Array.isArray(field.options)) {
+    return undefined;
+  }
+  for (const opt of field.options) {
+    if (opt && typeof opt === "object") {
+      if (String((opt as SelectOption<any>).value) === String(value)) {
+        return opt as SelectOption<any>;
+      }
+    } else if (String(opt) === String(value)) {
+      return { label: String(opt), value: opt };
+    }
+  }
+  return undefined;
+}
+
+/**
  * Formats a raw value into a human-readable display string based on field metadata.
+ *
+ * Money is exact: `decimal` values format from their string form, and
+ * integer minor units (`minorUnits: 2` on a currency/number field,
+ * e.g. amountCents) shift by string arithmetic before formatting —
+ * a stored 4800000 renders "$48,000.00", never the raw cents.
+ * Percent fields (`format: "percent"`) render "75%" from 75 points
+ * (or 0.75 with `percentScale: "fraction"`). Relation values render
+ * as their raw id here; views resolve labels through
+ * `useRelationLabels` and pass them in (see table columns).
  */
 export function formatCellValue(value: unknown, field?: FieldConfig<any>): string {
-  if (value === null || value === undefined) return "—";
+  if (value === null || value === undefined || value === "") return "—";
 
   if (!field) {
     if (typeof value === "object") return JSON.stringify(value);
@@ -37,14 +108,20 @@ export function formatCellValue(value: unknown, field?: FieldConfig<any>): strin
 
   switch (field.type) {
     case "currency": {
-      const num = typeof value === "number" ? value : parseFloat(String(value));
-      if (Number.isNaN(num)) return String(value);
-      return new Intl.NumberFormat(undefined, {
-        style: "currency",
-        currency: field.currencyCode || "USD",
-      }).format(num);
+      if (field.format === "percent") {
+        return formatPercent(value, field.percentScale, field.precision);
+      }
+      const minorUnits = field.minorUnits ?? 0;
+      const shifted = shiftDecimal(String(value).trim(), -minorUnits);
+      if (!/^-?\d+(\.\d+)?$/.test(shifted)) return String(value);
+      return formatMoney(shifted, field.currencyCode || "USD", {
+        decimals: Math.max(minorUnits, 2),
+      });
     }
     case "decimal": {
+      if (field.format === "percent") {
+        return formatPercent(value, field.percentScale, field.scale);
+      }
       try {
         return field.currencyCode
           ? formatMoney(String(value), field.currencyCode, { decimals: field.scale })
@@ -54,9 +131,22 @@ export function formatCellValue(value: unknown, field?: FieldConfig<any>): strin
       }
     }
     case "number": {
-      const num = typeof value === "number" ? value : parseFloat(String(value));
-      if (Number.isNaN(num)) return String(value);
-      return new Intl.NumberFormat().format(num);
+      if (field.format === "percent") {
+        return formatPercent(value, field.percentScale, field.precision);
+      }
+      if (field.format === "currency" || field.currencyCode) {
+        return formatCellValue(value, { ...field, type: "currency" } as any);
+      }
+      const shifted = shiftDecimal(String(value).trim(), -(field.minorUnits ?? 0));
+      try {
+        return formatDecimal(shifted, {
+          scale: field.precision ?? field.minorUnits,
+        });
+      } catch {
+        const num = Number(shifted);
+        if (Number.isNaN(num)) return String(value);
+        return new Intl.NumberFormat().format(num);
+      }
     }
     case "boolean":
       return value ? "Yes" : "No";
@@ -71,17 +161,30 @@ export function formatCellValue(value: unknown, field?: FieldConfig<any>): strin
       return d.toLocaleString();
     }
     case "select": {
-      const option = field.options?.find((opt) =>
-        typeof opt === "object" && opt !== null ? opt.value === value : opt === value
-      );
-      if (option && typeof option === "object") {
-        return option.label;
+      const option = selectOptionOf(field, value);
+      return option ? option.label : String(value);
+    }
+    case "tags": {
+      if (Array.isArray(value)) return value.map(String).join(", ") || "—";
+      return String(value);
+    }
+    case "daterange": {
+      if (value && typeof value === "object") {
+        const range = value as { from?: unknown; to?: unknown };
+        const from = range.from ? formatCellValue(range.from, { type: "date" } as any) : "";
+        const to = range.to ? formatCellValue(range.to, { type: "date" } as any) : "";
+        return [from, to].filter(Boolean).join(" – ") || "—";
       }
       return String(value);
     }
     default:
       if (typeof value === "object") {
         if (Array.isArray(value)) return `[${value.length} items]`;
+        // A relation value that arrived expanded ({id, name, …})
+        // displays its label, not JSON.
+        const record = value as Record<string, unknown>;
+        const label = record.name ?? record.title ?? record.label;
+        if (label !== undefined && label !== null) return String(label);
         return JSON.stringify(value);
       }
       return String(value);

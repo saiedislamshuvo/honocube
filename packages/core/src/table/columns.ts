@@ -4,7 +4,12 @@ import { toHumanLabel, formatCellValue } from "../utils/format.js";
 
 export function generateColumnsFromCollection<TCollection extends Collection<any>>(
   collection: TCollection,
-  customColumns?: ColumnDef<InferRecord<TCollection>, any>[]
+  customColumns?: ColumnDef<InferRecord<TCollection>, any>[],
+  options?: {
+    /** Resolved relation labels (fieldKey -> id -> label); relation
+     * cells display the label instead of the raw foreign key. */
+    relationLabels?: Record<string, Record<string, string>>;
+  }
 ): ColumnDef<InferRecord<TCollection>, any>[] {
   if (customColumns && customColumns.length > 0) {
     return customColumns;
@@ -35,6 +40,9 @@ export function generateColumnsFromCollection<TCollection extends Collection<any
       header: label,
       cell: ({ getValue }) => {
         const val = getValue();
+        if (field?.type === "relation" && val !== null && val !== undefined && typeof val !== "object") {
+          return options?.relationLabels?.[key]?.[String(val)] ?? String(val);
+        }
         return formatCellValue(val, field);
       },
     };

@@ -41,6 +41,9 @@ export type DynamicRule<T = boolean, TRecord = Record<string, unknown>> =
 export interface SelectOption<T = string | number> {
   label: string;
   value: T;
+  /** Display color (CSS color) rendered as a dot/badge tint in
+   * table, kanban, list, and calendar views. Presentation only. */
+  color?: string;
 }
 
 export interface BaseFieldConfig<TRecord = Record<string, unknown>> {
@@ -67,6 +70,17 @@ export interface NumberFieldConfig<TRecord = Record<string, unknown>> extends Ba
   step?: number;
   format?: "currency" | "percent" | "number" | string;
   currencyCode?: string;
+  /**
+   * Stored value is in minor units (cents): display divides by
+   * 10^minorUnits exactly (4800000 with minorUnits 2 -> $48,000.00).
+   * Applies to currency and plain number display.
+   */
+  minorUnits?: number;
+  /**
+   * Percent display scale: "points" (default, 75 -> "75%") or
+   * "fraction" (0.75 -> "75%").
+   */
+  percentScale?: "points" | "fraction";
   prefix?: string;
   suffix?: string;
   precision?: number;
@@ -86,6 +100,9 @@ export interface DecimalFieldConfig<TRecord = Record<string, unknown>> extends B
   precision?: number;
   scale?: number;
   currencyCode?: string;
+  /** "percent" renders the exact decimal as a percentage. */
+  format?: "percent" | "number" | string;
+  percentScale?: "points" | "fraction";
   min?: string;
   max?: string;
 }
