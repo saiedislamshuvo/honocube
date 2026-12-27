@@ -3,7 +3,7 @@
  * The single column contract — `schema/mysql.sql` and the docs gist are
  * generated from these factories (scripts/generate-table-gists.mjs).
  *
- * Two tables: the shared definitions table, and one values table per
+ * Two tables: the definitions table, and one values table per
  * metadata-enabled resource. The developer names the values table
  * after their resource (`purchase_order_metadatas`) and owns the
  * migration — Honocube never creates either table.
@@ -14,6 +14,8 @@ import { mysqlTable, varchar, text, json, int, boolean, bigint, index, uniqueInd
 export function declareMetadataDefinitionTable(name = "metadata_definitions") {
   return mysqlTable(name, {
     id: varchar("id", { length: 64 }).primaryKey(),
+    // '' = shared (or plain, tenancy disabled); tenant id = own.
+    tenantId: varchar("tenant_id", { length: 64 }).notNull().default(""),
     resource: varchar("resource", { length: 191 }).notNull(),
     name: varchar("name", { length: 191 }).notNull(),
     label: varchar("label", { length: 191 }).notNull(),
@@ -25,8 +27,13 @@ export function declareMetadataDefinitionTable(name = "metadata_definitions") {
     required: boolean("required"),
     position: int("position"),
   }, (table) => [
-    index(`${name}_resource_idx`).on(table.resource),
-    uniqueIndex(`${name}_resource_name_unique`).on(table.resource, table.name),
+    index(`${name}_tenant_resource_idx`).on(table.tenantId, table.resource),
+    // (64 + 191 + 191) chars fits the utf8mb4 index key limit.
+    uniqueIndex(`${name}_tenant_resource_name_unique`).on(
+      table.tenantId,
+      table.resource,
+      table.name
+    ),
   ]);
 }
 

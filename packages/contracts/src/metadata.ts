@@ -1,7 +1,15 @@
 /**
- * Metadata contracts: typed field definitions scoped to a resource
- * (shared — the same for all tenants), the tenant-scoped values
- * stored per record, and the pure validators.
+ * Metadata contracts: typed field definitions scoped to a resource,
+ * the values stored per record, and the pure validators.
+ *
+ * Tenancy is opt-in. Without it (single mode) definitions are just
+ * definitions — no tenant concepts anywhere. With tenancy enabled a
+ * definition is either shared (no `tenantId`, operator-managed, the
+ * base shape every tenant sees) or one tenant's own, and a tenant's
+ * effective definitions are the shared set overlaid with its own
+ * ({@link effectiveDefinitions}): a tenant definition shadows the
+ * shared one with the same `(resource, name)` for that tenant only.
+ * Values are tenant-scoped whenever tenancy is enabled.
  *
  * Metadata is the one name for what used to be "custom fields" (clean
  * break, pre-stable — see the metadata guide's migration note). A
@@ -35,13 +43,21 @@ export const METADATA_FIELD_TYPES: readonly MetadataFieldType[] = [
 
 /**
  * One typed metadata field definition, scoped to a resource (the
- * `name` of a resource config). Definitions are shared: registered
- * in code or through the plugin routes, the same for all tenants —
- * there is no per-tenant definition. Values are tenant-scoped and
- * fail closed.
+ * `name` of a resource config).
+ *
+ * `tenantId` is only meaningful when tenancy is enabled: absent =
+ * shared definition (operator-managed base shape), present = that
+ * tenant's own definition, shadowing a shared definition with the
+ * same `(resource, name)` for that tenant only. In single-tenant /
+ * non-tenant deployments definitions carry no `tenantId` at all and
+ * there is no shared/own distinction. The tenant always comes from
+ * resolved request context or trusted code — never from a request
+ * body.
  */
 export interface MetadataFieldDefinition {
   id: string;
+  /** Owning tenant (tenancy-enabled deployments only); absent = shared. */
+  tenantId?: string;
   /** Target resource name, e.g. "purchase_orders". */
   resource: string;
   /** Machine identifier, e.g. "warrantyMonths", "serialNumber". */
@@ -122,6 +138,14 @@ export function validateMetadataDefinition(
 
   if (!def.resource || typeof def.resource !== "string" || !def.resource.trim()) {
     errors.resource = "resource is required.";
+  }
+  if (def.tenantId !== undefined) {
+    if (typeof def.tenantId !== "string" || !def.tenantId.trim()) {
+      errors.tenantId =
+        "tenantId must be a non-empty string when present (omit it for a shared definition).";
+    } else if (def.tenantId === "__single__" || def.tenantId === "__system__") {
+      errors.tenantId = "tenantId is a reserved scope id.";
+    }
   }
   if (!def.name || typeof def.name !== "string") {
     errors.name = "name is required.";
@@ -262,6 +286,28 @@ export function validateMetadataValues(
   }
 
   return { valid: Object.keys(errors).length === 0, errors };
+}
+
+/**
+ * The effective definitions for one tenant: the shared definitions
+ * overlaid with that tenant's own — a tenant definition shadows the
+ * shared definition with the same `(resource, name)` (label, type,
+ * options, required, default) for that tenant only; shared fields
+ * with no shadow still apply, and tenant-only fields are added.
+ * Ordered by `position` (stable). In single-tenant deployments there
+ * is no overlay: definitions are just definitions and this helper is
+ * not needed.
+ */
+export function effectiveDefinitions(
+  shared: MetadataFieldDefinition[],
+  tenant: MetadataFieldDefinition[]
+): MetadataFieldDefinition[] {
+  const byKey = new Map<string, MetadataFieldDefinition>();
+  for (const def of shared) byKey.set(`${def.resource}\0${def.name}`, def);
+  for (const def of tenant) byKey.set(`${def.resource}\0${def.name}`, def);
+  return [...byKey.values()].sort(
+    (a, b) => (a.position ?? 0) - (b.position ?? 0)
+  );
 }
 
 /**

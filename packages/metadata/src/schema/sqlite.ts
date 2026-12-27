@@ -3,7 +3,7 @@
  * The single column contract — `schema/sqlite.sql` and the docs gist are
  * generated from these factories (scripts/generate-table-gists.mjs).
  *
- * Two tables: the shared definitions table, and one values table per
+ * Two tables: the definitions table, and one values table per
  * metadata-enabled resource. The developer names the values table
  * after their resource (`purchase_order_metadatas`) and owns the
  * migration — Honocube never creates either table.
@@ -14,6 +14,10 @@ import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqli
 export function declareMetadataDefinitionTable(name = "metadata_definitions") {
   return sqliteTable(name, {
     id: text("id").primaryKey(),
+    // '' = shared definition (or plain definition when tenancy is
+    // not enabled); a tenant id = that tenant's own definition,
+    // shadowing the shared (resource, name) for that tenant only.
+    tenantId: text("tenant_id").notNull().default(""),
     resource: text("resource").notNull(),
     name: text("name").notNull(),
     label: text("label").notNull(),
@@ -25,12 +29,16 @@ export function declareMetadataDefinitionTable(name = "metadata_definitions") {
     required: integer("required", { mode: "boolean" }),
     position: integer("position"),
   }, (table) => [
-    // Definition list by resource. Definitions are shared across
-    // tenants — there is deliberately no tenant column here.
-    index(`${name}_resource_idx`).on(table.resource),
-    // One definition per (resource, name), shared by all tenants:
-    // duplicates would both apply to write validation.
-    uniqueIndex(`${name}_resource_name_unique`).on(table.resource, table.name),
+    // Effective-definition list for one tenant (shared + own).
+    index(`${name}_tenant_resource_idx`).on(table.tenantId, table.resource),
+    // One definition per (tenant, resource, name): the shared set
+    // (tenant_id '') and each tenant may each define a field; a
+    // tenant's definition shadows the shared one for that tenant.
+    uniqueIndex(`${name}_tenant_resource_name_unique`).on(
+      table.tenantId,
+      table.resource,
+      table.name
+    ),
   ]);
 }
 

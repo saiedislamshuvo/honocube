@@ -3,7 +3,7 @@
  * The single column contract — `schema/postgres.sql` and the docs gist are
  * generated from these factories (scripts/generate-table-gists.mjs).
  *
- * Two tables: the shared definitions table, and one values table per
+ * Two tables: the definitions table, and one values table per
  * metadata-enabled resource. The developer names the values table
  * after their resource (`purchase_order_metadatas`) and owns the
  * migration — Honocube never creates either table.
@@ -14,6 +14,8 @@ import { pgTable, text, integer, jsonb, boolean, bigint, index, uniqueIndex } fr
 export function declareMetadataDefinitionTable(name = "metadata_definitions") {
   return pgTable(name, {
     id: text("id").primaryKey(),
+    // '' = shared (or plain, tenancy disabled); tenant id = own.
+    tenantId: text("tenant_id").notNull().default(""),
     resource: text("resource").notNull(),
     name: text("name").notNull(),
     label: text("label").notNull(),
@@ -25,8 +27,12 @@ export function declareMetadataDefinitionTable(name = "metadata_definitions") {
     required: boolean("required"),
     position: integer("position"),
   }, (table) => [
-    index(`${name}_resource_idx`).on(table.resource),
-    uniqueIndex(`${name}_resource_name_unique`).on(table.resource, table.name),
+    index(`${name}_tenant_resource_idx`).on(table.tenantId, table.resource),
+    uniqueIndex(`${name}_tenant_resource_name_unique`).on(
+      table.tenantId,
+      table.resource,
+      table.name
+    ),
   ]);
 }
 

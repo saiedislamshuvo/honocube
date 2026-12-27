@@ -6,9 +6,11 @@ title: Metadata
 
 `@honocube/metadata` gives a resource typed extra fields without
 changing the resource's own table: a developer enables it per
-resource, shared field definitions describe the shape (the same for
-all tenants), and each record's tenant-scoped values live in that
-resource's own `<resource>_metadatas` table. It is the one thing formerly called "custom fields" — see the
+resource, field definitions describe the shape, and each record's
+values live in that resource's own `<resource>_metadatas` table.
+Tenancy is opt-in: without it definitions are just definitions;
+with it, shared definitions form the base shape and each tenant may
+add or shadow fields for itself only (overlay). It is the one thing formerly called "custom fields" — see the
 [migration note](#migration-from-custom-fields).
 
 :::warning Unreleased main
@@ -32,23 +34,34 @@ Rules that shape the design:
   the [feature-tables guide](./feature-tables.md) into your schema
   and run your migration. Honocube never creates a table (no runtime
   DDL).
-- **Definitions are shared; values are tenant-scoped.**
-  Definitions are registered in code or via routes, the same for
-  all tenants — there is no per-tenant definition and no tenant
-  column on `metadata_definitions`. Values fail closed per tenant:
-  an unresolved tenant is a 403 on the tenant-facing routes,
-  another tenant's values read as absent. Because definition
-  writes change the shape for everyone, they are operator-level
-  and split from tenant authorization: `authorize` guards
-  definition reads, validation, and values (the tenant-admin
-  surface), while `authorizeDefinitions` alone guards definition
-  create/update/delete and **defaults to deny** — absent the hook,
-  definition writes answer 403 no matter what `authorize` or
-  `public: true` say, so a tenant admin can never redefine fields
-  for other tenants. The operator hook needs no resolved tenant
-  (definitions carry none) and need not also pass `authorize`.
-  Auth stays whatever you already run (Better Auth or any
-  `AuthPort`).
+- **Tenancy is opt-in; definitions overlay when it is on.**
+  Single-tenant deployments (`tenancy: { mode: "single" }`) see no
+  tenant concepts at all: definitions are just definitions, one
+  `authorize` gate, no tenant resolution. With tenancy enabled
+  (the default), a definition is either **shared** (no `tenantId`,
+  operator-managed base shape every tenant sees) or one tenant's
+  **own** — and a tenant's *effective* definitions are the shared
+  set overlaid with its own: a tenant definition shadows the shared
+  one with the same `(resource, name)` (label, type, options,
+  required, default) for that tenant only, shared fields with no
+  shadow still apply, and value writes validate against the writing
+  tenant's effective set. Values fail closed per tenant: an
+  unresolved tenant is a 403 on the tenant-facing routes, another
+  tenant's definitions and values read as absent (404). Writes
+  split by owner and **both default to deny**: `authorize` (the
+  tenant-admin surface) guards definition reads, validation,
+  values, and writes to the caller's *own* tenant definitions,
+  while `authorizeDefinitions` alone guards *shared* definition
+  writes (`POST /metadata/definitions?shared=1`, update/delete of a
+  shared definition) — absent that hook, shared writes answer 403
+  no matter what `authorize` or `public: true` say, so a tenant
+  admin can never redefine fields for other tenants. The operator
+  needs no resolved tenant for shared writes and need not also pass
+  `authorize`; the operator hook alone never grants own-tenant
+  writes or values. The tenant always comes from request context,
+  never the body — a body `tenantId` that disagrees is rejected,
+  never honoured or stripped. Auth stays whatever you already run
+  (Better Auth or any `AuthPort`).
 - **Values are not core reporting data.** They are one JSON object
   per record, validated at write time. If a value needs filtering,
   joining, aggregating, or reporting, put it in a real column on the
@@ -56,7 +69,7 @@ Rules that shape the design:
 
 ## Enable it for a resource
 
-Two tables per dialect: the shared definitions table
+Two tables per dialect: the definitions table
 (`metadata_definitions`) and one values table per enabled resource,
 named by you after the resource — `purchase_order_metadatas` for a
 `purchase_orders` resource (plural `metadatas`). The shipped
@@ -79,10 +92,11 @@ const app = createApp({
   adapter,
   plugins: [
     createMetadataPlugin({
-      // Tenant-facing: definition reads, validation, values.
+      // Tenant-facing: definition reads, own definition writes,
+      // validation, values.
       authorize: (c, ctx) => !!ctx?.user?.isAdmin,
-      // Operator-only: redefining the shared shape. Omit it and
-      // definition writes deny (seed in code instead).
+      // Operator-only: shared definition writes (?shared=1). Omit
+      // it and shared writes deny (seed in code instead).
       authorizeDefinitions: (c, ctx) => !!ctx?.user?.isOperator,
       // Explicit stores — no implicit in-memory default. The memory
       // stores (createMemoryMetadataDefinitionStore /
@@ -119,23 +133,31 @@ installed.
 
 ## Definitions
 
-A definition is `{ id, resource, name, label, type, options?,
-defaultValue?, placeholder?, description?, required?, position? }`
-(no `tenantId` — definitions are shared) with `type` one of
-`text`, `number`, `date`, `boolean`,
-`select`, `textarea`. Definitions are validated before storage: name
-must be an identifier, `select` requires unique non-empty `options`,
-and a `defaultValue` must satisfy its own type. Seed them in code
-with `seed: [...]` (same id re-registers at boot), manage them over
-the routes, or use the service directly:
+A definition is `{ id, tenantId?, resource, name, label, type,
+options?, defaultValue?, placeholder?, description?, required?,
+position? }` with `type` one of `text`, `number`, `date`,
+`boolean`, `select`, `textarea`. `tenantId` exists only when
+tenancy is enabled: absent = shared, present = that tenant's own.
+Definitions are validated before storage: name must be an
+identifier, `select` requires unique non-empty `options`, and a
+`defaultValue` must satisfy its own type. Seed them in code with
+`seed: [...]` (same id re-registers at boot; a seed `tenantId`
+seeds that tenant's own definition — trusted code only), manage
+them over the routes, or use the service directly. With tenancy
+enabled every definition call takes an explicit scope —
+`tenantScope(id)` for a tenant's overlay, `SYSTEM_TENANT_SCOPE`
+for the shared set; a scope-less call throws loudly. In single
+mode definition calls take no scope at all:
 
 ```ts
 import { createMetadataService } from "@honocube/metadata";
-import { tenantScope } from "@honocube/contracts";
+import { SYSTEM_TENANT_SCOPE, tenantScope } from "@honocube/contracts";
 
 const metadata = createMetadataService({ definitions, values });
-// Definitions take no tenant scope — they are shared.
-await metadata.defineField({
+// Shared definition (operator scope). A tenant's own definition
+// takes tenantScope(tenantId) instead and shadows this one for
+// that tenant only.
+await metadata.defineField(SYSTEM_TENANT_SCOPE, {
   id: "warranty-months",
   resource: "purchase_orders",
   name: "warrantyMonths",
@@ -158,20 +180,30 @@ const { values } = await metadata.getValues(
 Tenant-facing routes run the plugin `authorize` hook (fail-closed:
 no hook and no explicit `public: true` means 403) and resolve the
 tenant from request context — never from the body or query.
-Definition reads serve the shared definitions to every resolved
-tenant; value routes are tenant-scoped. Definition writes
-(`POST/PUT/DELETE /metadata/definitions*`) run only
-`authorizeDefinitions` instead — default-deny when the hook is
-absent, unaffected by `authorize`/`public`, and with no tenant to
-resolve.
+Definition reads serve the caller's effective definitions (shared +
+own overlay); value routes are tenant-scoped and validate against
+the effective set. Definition writes split by owner: creating
+without `?shared=1` creates the caller's *own* tenant definition
+(tenant-facing gate), `?shared=1` creates a *shared* definition
+(operator hook only, no tenant needed), and update/delete follow
+the existing definition's owner — shared needs the operator hook,
+own needs that tenant plus the tenant-facing gate, another
+tenant's answers 404. Both gates default to deny; `public: true`
+opens tenant-facing routes (own definition writes included) and
+never shared writes. In single mode there is no split and no
+tenant: plain definitions behind the one `authorize` gate (and
+passing `authorizeDefinitions` there throws at construction —
+there is no shared shape for it to guard).
 
 | Route | What |
 |---|---|
-| `GET /metadata/definitions?resource=` | List definitions |
-| `POST /metadata/definitions` | Create a definition (422 on invalid) |
-| `GET /metadata/definitions/:id` | One shared definition |
-| `PUT /metadata/definitions/:id` | Update a definition |
-| `DELETE /metadata/definitions/:id` | Delete a definition |
+| `GET /metadata/definitions?resource=` | Effective definitions (shared + own) |
+| `GET /metadata/definitions?shared=1` | Shared definitions (operator) |
+| `POST /metadata/definitions` | Create own definition (422 on invalid) |
+| `POST /metadata/definitions?shared=1` | Create shared definition (operator) |
+| `GET /metadata/definitions/:id` | One visible definition (shared or own) |
+| `PUT /metadata/definitions/:id` | Update (owner's gate decides) |
+| `DELETE /metadata/definitions/:id` | Delete (owner's gate decides) |
 | `POST /metadata/validate` | Preview `{ resource, values }` validation |
 | `GET /metadata/:resource/:recordId` | Effective values (stored over defaults) |
 | `PUT /metadata/:resource/:recordId` | Replace values (`{ values }`, validated whole) |
@@ -251,58 +283,33 @@ const values = createDrizzleMetadataValueStore({
 ```
 
 The same `columns`/`transforms` mapping works on the definition
-store (`name`, `required`, ... — no `tenantId`; definitions are
-shared). JSON fields shape by the declared column (native
+store (`name`, `required`, `tenantId`, ...). JSON fields shape by
+the declared column (native
 `jsonb`/`json`, JSON text otherwise); `defaultValue` is
 JSON-encoded so its type round-trips. Unstamped values rows use
 the `''` tenant sentinel so the unique index covers them.
 
-## Migration: per-tenant definitions → shared definitions
+## Clean break: tenant-scoped definitions
 
-Earlier unreleased builds scoped definitions by tenant
-(`tenant_id` on `metadata_definitions`, unique on
-`(resource, name, tenant_id)`). Definitions are now shared, so
-migrate before upgrading:
+Pre-stable, development mode — there is no compatibility shim and
+no migration path to maintain. The definitions table now carries
+`tenant_id` (`NOT NULL DEFAULT ''`; `''` = shared, or plain when
+tenancy is not enabled) with unique
+`(tenant_id, resource, name)` and index `(tenant_id, resource)`.
+**Use the fresh gist as-is** — recreate the definitions table from
+the current gist and re-seed; no `ALTER` migration is needed or
+provided, and a legacy definitions table without the column does
+not keep working. Code changes are equally direct:
 
-1. **Dedupe.** If several tenants defined the same
-   `(resource, name)`, pick the canonical row (label, type, options,
-   required, default) and delete the others. Values stored under a
-   definition you drop keep their JSON keys; reads only surface
-   defined fields, and the next write validates against the shared
-   shape.
-2. **Replace the indexes and drop the column.** The gist now has
-   `metadata_definitions_resource_idx` on `(resource)` and unique
-   `metadata_definitions_resource_name_unique` on `(resource, name)`,
-   and no `tenant_id` column. For example (SQLite/PostgreSQL;
-   adapt names to yours):
-
-   ```sql
-   DROP INDEX metadata_definitions_resource_name_tenant_unique;
-   DROP INDEX metadata_definitions_resource_tenant_idx;
-   CREATE UNIQUE INDEX metadata_definitions_resource_name_unique
-     ON metadata_definitions (resource, name);
-   CREATE INDEX metadata_definitions_resource_idx
-     ON metadata_definitions (resource);
-   ALTER TABLE metadata_definitions DROP COLUMN tenant_id;
-   ```
-
-   MySQL (simulated/SQL-generation in this repo — verify against
-   your server): `ALTER TABLE metadata_definitions DROP INDEX
-   metadata_definitions_resource_name_tenant_unique, DROP INDEX
-   metadata_definitions_resource_tenant_idx, ADD UNIQUE INDEX
-   metadata_definitions_resource_name_unique (resource, name), ADD
-   INDEX metadata_definitions_resource_idx (resource), DROP COLUMN
-   tenant_id;`
-3. **Code.** Remove `tenantId` from seed/route definition bodies
-   (it is ignored if still sent) and drop the tenant-scope argument
-   from definition service/store calls:
-   `defineField(def)`, `listDefinitions(resource?)`,
-   `getDefinition(id)`, `updateDefinition(id, updates)`,
-   `deleteDefinition(id)`, `validate(resource, values)`. Value calls
-   keep their explicit tenant scope unchanged. A legacy definitions
-   table that still has a defaulted `tenant_id` column keeps working
-   unmapped until you run step 2 — but per-tenant duplicate rows
-   would both apply, so dedupe first.
+- Definition service/store calls take an explicit scope when
+  tenancy is enabled (`tenantScope(id)` / `SYSTEM_TENANT_SCOPE`);
+  in single mode they take no scope and definitions carry no
+  `tenantId` (a seed/body `tenantId` there is rejected loudly).
+- `POST /metadata/definitions` now creates the caller's own tenant
+  definition; shared creation is `POST /metadata/definitions?shared=1`
+  (operator hook). Update/delete follow the definition's owner.
+- `authorizeDefinitions` guards shared writes only, and only with
+  tenancy enabled; passing it in single mode throws.
 
 ## Migration from custom-fields
 
