@@ -46,9 +46,10 @@ export function declareExchangeRateTable(name = "exchange_rates") {
     to: varchar("to_code", { length: 16 }).notNull(),
     rate: decimal("rate", { precision: 20, scale: 10 }).notNull(),
     inverseRate: decimal("inverse_rate", { precision: 20, scale: 10 }),
+    effectiveDate: varchar("effective_date", { length: 10 }).notNull(), // YYYY-MM-DD; lookup = latest on/before
     source: varchar("source", { length: 191 }),
     updatedAt: datetime("updated_at", { fsp: 3 }).notNull(),
-  }, (table) => [primaryKey({ columns: [table.from, table.to] })]);
+  }, (table) => [primaryKey({ columns: [table.from, table.to, table.effectiveDate] })]);
 }
 
 export type CurrencyTable = ReturnType<typeof declareCurrencyTable>;

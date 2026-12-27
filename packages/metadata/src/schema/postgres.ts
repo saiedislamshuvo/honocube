@@ -109,3 +109,21 @@ export function declareCustomRecordTable(name = "custom_records") {
 
 export type CustomObjectTable = ReturnType<typeof declareCustomObjectTable>;
 export type CustomRecordTable = ReturnType<typeof declareCustomRecordTable>;
+
+/**
+ * Tenant settings / singleton table (opt-in). One row per
+ * (tenant, key); `tenant_id ''` is the single-mode bucket. `value`
+ * is JSON-encoded text so the type round-trips.
+ */
+export function declareSettingsTable(name = "settings") {
+  return pgTable(name, {
+    tenantId: text("tenant_id").notNull().default(""),
+    key: text("key").notNull(),
+    value: text("value").notNull(), // JSON-encoded SettingValue
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  }, (table) => [
+    uniqueIndex(`${name}_tenant_key_unique`).on(table.tenantId, table.key),
+  ]);
+}
+
+export type SettingsTable = ReturnType<typeof declareSettingsTable>;

@@ -40,6 +40,8 @@ import type {
   MetadataRecord,
   MetadataValues,
   PluginTenantScope,
+  SettingRecord,
+  SettingsStore,
   TableAdapterOptions,
 } from "@honocube/contracts";
 import {
@@ -47,6 +49,7 @@ import {
   tenantScopeCondition,
   createColumnMapper,
   shapeJsonForColumn,
+  isNativeJsonColumn,
   parseJsonColumn,
   shapeBooleanForColumn,
   parseBooleanColumn,
@@ -720,6 +723,107 @@ export function createDrizzleCustomRecordStore<TDb = any, TTable = any>(
       ]);
       if (cond) await db.delete(table).where(cond);
       else if (scope.mode === "system") await db.delete(table);
+    },
+  };
+}
+
+/** Canonical settings fields the adapter maps onto your table. */
+export type SettingsField = "tenantId" | "key" | "value" | "updatedAt";
+
+export const SETTINGS_FIELDS: readonly SettingsField[] = [
+  "tenantId", "key", "value", "updatedAt",
+];
+
+export type DrizzleSettingsStoreOptions<TDb = any, TTable = any> =
+  TableAdapterOptions<TDb, TTable, SettingsField>;
+
+/**
+ * Drizzle settings store over the developer's own `settings` table
+ * (`declareSettingsTable` gist). One row per (tenant, key);
+ * `tenant_id ''` is the single-mode bucket. Every operation is
+ * scoped in SQL by the caller's tenant — another tenant's settings
+ * are absent, never readable. `value` is JSON-encoded text in the
+ * canonical table (type-preserving); a native json/jsonb column
+ * also works via the column shaping below.
+ */
+export function createDrizzleSettingsStore<TDb = any, TTable = any>(
+  options: DrizzleSettingsStoreOptions<TDb, TTable>
+): SettingsStore {
+  const { db, table } = options as { db: any; table: any };
+  const mapper = createColumnMapper<SettingsField>({
+    table,
+    fields: SETTINGS_FIELDS,
+    columns: options.columns,
+    transforms: options.transforms,
+    owner: "settings store",
+  });
+  const col = (field: SettingsField) => mapper.column(field) as any;
+  const bucket = (scope: PluginTenantScope) =>
+    scope.mode === "single" ? "" : scope.tenantId;
+  const whereKey = (scope: PluginTenantScope, key: string) =>
+    and(eq(col("tenantId"), bucket(scope)), eq(col("key"), key));
+
+  const fromRow = (row: any): SettingRecord => {
+    const r = mapper.fromDbRow(row);
+    const raw = r.value;
+    return {
+      tenantId: r.tenantId ? (r.tenantId as string) : undefined,
+      key: r.key as string,
+      value: typeof raw === "string" ? JSON.parse(raw) : raw,
+      updatedAt: new Date(Number(r.updatedAt)).toISOString(),
+    };
+  };
+  const toValues = (scope: PluginTenantScope, record: SettingRecord) =>
+    mapper.toDbValues({
+      tenantId: bucket(scope),
+      key: record.key,
+      // A stored null is a value, not SQL NULL: text columns keep
+      // its JSON text ("null"); native JSON columns keep JSON null.
+      value: isNativeJsonColumn(col("value"))
+        ? record.value
+        : JSON.stringify(record.value),
+      updatedAt: Date.parse(record.updatedAt) || Date.now(),
+    });
+
+  return {
+    async get(scope, key) {
+      const [row] = await db
+        .select()
+        .from(table)
+        .where(whereKey(scope, key))
+        .limit(1);
+      return row ? fromRow(row) : undefined;
+    },
+    async list(scope) {
+      const rows = await db
+        .select()
+        .from(table)
+        .where(eq(col("tenantId"), bucket(scope)));
+      return rows.map(fromRow);
+    },
+    async set(scope, record) {
+      const values = toValues(scope, record);
+      const insert = db.insert(table).values(values);
+      // Insert-or-replace on the (tenant_id, key) unique index;
+      // feature-detected per dialect builder (MySQL vs PG/SQLite).
+      if (typeof insert.onDuplicateKeyUpdate === "function") {
+        await insert.onDuplicateKeyUpdate({ set: values });
+      } else {
+        await insert.onConflictDoUpdate({
+          target: [col("tenantId"), col("key")],
+          set: values,
+        });
+      }
+      return {
+        ...record,
+        tenantId: scope.mode === "single" ? undefined : scope.tenantId,
+      };
+    },
+    async delete(scope, key) {
+      const existing = await this.get(scope, key);
+      if (!existing) return false;
+      await db.delete(table).where(whereKey(scope, key));
+      return true;
     },
   };
 }

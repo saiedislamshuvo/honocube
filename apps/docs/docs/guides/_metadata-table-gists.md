@@ -421,3 +421,80 @@ CREATE TABLE `custom_records` (
 CREATE INDEX `custom_records_tenant_object_idx` ON `custom_records` (`tenant_id`, `object_name`);
 CREATE INDEX `custom_records_object_idx` ON `custom_records` (`object_name`);
 ```
+
+### settings
+
+#### SQLite / Cloudflare D1 — `declareSettingsTable`
+
+```ts
+import { integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
+export const settings = sqliteTable("settings", {
+  tenantId: text("tenant_id").notNull().default(""),
+  key: text("key").notNull(),
+  value: text("value").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (t) => [
+  uniqueIndex("settings_tenant_key_unique").on(t.tenantId, t.key),
+]);
+```
+
+```sql
+CREATE TABLE "settings" (
+  "tenant_id" text NOT NULL DEFAULT '',
+  "key" text NOT NULL,
+  "value" text NOT NULL,
+  "updated_at" integer NOT NULL
+);
+CREATE UNIQUE INDEX "settings_tenant_key_unique" ON "settings" ("tenant_id", "key");
+```
+
+#### PostgreSQL — `declareSettingsTable`
+
+```ts
+import { bigint, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
+
+export const settings = pgTable("settings", {
+  tenantId: text("tenant_id").notNull().default(""),
+  key: text("key").notNull(),
+  value: text("value").notNull(),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+}, (t) => [
+  uniqueIndex("settings_tenant_key_unique").on(t.tenantId, t.key),
+]);
+```
+
+```sql
+CREATE TABLE "settings" (
+  "tenant_id" text NOT NULL DEFAULT '',
+  "key" text NOT NULL,
+  "value" text NOT NULL,
+  "updated_at" bigint NOT NULL
+);
+CREATE UNIQUE INDEX "settings_tenant_key_unique" ON "settings" ("tenant_id", "key");
+```
+
+#### MySQL — `declareSettingsTable`
+
+```ts
+import { bigint, mysqlTable, text, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+
+export const settings = mysqlTable("settings", {
+  tenantId: varchar("tenant_id", { length: 64 }).notNull().default(""),
+  key: varchar("key", { length: 191 }).notNull(),
+  value: text("value").notNull(),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+}, (t) => [
+  uniqueIndex("settings_tenant_key_unique").on(t.tenantId, t.key),
+]);
+```
+
+```sql
+CREATE TABLE `settings` (
+  `tenant_id` varchar(64) NOT NULL DEFAULT '',
+  `key` varchar(191) NOT NULL,
+  `value` text NOT NULL,
+  `updated_at` bigint NOT NULL
+);
+CREATE UNIQUE INDEX `settings_tenant_key_unique` ON `settings` (`tenant_id`, `key`);
+```

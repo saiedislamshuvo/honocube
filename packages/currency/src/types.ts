@@ -14,6 +14,16 @@ export interface PersistentCurrencyManager extends Omit<CurrencyManager, "addCur
   toggleCurrency(code: string, enabled?: boolean): Promise<CurrencyDefinition>;
   removeCurrencyAsync(code: string): Promise<boolean>;
   removeCurrency(code: string): Promise<boolean>;
-  deleteRate(from: string, to: string): Promise<boolean>;
-  setRatePersisted(from: string, to: string, rate: number, source?: string): Promise<ExchangeRate>;
+  deleteRate(
+    from: string,
+    to: string,
+    effectiveDate?: string
+  ): Promise<boolean>;
+  setRatePersisted(
+    from: string,
+    to: string,
+    rate: number,
+    source?: string,
+    options?: { effectiveDate?: string }
+  ): Promise<ExchangeRate>;
 }

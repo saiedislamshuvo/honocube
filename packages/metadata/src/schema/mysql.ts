@@ -111,3 +111,22 @@ export function declareCustomRecordTable(name = "custom_records") {
 
 export type CustomObjectTable = ReturnType<typeof declareCustomObjectTable>;
 export type CustomRecordTable = ReturnType<typeof declareCustomRecordTable>;
+
+/**
+ * Tenant settings / singleton table (opt-in). One row per
+ * (tenant, key); `tenant_id ''` is the single-mode bucket. `value`
+ * is JSON-encoded text so the type round-trips.
+ */
+export function declareSettingsTable(name = "settings") {
+  return mysqlTable(name, {
+    tenantId: varchar("tenant_id", { length: 64 }).notNull().default(""),
+    key: varchar("key", { length: 191 }).notNull(),
+    value: text("value").notNull(), // JSON-encoded SettingValue
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  }, (table) => [
+    // (64 + 191) chars fits the utf8mb4 index key limit.
+    uniqueIndex(`${name}_tenant_key_unique`).on(table.tenantId, table.key),
+  ]);
+}
+
+export type SettingsTable = ReturnType<typeof declareSettingsTable>;

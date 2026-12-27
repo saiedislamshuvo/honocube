@@ -17,7 +17,8 @@ CREATE TABLE `exchange_rates` (
   `to_code` varchar(16) NOT NULL,
   `rate` decimal(20, 10) NOT NULL,
   `inverse_rate` decimal(20, 10) NULL,
+  `effective_date` varchar(10) NOT NULL,
   `source` varchar(191) NULL,
   `updated_at` datetime(3) NOT NULL,
-  PRIMARY KEY (`from_code`, `to_code`)
+  PRIMARY KEY (`from_code`, `to_code`, `effective_date`)
 );

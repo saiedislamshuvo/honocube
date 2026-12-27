@@ -9,6 +9,17 @@ export { createCurrencyPlugin } from "./plugin.js";
 export type { CurrencyPluginOptions } from "./plugin.js";
 export { createCurrencyManager } from "./base-manager.js";
 export { createPersistentCurrencyManager } from "./manager.js";
+export {
+  createCurrencyRateRefreshJob,
+  currencyRateRefreshJobDefinition,
+  enqueueCurrencyRateRefresh,
+  currencyRateRefreshKey,
+  CURRENCY_RATE_REFRESH_JOB_NAME,
+} from "./jobs.js";
+export type {
+  CurrencyRateRefreshPayload,
+  CurrencyRateRefreshJobOptions,
+} from "./jobs.js";
 export type { CurrencyStore, ExchangeRateStore } from "./store.js";
 export type { PersistentCurrencyManager, PersistentCurrencyManagerConfig } from "./types.js";
 
@@ -20,6 +31,11 @@ export {
   getExchangeRate,
   formatMoney,
   convertCurrency,
+  effectiveRates,
+  exchangeRateDate,
+  rateDateKey,
+  snapshotMoney,
+  BASE_CURRENCY_SETTING_KEY,
 } from "@honocube/contracts";
 
 export type {
@@ -28,6 +44,8 @@ export type {
   MoneyValue,
   CurrencyFormatOptions,
   ConversionResult,
+  MoneySnapshot,
+  RateLookupOptions,
   FxRatePort,
   CurrencyManagerConfig,
   CurrencyManager,

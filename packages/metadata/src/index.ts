@@ -81,3 +81,24 @@ export {
   CUSTOM_OBJECT_NAME_PATTERN,
   CUSTOM_OBJECT_RESERVED_FIELD_NAMES,
 } from "@honocube/contracts";
+
+export {
+  createSettingsService,
+  createMemorySettingsStore,
+  createSettingsPlugin,
+} from "./settings.js";
+export type {
+  SettingsServiceOptions,
+  SettingsPluginOptions,
+} from "./settings.js";
+export type {
+  SettingRecord,
+  SettingValue,
+  SettingsScopeArg,
+  SettingsService,
+  SettingsStore,
+} from "@honocube/contracts";
+export {
+  BASE_CURRENCY_SETTING_KEY,
+  SETTING_KEY_PATTERN,
+} from "@honocube/contracts";

@@ -1,9 +1,10 @@
--- Generated from @honocube/metadata/schema/postgres (declareMetadataDefinitionTable / declareMetadataTable / declareCustomObjectTable / declareCustomRecordTable)
+-- Generated from @honocube/metadata/schema/postgres (declareMetadataDefinitionTable / declareMetadataTable / declareCustomObjectTable / declareCustomRecordTable / declareSettingsTable)
 -- by scripts/generate-table-gists.mjs — do not edit by hand.
 -- Copy into your migration; Honocube never creates these tables.
 -- Rename purchase_order_metadatas after your resource (<resource>_metadatas),
 -- one values table per metadata-enabled resource. custom_objects /
--- custom_records are only needed when custom objects are opted in.
+-- custom_records are only needed when custom objects are opted in;
+-- settings only when a settings store is opted in.
 CREATE TABLE "metadata_definitions" (
   "id" text PRIMARY KEY,
   "tenant_id" text NOT NULL DEFAULT '',
@@ -51,3 +52,10 @@ CREATE TABLE "custom_records" (
 );
 CREATE INDEX "custom_records_tenant_object_idx" ON "custom_records" ("tenant_id", "object_name");
 CREATE INDEX "custom_records_object_idx" ON "custom_records" ("object_name");
+CREATE TABLE "settings" (
+  "tenant_id" text NOT NULL DEFAULT '',
+  "key" text NOT NULL,
+  "value" text NOT NULL,
+  "updated_at" bigint NOT NULL
+);
+CREATE UNIQUE INDEX "settings_tenant_key_unique" ON "settings" ("tenant_id", "key");

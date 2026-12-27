@@ -30,6 +30,7 @@ import type {
 } from "@honocube/contracts";
 import {
   createColumnMapper,
+  exchangeRateDate,
   shapeBooleanForColumn,
   parseBooleanColumn,
   shapeDecimalForColumn,
@@ -54,10 +55,11 @@ export type DrizzleCurrencyStoreOptions<TDb = any, TTable = any> =
 
 /** Canonical exchange-rate fields the adapter maps onto your table. */
 export type ExchangeRateField =
-  | "from" | "to" | "rate" | "inverseRate" | "source" | "updatedAt";
+  | "from" | "to" | "rate" | "inverseRate" | "source" | "effectiveDate"
+  | "updatedAt";
 
 export const EXCHANGE_RATE_FIELDS: readonly ExchangeRateField[] = [
-  "from", "to", "rate", "inverseRate", "source", "updatedAt",
+  "from", "to", "rate", "inverseRate", "source", "effectiveDate", "updatedAt",
 ];
 
 export type DrizzleExchangeRateStoreOptions<TDb = any, TTable = any> =
@@ -199,6 +201,7 @@ export function createDrizzleExchangeRateStore<TDb = any, TTable = any>(
         r.inverseRate ?? (r.rate > 0 ? 1 / r.rate : null)
       ),
       source: r.source ?? null,
+      effectiveDate: exchangeRateDate(r),
       updatedAt: shapeTimestampForColumn(col("updatedAt"), r.updatedAt),
     });
   const fromRow = (row: any): ExchangeRate => {
@@ -209,6 +212,7 @@ export function createDrizzleExchangeRateStore<TDb = any, TTable = any>(
       rate: parseDecimalColumn(r.rate) as number,
       inverseRate: parseDecimalColumn(r.inverseRate),
       source: (r.source as string | null) ?? undefined,
+      effectiveDate: r.effectiveDate as string,
       updatedAt: parseTimestampColumn(r.updatedAt) as string,
     };
   };
@@ -217,15 +221,22 @@ export function createDrizzleExchangeRateStore<TDb = any, TTable = any>(
       return (await db.select().from(table)).map(fromRow);
     },
     async upsert(rate) {
-      await upsertByKey(db, table, toValues(rate), [col("from"), col("to")]);
-      return rate;
+      // Dated row identity is (from, to, effective_date): refreshing
+      // today's rate never overwrites a past date's row.
+      await upsertByKey(db, table, toValues(rate), [
+        col("from"),
+        col("to"),
+        col("effectiveDate"),
+      ]);
+      return { ...rate, effectiveDate: exchangeRateDate(rate) };
     },
-    async delete(from, to) {
-      // Rate lookup by (from,to) in SQL (perf B) — the composite PK
-      // serves it; no full rate-table transfer to check existence.
+    async delete(from, to, effectiveDate) {
       const pair = and(
         eq(col("from"), from.toUpperCase()),
-        eq(col("to"), to.toUpperCase())
+        eq(col("to"), to.toUpperCase()),
+        ...(effectiveDate
+          ? [eq(col("effectiveDate"), effectiveDate.slice(0, 10))]
+          : [])
       );
       const [existing] = await db.select({ from: col("from") }).from(table).where(pair).limit(1);
       if (!existing) return false;

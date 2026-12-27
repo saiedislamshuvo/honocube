@@ -119,3 +119,23 @@ export function declareCustomRecordTable(name = "custom_records") {
 
 export type CustomObjectTable = ReturnType<typeof declareCustomObjectTable>;
 export type CustomRecordTable = ReturnType<typeof declareCustomRecordTable>;
+
+/**
+ * Tenant settings / singleton table (opt-in: only when a settings
+ * store is passed). One row per (tenant, key); `tenant_id ''` is the
+ * single-mode bucket (tenancy not enabled). `value` is JSON-encoded
+ * text so the type round-trips (string "BDT", number, boolean, null,
+ * object). The developer owns the migration.
+ */
+export function declareSettingsTable(name = "settings") {
+  return sqliteTable(name, {
+    tenantId: text("tenant_id").notNull().default(""),
+    key: text("key").notNull(),
+    value: text("value").notNull(), // JSON-encoded SettingValue
+    updatedAt: integer("updated_at").notNull(), // epoch milliseconds
+  }, (table) => [
+    uniqueIndex(`${name}_tenant_key_unique`).on(table.tenantId, table.key),
+  ]);
+}
+
+export type SettingsTable = ReturnType<typeof declareSettingsTable>;

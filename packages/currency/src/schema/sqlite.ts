@@ -41,9 +41,10 @@ export function declareExchangeRateTable(name = "exchange_rates") {
     to: text("to_code").notNull(),
     rate: real("rate").notNull(),
     inverseRate: real("inverse_rate"),
+    effectiveDate: text("effective_date").notNull(), // YYYY-MM-DD; lookup = latest on/before
     source: text("source"),
     updatedAt: text("updated_at").notNull(),
-  }, (table) => [primaryKey({ columns: [table.from, table.to] })]);
+  }, (table) => [primaryKey({ columns: [table.from, table.to, table.effectiveDate] })]);
 }
 
 export type CurrencyTable = ReturnType<typeof declareCurrencyTable>;

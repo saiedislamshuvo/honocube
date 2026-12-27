@@ -226,7 +226,7 @@ describe("currency adapters — mysql (SIMULATED, SQL-generation only)", () => {
     const db = drizzleMysqlProxy(async (sqlText, params, method) => {
       seen.push({ sql: sqlText, params, method });
       if (method === "all" && sqlText.includes("exchange_rates")) {
-        return { rows: [["EUR", "USD", "0.1000000000", "10.0000000000", "test", rate.updatedAt.replace("T", " ").replace("Z", "")]] };
+        return { rows: [["EUR", "USD", "0.1000000000", "10.0000000000", "2026-12-24", "test", rate.updatedAt.replace("T", " ").replace("Z", "")]] };
       }
       if (method === "all") {
         return { rows: [["USD", "US Dollar", "$", 2, null, null, null, 1, 1]] };

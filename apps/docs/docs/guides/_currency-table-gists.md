@@ -118,10 +118,11 @@ export const exchangeRates = sqliteTable("exchange_rates", {
   to: text("to_code").notNull(),
   rate: real("rate").notNull(),
   inverseRate: real("inverse_rate"),
+  effectiveDate: text("effective_date").notNull(),
   source: text("source"),
   updatedAt: text("updated_at").notNull(),
 }, (t) => [
-  primaryKey({ columns: [t.from, t.to] }),
+  primaryKey({ columns: [t.from, t.to, t.effectiveDate] }),
 ]);
 ```
 
@@ -131,9 +132,10 @@ CREATE TABLE "exchange_rates" (
   "to_code" text NOT NULL,
   "rate" real NOT NULL,
   "inverse_rate" real NULL,
+  "effective_date" text NOT NULL,
   "source" text NULL,
   "updated_at" text NOT NULL,
-  PRIMARY KEY ("from_code", "to_code")
+  PRIMARY KEY ("from_code", "to_code", "effective_date")
 );
 ```
 
@@ -147,10 +149,11 @@ export const exchangeRates = pgTable("exchange_rates", {
   to: text("to_code").notNull(),
   rate: numeric("rate", { precision: 20, scale: 10 }).notNull(),
   inverseRate: numeric("inverse_rate", { precision: 20, scale: 10 }),
+  effectiveDate: text("effective_date").notNull(),
   source: text("source"),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }).notNull(),
 }, (t) => [
-  primaryKey({ columns: [t.from, t.to] }),
+  primaryKey({ columns: [t.from, t.to, t.effectiveDate] }),
 ]);
 ```
 
@@ -160,9 +163,10 @@ CREATE TABLE "exchange_rates" (
   "to_code" text NOT NULL,
   "rate" numeric(20, 10) NOT NULL,
   "inverse_rate" numeric(20, 10) NULL,
+  "effective_date" text NOT NULL,
   "source" text NULL,
   "updated_at" timestamptz NOT NULL,
-  PRIMARY KEY ("from_code", "to_code")
+  PRIMARY KEY ("from_code", "to_code", "effective_date")
 );
 ```
 
@@ -176,10 +180,11 @@ export const exchangeRates = mysqlTable("exchange_rates", {
   to: varchar("to_code", { length: 16 }).notNull(),
   rate: decimal("rate", { precision: 20, scale: 10 }).notNull(),
   inverseRate: decimal("inverse_rate", { precision: 20, scale: 10 }),
+  effectiveDate: varchar("effective_date", { length: 10 }).notNull(),
   source: varchar("source", { length: 191 }),
   updatedAt: datetime("updated_at", { fsp: 3 }).notNull(),
 }, (t) => [
-  primaryKey({ columns: [t.from, t.to] }),
+  primaryKey({ columns: [t.from, t.to, t.effectiveDate] }),
 ]);
 ```
 
@@ -189,8 +194,9 @@ CREATE TABLE `exchange_rates` (
   `to_code` varchar(16) NOT NULL,
   `rate` decimal(20, 10) NOT NULL,
   `inverse_rate` decimal(20, 10) NULL,
+  `effective_date` varchar(10) NOT NULL,
   `source` varchar(191) NULL,
   `updated_at` datetime(3) NOT NULL,
-  PRIMARY KEY (`from_code`, `to_code`)
+  PRIMARY KEY (`from_code`, `to_code`, `effective_date`)
 );
 ```
