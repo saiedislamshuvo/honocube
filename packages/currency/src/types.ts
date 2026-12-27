@@ -1,4 +1,4 @@
-import type { CurrencyDefinition, CurrencyManager, CurrencyManagerConfig, ExchangeRate } from "@honocube/contracts";
+import type { CurrencyDefinition, CurrencyManager, CurrencyManagerConfig, ExchangeRate, DecimalInput } from "@honocube/contracts";
 import type { CurrencyStore, ExchangeRateStore } from "./store.js";
 
 export interface PersistentCurrencyManagerConfig extends CurrencyManagerConfig {
@@ -22,7 +22,7 @@ export interface PersistentCurrencyManager extends Omit<CurrencyManager, "addCur
   setRatePersisted(
     from: string,
     to: string,
-    rate: number,
+    rate: DecimalInput,
     source?: string,
     options?: { effectiveDate?: string }
   ): Promise<ExchangeRate>;

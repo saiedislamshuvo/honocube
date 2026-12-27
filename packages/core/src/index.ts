@@ -500,6 +500,9 @@ export type {
 
 // Multi-Currency Management & Foreign Exchange Rate Conversion (Issue #152)
 export {
+  normalizeDecimal, parseDecimal, isDecimalString, roundDecimal,
+  decimalAdd, decimalSub, decimalMul, decimalDiv, decimalCompare,
+  decimalSum, formatDecimal,
   STANDARD_CURRENCIES,
   DEFAULT_BASE_CURRENCY,
   DEFAULT_EXCHANGE_RATES,
@@ -510,6 +513,7 @@ export {
 } from "@honocube/contracts";
 
 export type {
+  DecimalString, DecimalInput,
   CurrencyDefinition,
   ExchangeRate,
   MoneyValue,

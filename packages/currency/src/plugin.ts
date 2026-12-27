@@ -162,7 +162,7 @@ export function createCurrencyPlugin(options: CurrencyPluginOptions): Plugin {
           return c.json({ error: "from, to and rate are required." }, 400);
         }
         try {
-          return c.json({ data: await manager.setRate(body.from, body.to, Number(body.rate), body.source, { effectiveDate: body.effectiveDate }) }, 201);
+          return c.json({ data: await manager.setRate(body.from, body.to, body.rate, body.source, { effectiveDate: body.effectiveDate }) }, 201);
         } catch (err: any) {
           return c.json({ error: err?.message || "Failed to set rate." }, 400);
         }
@@ -172,7 +172,7 @@ export function createCurrencyPlugin(options: CurrencyPluginOptions): Plugin {
         await ensureManager();
         const body = await c.req.json().catch(() => ({}));
         try {
-          return c.json({ data: manager.convert(Number(body.amount ?? 0), body.from, body.to, { date: body.date, baseCurrency: body.baseCurrency }) });
+          return c.json({ data: manager.convert(body.amount ?? "0", body.from, body.to, { date: body.date, baseCurrency: body.baseCurrency }) });
         } catch (err: any) {
           return c.json({ error: err?.message || "Conversion failed." }, 400);
         }
@@ -194,7 +194,7 @@ export function createCurrencyPlugin(options: CurrencyPluginOptions): Plugin {
         }
         try {
           return c.json({
-            data: await manager.snapshot(Number(body.amount ?? 0), body.currency, {
+            data: await manager.snapshot(body.amount ?? "0", body.currency, {
               date: body.date,
               baseCurrency: body.baseCurrency,
               scope,

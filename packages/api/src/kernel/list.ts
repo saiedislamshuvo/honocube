@@ -4,7 +4,6 @@ import {
   resolveSearchStrategy,
   buildFts5RankedIdQuery,
   buildSearchSubqueries,
-  buildLikeCondition,
 } from "../data/search/engine.js";
 import { parseLimit, parsePage } from "./pagination.js";
 import { deniedReadFields } from "../policy/access/field.js";
@@ -12,6 +11,7 @@ import { resolveTrashedAccess } from "./trashed.js";
 import { fromBase64Url, toBase64Url } from "./cursor.js";
 import { coerceForColumn } from "./column-values.js";
 import { allowedWorkflowActions } from "../policy/workflow.js";
+import { parseQueryFilters, filterConditions, assertValidSort } from "./filter.js";
 
 /**
  * Dependencies for the list operation. These are the closures the factory
@@ -58,6 +58,28 @@ export async function listResources(deps: ListDeps, c: any) {
   const trashedOnly = await resolveTrashedAccess(config, c, appContext, checkAccess as any);
   const deniedFields = await deniedReadFields(config, globalConfig, appContext);
   const searchFields = ((config.search?.fields || []) as string[]).filter((f) => !deniedFields.has(f));
+
+  // Fail-loud filters/sort, validated before the cache can answer:
+  // unknown field/operator, non-allowlisted field, empty value, bad
+  // sort/order/direction are 400, never silently all rows.
+  const listColumns = adapter.getColumns(config.table) as Record<string, unknown>;
+  const parsedFilters = parseQueryFilters(c.req.query(), {
+    resourceName: config.name,
+    columns: listColumns,
+    reserved: new Set(["limit", "page", "q", "sort", "order", "cursor", "after", "before", "direction", "trashed", "total", "includeSubsidiaries"]),
+    allowedFilters: config.filter?.allow || [],
+    deniedFields,
+  });
+  assertValidSort(c.req.query(), {
+    resourceName: config.name, columns: listColumns, deniedFields,
+    extraSortValues: ["relevance"],
+  });
+  const rawDirection = c.req.query().direction;
+  if (rawDirection !== undefined && !["next", "prev"].includes(rawDirection.toLowerCase())) {
+    throw new ApiError(400, "INVALID_PAGINATION",
+      `Invalid 'direction' on resource '${config.name}': expected 'next' or 'prev', got '${rawDirection}'.`,
+      { direction: rawDirection });
+  }
 
   const queryParams = c.req.query();
   const q = queryParams.q;
@@ -225,7 +247,7 @@ export async function listResources(deps: ListDeps, c: any) {
    * sees exactly the same row visibility.
    */
   const buildFilterConditions = (cols: any, ops: any) => {
-    const { and, eq, gt, gte, lt, lte, isNull, isNotNull } = ops;
+    const { and, isNull, isNotNull } = ops;
     const conditions: any[] = [];
     if (tenancy.tenantCondition) conditions.push(tenancy.tenantCondition);
     if (config.softDelete) conditions.push(trashedOnly ? isNotNull(cols[config.softDelete]) : isNull(cols[config.softDelete]));
@@ -233,34 +255,7 @@ export async function listResources(deps: ListDeps, c: any) {
       const scoped = config.scope(cols, ops, appContext);
       if (scoped) conditions.push(scoped);
     }
-    const allowedFilters = config.filter?.allow || [];
-    for (const [key, value] of Object.entries(queryParams)) {
-      if (["limit", "page", "q", "sort", "order", "cursor", "after", "before", "direction", "trashed", "total"].includes(key)) continue;
-      if (value === "" || value == null) continue;
-      const rangeMatch = key.match(/^(.+)__(gte|lte|gt|lt|like)$/);
-      let field: string = key;
-      let op = eq;
-      let isLike = false;
-      if (rangeMatch) {
-        const [, f, suffix] = rangeMatch;
-        field = f!;
-        if (suffix === "gte") op = gte;
-        else if (suffix === "lte") op = lte;
-        else if (suffix === "gt") op = gt;
-        else if (suffix === "lt") op = lt;
-        else if (suffix === "like") isLike = true;
-      }
-      if (deniedFields.has(field as string)) continue;
-      if (allowedFilters.length > 0 && !allowedFilters.includes(field as string)) continue;
-      if (cols[field]) {
-        conditions.push(isLike
-          ? buildLikeCondition(cols[field], String(value), adapter.getSql(), dialect)
-          // Query-string values are strings; date/number/bigint/
-          // boolean columns need their driver type or the mapper /
-          // comparison breaks per dialect.
-          : op(cols[field], coerceForColumn(cols[field], value)));
-      }
-    }
+    conditions.push(...filterConditions(parsedFilters, cols, ops, adapter.getSql(), dialect));
     return conditions.length > 0 ? and(...conditions) : undefined;
   };
 

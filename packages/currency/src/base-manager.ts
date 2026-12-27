@@ -19,6 +19,10 @@ import {
   rateDateKey,
   snapshotMoney,
   BASE_CURRENCY_SETTING_KEY,
+  normalizeDecimal,
+  decimalDiv,
+  decimalCompare,
+  type DecimalInput,
   type CurrencyDefinition,
   type ExchangeRate,
   type CurrencyFormatOptions,
@@ -43,6 +47,10 @@ export {
   rateDateKey,
   snapshotMoney,
   BASE_CURRENCY_SETTING_KEY,
+  normalizeDecimal,
+  decimalDiv,
+  decimalCompare,
+  type DecimalInput,
 } from "@honocube/contracts";
 
 export type {
@@ -95,7 +103,8 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
       from,
       to,
       effectiveDate,
-      inverseRate: r.inverseRate ?? (r.rate > 0 ? 1 / r.rate : 0),
+      rate: normalizeDecimal(r.rate),
+      inverseRate: r.inverseRate !== undefined ? normalizeDecimal(r.inverseRate) : (decimalCompare(r.rate, 0) > 0 ? decimalDiv(1, r.rate) : normalizeDecimal(0)),
     });
   }
 
@@ -205,18 +214,19 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
     from: string,
     to: string,
     options?: RateLookupOptions
-  ): number | undefined => {
+  ) => {
     return getExchangeRate(listRates(), from, to, baseCurrency, options);
   };
 
   const setRate = async (
     from: string,
     to: string,
-    rate: number,
+    rate: DecimalInput,
     source: string = "Manual",
     options?: { effectiveDate?: string }
   ): Promise<ExchangeRate> => {
-    if (!(rate > 0)) {
+    const rateDecimal = normalizeDecimal(rate);
+    if (decimalCompare(rateDecimal, 0) <= 0) {
       throw new Error("Exchange rate must be greater than 0");
     }
     const f = from.toUpperCase().trim();
@@ -225,8 +235,8 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
     const exchangeRate: ExchangeRate = {
       from: f,
       to: t,
-      rate,
-      inverseRate: 1 / rate,
+      rate: rateDecimal,
+      inverseRate: decimalDiv(1, rateDecimal),
       source,
       effectiveDate,
       updatedAt: new Date().toISOString(),
@@ -268,7 +278,7 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
     const fetched = await config.rateProvider(baseCurrency);
     const now = new Date().toISOString();
     for (const r of fetched || []) {
-      if (!(r.rate > 0)) continue;
+      if (decimalCompare(r.rate, 0) <= 0) continue;
       const f = r.from.toUpperCase().trim();
       const t = r.to.toUpperCase().trim();
       // Provider rows are dated (their effectiveDate, else today):
@@ -281,9 +291,9 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
         ...r,
         from: f,
         to: t,
-        rate: r.rate,
+        rate: normalizeDecimal(r.rate),
         effectiveDate,
-        inverseRate: r.inverseRate ?? 1 / r.rate,
+        inverseRate: r.inverseRate !== undefined ? normalizeDecimal(r.inverseRate) : decimalDiv(1, r.rate),
         updatedAt: r.updatedAt || now,
       });
     }
@@ -291,7 +301,7 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
   };
 
   const convert = (
-    amount: number,
+    amount: DecimalInput,
     from: string,
     to: string,
     options?: RateLookupOptions
@@ -308,14 +318,14 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
   };
 
   const normalizeToBase = (
-    amount: number,
+    amount: DecimalInput,
     from: string,
     options?: RateLookupOptions
   ) => {
     const base = (options?.baseCurrency ?? baseCurrency).toUpperCase();
     const res = convert(amount, from, base, options);
     return {
-      amount,
+      amount: res.amount,
       baseAmount: res.convertedAmount,
       rate: res.rate,
       from: res.from,
@@ -348,7 +358,7 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
   };
 
   const snapshot = async (
-    amount: number,
+    amount: DecimalInput,
     currency: string,
     options?: RateLookupOptions & { scope?: SettingsScopeArg }
   ) => {
@@ -365,7 +375,7 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
   };
 
   const formatAmount = (
-    amount: number,
+    amount: DecimalInput,
     currencyCode?: string,
     options: CurrencyFormatOptions = {}
   ): string => {

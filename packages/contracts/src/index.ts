@@ -19,6 +19,7 @@ export * from "./metadata.js";
 export * from "./custom-objects.js";
 export * from "./domains.js";
 export * from "./outbound-url.js";
+export * from "./decimal.js";
 export * from "./currency.js";
 export * from "./settings.js";
 export * from "./template.js";

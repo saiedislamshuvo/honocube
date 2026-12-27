@@ -129,9 +129,10 @@ describe("Enterprise & Core Plugins", () => {
     expect(gtLtData.data.length).toBe(1);
     expect(gtLtData.data[0].title).toBe("Beta Banana");
 
-    // Empty query param and unallowed filter fields are safely ignored
+    // Fail-loud (2026-12-27): empty/unknown filter params are 400,
+    // never silently ignored into an all-rows response.
     const ignoreRes = await postsResource.request("/?status=&unallowed_field=hack", { method: "GET" });
-    expect(ignoreRes.status).toBe(200);
+    expect(ignoreRes.status).toBe(400);
 
     // Search term that matches nothing forces empty result
     const noMatchRes = await postsResource.request("/?q=NonExistentKeywordXYZ", { method: "GET" });

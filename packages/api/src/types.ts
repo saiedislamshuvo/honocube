@@ -205,15 +205,15 @@ export interface ResourceHooks<
   afterBatchDelete?: (ids: (string | number)[], c: Context<{ Bindings: Env }>, tx: DatabaseAdapter<any, any, any>, appContext: AppContext) => Promise<void> | void;
 
   // Import Hooks
-  beforeImport?: (rows: any[], c: Context<{ Bindings: Env }>, tx: DatabaseAdapter<any, any, any>, appContext: AppContext, params: { dryRun: boolean; mode: ImportMode }) => Promise<any[]> | any[];
-  afterImport?: (results: { creates: any[]; updates: any[]; unchanged: any[]; errors: any[] }, c: Context<{ Bindings: Env }>, tx: DatabaseAdapter<any, any, any>, appContext: AppContext, params: { dryRun: boolean; mode: ImportMode }) => Promise<void> | void;
+  beforeImport?: (rows: Record<string, unknown>[], c: Context<{ Bindings: Env }>, tx: DatabaseAdapter<any, any, any>, appContext: AppContext, params: { dryRun: boolean; mode: ImportMode }) => Promise<Record<string, unknown>[]> | Record<string, unknown>[];
+  afterImport?: (results: { creates: unknown[]; updates: unknown[]; unchanged: unknown[]; errors: unknown[] }, c: Context<{ Bindings: Env }>, tx: DatabaseAdapter<any, any, any>, appContext: AppContext, params: { dryRun: boolean; mode: ImportMode }) => Promise<void> | void;
 }
 
 export interface AppLogger {
-  info: (message: string, ...meta: any[]) => void;
-  warn: (message: string, ...meta: any[]) => void;
-  error: (message: string, error?: any, ...meta: any[]) => void;
-  debug: (message: string, ...meta: any[]) => void;
+  info: (message: string, ...meta: unknown[]) => void;
+  warn: (message: string, ...meta: unknown[]) => void;
+  error: (message: string, error?: unknown, ...meta: unknown[]) => void;
+  debug: (message: string, ...meta: unknown[]) => void;
 }
 
 
@@ -233,7 +233,7 @@ export interface RateLimitConfig<
 export interface ResourceEvent<AppContext = any> {
   type: "create" | "update" | "delete" | "batch-update" | "batch-delete" | "import" | "restore";
   resource: string;
-  data?: any;
+  data?: unknown;
   ids?: (string | number)[];
   appContext: AppContext;
 }
@@ -408,25 +408,34 @@ export interface ScopedWithConfig {
    * Relations to load on list queries (`GET /`).
    * Set to `false` to disable relation joins on list queries.
    */
-  list?: Record<string, any> | false;
+  list?: Record<string, unknown> | false;
 
   /**
    * Relations to load on detail queries (`GET /:id`).
    * Also serves as the default fallback for `slug` queries and mutation reloads unless overridden.
    */
-  detail?: Record<string, any> | false;
+  detail?: Record<string, unknown> | false;
 
   /**
    * Relations to load on slug queries (`GET /:slugField/:value`).
    * Defaults to `detail` if omitted. Set to `false` to disable relation joins on slug queries.
    */
-  slug?: Record<string, any> | false;
+  slug?: Record<string, unknown> | false;
 }
 
-export type ResourceWithConfig = Record<string, any> | ScopedWithConfig;
+export type ResourceWithConfig = Record<string, unknown> | ScopedWithConfig;
 
 
 export type FieldRule<AppContext = any, TRecord = any> = {
+  /**
+   * Exact decimal money/quantity field: value is a string-backed
+   * DecimalString end to end (never a float). Writes are validated
+   * and normalized in the shared pipeline; invalid values are 400.
+   * Column: PG numeric(precision,scale), MySQL decimal(...), SQLite text.
+   */
+  type?: "decimal";
+  precision?: number;
+  scale?: number;
   /**
    * Controls read access for this field.
    * - `true`: anyone authorized to access the resource can read the field.
@@ -443,7 +452,7 @@ export type FieldRule<AppContext = any, TRecord = any> = {
    * - `string`: static replacement string (e.g. `"***"`).
    * - `(val: any) => any`: dynamic masking function (e.g. `(v) => \`***\${v.slice(-4)}\``).
    */
-  mask?: string | ((value: any) => any);
+  mask?: string | ((value: unknown) => unknown);
 
   /**
    * Controls write access for this field on `create`, `update`, `batch-update`, and `import`.
@@ -483,7 +492,7 @@ export interface ComputedFieldConfig<TRecord = any, AppContext = any, TResult = 
    * Fallback value returned if the resolver throws an error.
    * If omitted, errors are logged and the field value falls back to null.
    */
-  fallback?: any;
+  fallback?: unknown;
 
   /**
    * Optional description for documentation or schema introspection.
@@ -548,7 +557,7 @@ export interface AtomicityConfig {
          * for renamed columns) or plain table name assuming canonical
          * `(id, ok)` columns. Default "write_guards".
          */
-        table?: string | Record<string, any>;
+        table?: string | Record<string, unknown>;
         /** Canonical field -> JS property name on `table`. */
         columns?: ColumnMapping<WriteGuardField>;
         /** Optional prefix for the default/string guard table name. */
@@ -714,7 +723,7 @@ export type ResourceSchema<TSelect = any, TInsert = any> = {
       };
       output: {
         success: true;
-        data: Record<string, any>[];
+        data: Record<string, unknown>[];
       };
       outputFormat: "json";
       status: 200;
@@ -812,7 +821,7 @@ export type ResourceSchema<TSelect = any, TInsert = any> = {
   "/import": {
     $post: {
       input: {
-        json: { rows: Array<Record<string, any>>; dryRun?: boolean; mode?: ImportMode };
+        json: { rows: Array<Record<string, unknown>>; dryRun?: boolean; mode?: ImportMode };
         header?: {
           "Idempotency-Key"?: string;
           [key: string]: string | undefined;
@@ -1624,7 +1633,7 @@ export interface ResourceConfig<
   name: string;
   queryKey?: string;
   table: TTable;
-  schema?: Record<string, any>; // Scoped schema for performance
+  schema?: Record<string, unknown>; // Scoped schema for performance
   adapter?: DatabaseAdapter<TTable, TSelect, TInsert> | ((c: Context<{ Bindings: Env }>) => DatabaseAdapter<TTable, TSelect, TInsert>);
   validator:
     | StandardSchemaV1<unknown, TInsert>
@@ -1713,7 +1722,7 @@ export interface ResourceConfig<
   hidden?: (keyof TSelect)[];
 
   // Data Transformation
-  transform?: (record: TSelect, appContext: AppContext) => any | Promise<any>;
+  transform?: (record: TSelect, appContext: AppContext) => unknown | Promise<unknown>;
   
   // Performance & Protection
   cache?: {
@@ -1781,9 +1790,9 @@ export interface ResourceConfig<
   
   // Relations
   relations?: {
-    one?: OneConfig<any>[];
-    pivots?: PivotConfig<any>[];
-    many?: ManyConfig<any>[];
+    one?: OneConfig<unknown>[];
+    pivots?: PivotConfig<unknown>[];
+    many?: ManyConfig<unknown>[];
   };
 
   with?: ResourceWithConfig; // Explicit control over which relations are returned
@@ -1807,11 +1816,11 @@ export interface ActionConfig<Env extends Record<string, unknown> = Record<strin
   roles?: string[];
   /** Permission string required to run this action (via auth.can). */
   permission?: string;
-  handler: (c: Context<{ Bindings: Env }>, appContext: AppContext, validatedData?: any) => Promise<any> | any;
-  validator?: StandardSchemaV1<unknown, any>;
+  handler: (c: Context<{ Bindings: Env }>, appContext: AppContext, validatedData?: unknown) => Promise<unknown> | unknown;
+  validator?: StandardSchemaV1<unknown, unknown>;
 }
 
-export interface OneConfig<TTable = any> {
+export interface OneConfig<TTable = unknown> {
   name: string; // the property name on the result
   table: TTable;
   foreignKey: string; // e.g., 'customerId' on the main table
@@ -1826,10 +1835,10 @@ export interface OneConfig<TTable = any> {
   tenancy?: false;
 }
 
-export interface PivotConfig<TTable = any> {
+export interface PivotConfig<TTable = unknown> {
   name: string;
   table: TTable;
-  targetTable?: any; // The actual table to search in
+  targetTable?: unknown; // The actual table to search in
   foreignKey: string; // key on pivot linking to parent
   referenceKey: string; // key on pivot linking to target
   targetReferenceKey: string; // key on target table
@@ -1842,12 +1851,12 @@ export interface PivotConfig<TTable = any> {
   tenancy?: false;
 }
 
-export interface ManyConfig<TTable = any> {
+export interface ManyConfig<TTable = unknown> {
   name: string;
   table: TTable;
   foreignKey: string; // key on child table linking back to parent
   referenceKey: string; // key on parent table
-  schema: StandardSchemaV1<unknown, any>;
+  schema: StandardSchemaV1<unknown, unknown>;
   strategy?: "upsert" | "replace" | "append";
   lookupBy?: string | string[] | string[][];
   search?: string[]; // searchable fields in this relation

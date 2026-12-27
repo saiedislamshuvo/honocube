@@ -28,6 +28,7 @@ import type {
   MetadataValues,
   MetadataValidationResult,
 } from "./metadata.js";
+import { decimalCompare, type DecimalInput } from "./decimal.js";
 import {
   METADATA_FIELD_NAME_PATTERN,
   validateMetadataDefinition,
@@ -274,6 +275,12 @@ function equalityMatches(
   switch (field.type) {
     case "number":
       return Number(stored) === Number(wanted);
+    case "decimal":
+      try {
+        return decimalCompare(stored as DecimalInput, wanted as DecimalInput) === 0;
+      } catch {
+        return false;
+      }
     case "boolean": {
       const normalize = (v: unknown) =>
         v === true || v === "true" || v === 1 ? true
@@ -296,6 +303,9 @@ function compareValues(
   // Missing values sort last in both directions (handled by caller
   // sign flip only on present values).
   if (field?.type === "number") return Number(a) - Number(b);
+  if (field?.type === "decimal") {
+    try { return decimalCompare(a as DecimalInput, b as DecimalInput); } catch { return 0; }
+  }
   if (field?.type === "boolean") return Number(a === true || a === "true") - Number(b === true || b === "true");
   if (field?.type === "date") return new Date(a as string).getTime() - new Date(b as string).getTime();
   return String(a).localeCompare(String(b));

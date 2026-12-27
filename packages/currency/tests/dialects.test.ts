@@ -152,12 +152,12 @@ for (const dialect of ["sqlite", "postgresql", "d1"] as const) {
       await rateStore.upsert(rate);
       const rates = await rateStore.list();
       expect(rates).toHaveLength(1);
-      expect(rates[0]?.rate).toBe(0.1);
+      expect(rates[0]?.rate).toBe("0.1");
       expect(rates[0]?.inverseRate).toBeCloseTo(10, 10);
       expect(rates[0]?.updatedAt).toBe(rate.updatedAt);
       // Upsert by composite PK updates in place.
       await rateStore.upsert({ ...rate, rate: 1.1 });
-      expect((await rateStore.list())[0]?.rate).toBe(1.1);
+      expect((await rateStore.list())[0]?.rate).toBe("1.1");
       expect(await rateStore.delete("EUR", "USD")).toBe(true);
       expect(await rateStore.list()).toHaveLength(0);
     });
@@ -248,7 +248,7 @@ describe("currency adapters — mysql (SIMULATED, SQL-generation only)", () => {
     // Exact decimal: rate crosses as decimal text, not a float param.
     expect(rateInsert.params).toContain("0.1");
     const rates = await rateStore.list();
-    expect(rates[0]?.rate).toBe(0.1);
+    expect(rates[0]?.rate).toBe("0.1");
     expect(rates[0]?.updatedAt).toBe(rate.updatedAt);
   });
 });

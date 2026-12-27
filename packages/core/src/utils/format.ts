@@ -1,4 +1,5 @@
 import type { FieldConfig } from "../form/field-types.js";
+import { formatMoney, formatDecimal } from "@honocube/contracts";
 
 /**
  * Converts a snake_case or camelCase identifier into a Title Case human-readable label.
@@ -42,6 +43,15 @@ export function formatCellValue(value: unknown, field?: FieldConfig<any>): strin
         style: "currency",
         currency: field.currencyCode || "USD",
       }).format(num);
+    }
+    case "decimal": {
+      try {
+        return field.currencyCode
+          ? formatMoney(String(value), field.currencyCode, { decimals: field.scale })
+          : formatDecimal(String(value), { scale: field.scale });
+      } catch {
+        return String(value);
+      }
     }
     case "number": {
       const num = typeof value === "number" ? value : parseFloat(String(value));

@@ -21,7 +21,7 @@ describe("createCurrencyPlugin — manager, rates, routes (Issue #250)", () => {
         { from: "EUR", to: "USD", rate: 1.1, updatedAt: new Date().toISOString() },
       ],
     });
-    expect(manager.convert(100, "EUR", "USD").convertedAmount).toBeCloseTo(110, 5);
+    expect(manager.convert(100, "EUR", "USD").convertedAmount).toBe("110");
     expect(formatMoney(1250.5, "USD")).toBe("$1,250.50");
   });
 
@@ -32,7 +32,7 @@ describe("createCurrencyPlugin — manager, rates, routes (Issue #250)", () => {
     const manager = createCurrencyManager({ rateProvider });
     await manager.refreshRates();
     expect(rateProvider).toHaveBeenCalledWith("USD");
-    expect(manager.convert(10, "EUR", "USD").convertedAmount).toBeCloseTo(12, 5);
+    expect(manager.convert(10, "EUR", "USD").convertedAmount).toBe("12");
 
     const bare = createCurrencyManager();
     await expect(bare.refreshRates()).rejects.toThrow("No rate provider configured");
@@ -59,7 +59,7 @@ describe("createCurrencyPlugin — manager, rates, routes (Issue #250)", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ amount: 10, from: "EUR", to: "USD" }),
     });
-    expect(((await convert.json()) as any).data.convertedAmount).toBeCloseTo(11, 5);
+    expect(((await convert.json()) as any).data.convertedAmount).toBe("11");
 
     const setRate = await api.request("/currencies/rates", {
       method: "POST",

@@ -24,9 +24,12 @@
  * column on the resource table, not in metadata.
  */
 
+import { parseDecimal, type DecimalInput } from "./decimal.js";
+
 export type MetadataFieldType =
   | "text"
   | "number"
+  | "decimal"
   | "date"
   | "boolean"
   | "select"
@@ -35,6 +38,7 @@ export type MetadataFieldType =
 export const METADATA_FIELD_TYPES: readonly MetadataFieldType[] = [
   "text",
   "number",
+  "decimal",
   "date",
   "boolean",
   "select",
@@ -242,6 +246,16 @@ export function validateMetadataValues(
       case "number": {
         if (typeof val === "boolean" || Number.isNaN(Number(val))) {
           errors[def.name] = `${def.label} must be a valid number.`;
+        }
+        break;
+      }
+      case "decimal": {
+        // Exact decimal string; a JSON number is accepted only if it
+        // round-trips exactly (stored form is the string).
+        try {
+          parseDecimal(val as DecimalInput);
+        } catch {
+          errors[def.name] = `${def.label} must be an exact decimal (e.g. "1234.50").`;
         }
         break;
       }

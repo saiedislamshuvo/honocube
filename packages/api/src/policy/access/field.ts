@@ -1,4 +1,5 @@
 import { ApiError } from "../../utils/errors.js";
+import { parseDecimal } from "@honocube/contracts";
 import { getUserRoles } from "../roles.js";
 import { canMemoised } from "../../policy/auth-permission.js";
 
@@ -59,11 +60,16 @@ export function validateFieldRules(config: any): void {
       );
     }
     for (const key of Object.keys(rule)) {
-      if (key !== "read" && key !== "write" && key !== "mask") {
+      if (!["read", "write", "mask", "type", "precision", "scale"].includes(key)) {
         throw new Error(
-          `Resource '${config.name}': unknown key '${key}' in field rule for '${fieldName}'. Valid keys: read, write, mask.`
+          `Resource '${config.name}': unknown key '${key}' in field rule for '${fieldName}'. Valid keys: read, write, mask, type, precision, scale.`
         );
       }
+    }
+    if (rule.type !== undefined && rule.type !== "decimal") {
+      throw new Error(
+        `Resource '${config.name}': field rule '${fieldName}.type' must be "decimal" when set, got ${JSON.stringify(rule.type)}.`
+      );
     }
     for (const direction of ["read", "write"] as const) {
       if (rule[direction] !== undefined && !isValidFieldRuleValue(rule[direction])) {
@@ -142,6 +148,32 @@ export async function sanitizeWritePayload(
   const strategy = config.fieldViolationStrategy ?? "strip";
 
   for (const [fieldName, rule] of Object.entries(config.fields as Record<string, any>)) {
+    // Decimal money fields: exact string-backed value, validated and
+    // normalized on every write path (create/update/batch/import).
+    if (rule.type === "decimal" && fieldName in data && data[fieldName] !== null && data[fieldName] !== undefined) {
+      try {
+        data[fieldName] = parseDecimal(data[fieldName], {
+          precision: rule.precision, scale: rule.scale,
+        });
+      } catch (err: any) {
+        throw new ApiError(400, "INVALID_DECIMAL",
+          `Field '${fieldName}' on '${config.name}' must be an exact decimal string: ${err.message}`,
+          { field: fieldName, value: data[fieldName] });
+      }
+    }
+    // Decimal money fields: exact string-backed value, validated and
+    // normalized on every write path (create/update/batch/import).
+    if (rule.type === "decimal" && fieldName in data && data[fieldName] !== null && data[fieldName] !== undefined) {
+      try {
+        data[fieldName] = parseDecimal(data[fieldName], {
+          precision: rule.precision, scale: rule.scale,
+        });
+      } catch (err: any) {
+        throw new ApiError(400, "INVALID_DECIMAL",
+          `Field '${fieldName}' on '${config.name}' must be an exact decimal string: ${err.message}`,
+          { field: fieldName, value: data[fieldName] });
+      }
+    }
     if (rule.write !== undefined && fieldName in data) {
       let isAllowed: boolean;
       if (hoist && isRecordIndependentFieldRule(rule.write, globalConfig)) {

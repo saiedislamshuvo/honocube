@@ -35,6 +35,8 @@ import {
   parseBooleanColumn,
   shapeDecimalForColumn,
   parseDecimalColumn,
+  decimalCompare,
+  decimalDiv,
   shapeTimestampForColumn,
   parseTimestampColumn,
 } from "@honocube/contracts";
@@ -198,7 +200,7 @@ export function createDrizzleExchangeRateStore<TDb = any, TTable = any>(
       rate: shapeDecimalForColumn(col("rate"), r.rate),
       inverseRate: shapeDecimalForColumn(
         col("inverseRate"),
-        r.inverseRate ?? (r.rate > 0 ? 1 / r.rate : null)
+        r.inverseRate ?? (decimalCompare(r.rate, 0) > 0 ? decimalDiv(1, r.rate) : null)
       ),
       source: r.source ?? null,
       effectiveDate: exchangeRateDate(r),
@@ -209,7 +211,7 @@ export function createDrizzleExchangeRateStore<TDb = any, TTable = any>(
     return {
       from: r.from as string,
       to: r.to as string,
-      rate: parseDecimalColumn(r.rate) as number,
+      rate: parseDecimalColumn(r.rate)!,
       inverseRate: parseDecimalColumn(r.inverseRate),
       source: (r.source as string | null) ?? undefined,
       effectiveDate: r.effectiveDate as string,

@@ -21,7 +21,7 @@ describe("Persistent currency catalog (issue #359)", () => {
     });
     await manager.setRate("EUR", "USD", 1.1);
     await manager.setRate("USD", "EUR", 0.9);
-    expect(manager.convert(100, "EUR", "USD").convertedAmount).toBeCloseTo(110, 5);
+    expect(manager.convert(100, "EUR", "USD").convertedAmount).toBe("110");
     expect(await manager.deleteRate("EUR", "USD")).toBe(true);
     expect(manager.listRates()).toHaveLength(1);
     expect(manager.listRates()[0].from).toBe("USD");
