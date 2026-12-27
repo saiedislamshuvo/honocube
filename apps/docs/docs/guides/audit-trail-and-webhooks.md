@@ -210,3 +210,19 @@ have landed); stuck `processing` records are re-enqueued by
 inline. See the
 [background jobs guide](./jobs.md) for the full semantics, including
 `email.send` for `@honocube/email`.
+
+## Audit retention + export
+
+Retention is explicit operator policy: `applyAuditRetention({ store,
+scope, olderThanDays, archive })` archives expiring entries through
+your callback first (throwing aborts), then deletes them tenant-scoped
+(or operator-wide with `SYSTEM_TENANT_SCOPE`). Schedule it with
+`createAuditRetentionJob` plus `defineSchedule`/`runSchedules` from
+`@honocube/jobs` (Cloudflare Cron Trigger or VPS crontab; each slot
+enqueues idempotently). `GET /audit-logs/export?format=csv|json`
+exports tenant-scoped entries with field diffs preserved.
+
+Automation rules support AND/OR `conditionGroups` alongside flat
+conditions, and actions with `delayMs`/`runAt` run through background
+jobs (`createAutomationActionJob`); without a jobs client a delayed
+action fails honestly instead of running immediately.

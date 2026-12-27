@@ -148,6 +148,17 @@ Cloudflare specifics, stated plainly:
 - Align the queue's `max_retries` so it does not cut in before a job's
   `maxAttempts`; the runner owns backoff (`retry({ delaySeconds })`).
 
+## Schedules (cron)
+
+`defineSchedule({ name, cron, job, payload })` validates a 5-field UTC
+cron expression; `runSchedules(jobs, schedules)` enqueues everything
+due, each slot idempotent (`schedule:<name>:<slot-ISO>`). Trigger it
+from a Cloudflare Cron Trigger `scheduled()` handler or a VPS crontab
+line every minute — Honocube runs no scheduler process.
+`createMemoryDeadLetterStore()` collects `onDeadLetter` results for an
+operator surface; durable dead-letter storage stays with your
+transport DLQ or your own callback.
+
 ## Retry, dead-letter and duplicate semantics
 
 | Outcome | What happens |

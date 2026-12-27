@@ -18,6 +18,8 @@ export const automationRules = sqliteTable("automation_rules", {
   toState: text("to_state"),
   conditions: text("conditions"),
   matchAll: integer("match_all", { mode: "boolean" }),
+  conditionGroups: text("condition_groups"),
+  conditionGroupsMatchAll: integer("condition_groups_match_all", { mode: "boolean" }),
   actions: text("actions").notNull(),
   tenantId: text("tenant_id"),
 }, (t) => [
@@ -37,6 +39,8 @@ CREATE TABLE "automation_rules" (
   "to_state" text NULL,
   "conditions" text NULL,
   "match_all" integer NULL,
+  "condition_groups" text NULL,
+  "condition_groups_match_all" integer NULL,
   "actions" text NOT NULL,
   "tenant_id" text NULL
 );
@@ -59,6 +63,8 @@ export const automationRules = pgTable("automation_rules", {
   toState: text("to_state"),
   conditions: jsonb("conditions"),
   matchAll: boolean("match_all"),
+  conditionGroups: jsonb("condition_groups"),
+  conditionGroupsMatchAll: boolean("condition_groups_match_all"),
   actions: jsonb("actions").notNull(),
   tenantId: text("tenant_id"),
 }, (t) => [
@@ -78,6 +84,8 @@ CREATE TABLE "automation_rules" (
   "to_state" text NULL,
   "conditions" jsonb NULL,
   "match_all" boolean NULL,
+  "condition_groups" jsonb NULL,
+  "condition_groups_match_all" boolean NULL,
   "actions" jsonb NOT NULL,
   "tenant_id" text NULL
 );
@@ -100,6 +108,8 @@ export const automationRules = mysqlTable("automation_rules", {
   toState: varchar("to_state", { length: 64 }),
   conditions: json("conditions"),
   matchAll: boolean("match_all"),
+  conditionGroups: json("condition_groups"),
+  conditionGroupsMatchAll: boolean("condition_groups_match_all"),
   actions: json("actions").notNull(),
   tenantId: varchar("tenant_id", { length: 64 }),
 }, (t) => [
@@ -119,6 +129,8 @@ CREATE TABLE `automation_rules` (
   `to_state` varchar(64) NULL,
   `conditions` json NULL,
   `match_all` boolean NULL,
+  `condition_groups` json NULL,
+  `condition_groups_match_all` boolean NULL,
   `actions` json NOT NULL,
   `tenant_id` varchar(64) NULL
 );

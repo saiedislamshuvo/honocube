@@ -218,6 +218,28 @@ Match tenancy on both sides: single-tenant deployments pass
 `tenancy: { mode: "single" }` to `createJobs` as well as to the
 plugins.
 
+## Schedules (cron) + dead-letter visibility
+
+Honocube runs no scheduler process — your platform cron triggers the
+enqueue. `defineSchedule` validates a 5-field UTC cron expression;
+`runSchedules(jobs, schedules)` enqueues everything due, each slot with
+idempotency key `schedule:<name>:<slot-ISO>` so double-fires dedupe
+where supported.
+
+```typescript
+import { defineSchedule, runSchedules } from "@honocube/jobs";
+
+const schedules = [
+  defineSchedule({ name: "nightly-cleanup", cron: "0 3 * * *", job: cleanup, payload: {} }),
+];
+// Cloudflare: export default { scheduled: () => runSchedules(jobs, schedules) }
+// VPS: crontab every minute running a script that calls runSchedules.
+```
+
+`createMemoryDeadLetterStore()` collects `onDeadLetter` results for an
+operator surface (`list({ tenantId })`, capped, memory-only); durable
+dead-letter storage stays with your transport DLQ or your own callback.
+
 ## Plugin mounting (optional)
 
 ```typescript

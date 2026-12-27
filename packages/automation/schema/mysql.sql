@@ -12,6 +12,8 @@ CREATE TABLE `automation_rules` (
   `to_state` varchar(64) NULL,
   `conditions` json NULL,
   `match_all` boolean NULL,
+  `condition_groups` json NULL,
+  `condition_groups_match_all` boolean NULL,
   `actions` json NOT NULL,
   `tenant_id` varchar(64) NULL
 );

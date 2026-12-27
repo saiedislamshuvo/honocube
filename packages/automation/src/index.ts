@@ -19,11 +19,21 @@ export type {
   AutomationRunStore,
 } from "./plugin.js";
 
+export {
+  createAutomationActionJob,
+  automationActionJobDefinition,
+  AUTOMATION_ACTION_JOB_NAME,
+} from "./jobs.js";
+export type { AutomationActionJobOptions } from "./jobs.js";
+export { automationConditionsPass } from "./engine.js";
+
 export type {
   OutboundUrlOptions,
   AutomationTriggerEvent,
   AutomationActionType,
   AutomationCondition,
+  AutomationConditionGroup,
+  AutomationDelayedActionPayload,
   AutomationActionConfig,
   AutomationRule,
   AutomationActionResult,

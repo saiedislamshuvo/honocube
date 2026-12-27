@@ -36,6 +36,8 @@ export function declareAutomationRuleTable(
     toState: varchar("to_state", { length: 64 }),
     conditions: json("conditions"),
     matchAll: boolean("match_all"),
+    conditionGroups: json("condition_groups"),
+    conditionGroupsMatchAll: boolean("condition_groups_match_all"),
     actions: json("actions").notNull(),
     tenantId: varchar("tenant_id", { length: 64 }),
   }, (table) => [

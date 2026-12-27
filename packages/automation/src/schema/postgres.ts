@@ -34,6 +34,8 @@ export function declareAutomationRuleTable(
     toState: text("to_state"),
     conditions: jsonb("conditions"),
     matchAll: boolean("match_all"),
+    conditionGroups: jsonb("condition_groups"),
+    conditionGroupsMatchAll: boolean("condition_groups_match_all"),
     actions: jsonb("actions").notNull(),
     tenantId: text("tenant_id"),
   }, (table) => [

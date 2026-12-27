@@ -30,6 +30,12 @@ export interface AuditLogStore {
     scope: PluginTenantScope
   ): AuditEntry[] | Promise<AuditEntry[]>;
   clear(scope: PluginTenantScope): void | Promise<void>;
+  /**
+   * Retention: delete entries in scope with timestamp strictly
+   * before `cutoffIso`; returns how many were deleted. Optional
+   * for custom stores — retention refuses honestly without it.
+   */
+  deleteOlderThan?(scope: PluginTenantScope, cutoffIso: string): number | Promise<number>;
 }
 
 /**
@@ -100,5 +106,16 @@ export function createMemoryAuditLogStore(options: {
     }
   };
 
-  return tagMemoryStore({ record, getEntries, getEntry, getRecordTrail, clear }, "audit.store");
+  const deleteOlderThan = (scope: PluginTenantScope, cutoffIso: string): number => {
+    let deleted = 0;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (tenantScopeMatches(scope, entries[i]!.tenantId) && entries[i]!.timestamp < cutoffIso) {
+        entries.splice(i, 1);
+        deleted++;
+      }
+    }
+    return deleted;
+  };
+
+  return tagMemoryStore({ record, getEntries, getEntry, getRecordTrail, clear, deleteOlderThan }, "audit.store");
 }

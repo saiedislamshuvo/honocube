@@ -27,6 +27,8 @@ export function declareAutomationRuleTable(
     toState: text("to_state"),
     conditions: text("conditions"), // JSON
     matchAll: integer("match_all", { mode: "boolean" }),
+    conditionGroups: text("condition_groups"), // JSON
+    conditionGroupsMatchAll: integer("condition_groups_match_all", { mode: "boolean" }),
     actions: text("actions").notNull(), // JSON
     tenantId: text("tenant_id"),
   }, (table) => [
