@@ -9,7 +9,6 @@ export * from "./tenancy-write.js";
 export * from "./errors.js";
 export * from "./realtime.js";
 export * from "./ports.js";
-export * from "./storage.js";
 export * from "./table-adapter.js";
 export * from "./outbox.js";
 export * from "./audit.js";
