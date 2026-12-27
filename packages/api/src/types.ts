@@ -506,7 +506,7 @@ export interface IdempotencyConfig {
    * fails fast under a declared workers/node-multi runtime. For a
    * shared deployment pass the shipped SQLite/D1 store —
    * `createSqliteIdempotencyStorage(adapter)` over the
-   * `honocube_idempotency` table (`declareSqliteIdempotencyTable`) —
+   * `idempotency_keys` table (`declareSqliteIdempotencyTable`) —
    * or implement `claim/complete/release` over your own database;
    * reference SQL is in the README "Idempotency storage" section.
    */
@@ -533,7 +533,7 @@ export interface IdempotencyConfig {
  */
 export interface AtomicityConfig {
   /**
-   * Declare that the `honocube_write_guard` table exists (see the
+   * Declare that the `write_guards` table exists (see the
    * schema factories / README DDL) so CAS writes may run on batch
    * drivers without interactive transactions (D1, neon-http). A guard
    * statement aborts the whole batch on a CAS mismatch. `true` uses the
@@ -546,11 +546,13 @@ export interface AtomicityConfig {
         /**
          * Guard table object (typed path; enables `columns` mapping
          * for renamed columns) or plain table name assuming canonical
-         * `(id, ok)` columns. Default "honocube_write_guard".
+         * `(id, ok)` columns. Default "write_guards".
          */
         table?: string | Record<string, any>;
         /** Canonical field -> JS property name on `table`. */
         columns?: ColumnMapping<WriteGuardField>;
+        /** Optional prefix for the default/string guard table name. */
+        tablePrefix?: string;
       };
   /**
    * Throw instead of warn+defer when an outbox sink cannot enlist its
@@ -558,7 +560,7 @@ export interface AtomicityConfig {
    * is deferred to after-commit so a failed batch persists no orphan.
    */
   strictOutboxEnlistment?: boolean;
-  /** Naming counter table name. Default "honocube_naming_counter". */
+  /** Naming counter table name. Default "naming_counters". */
   namingCounterTable?: string;
 }
 
@@ -967,11 +969,11 @@ export interface NamingSeriesConfig<AppContext = any, _TRecord = any> {
   /**
    * Optional custom sequence provider or counter store.
    * If omitted, Honocube allocates from the atomic counter table
-   * (`honocube_naming_counter`, see schema factories) — that table must
+   * (`naming_counters`, see schema factories) — that table must
    * exist or allocation fails loudly. There is no silent fallback.
    */
   counter?: NamingSeriesCounter;
-  /** Counter table name override. Default "honocube_naming_counter". */
+  /** Counter table name override. Default "naming_counters". */
   counterTable?: string;
   /**
    * Explicit legacy opt-in: derive the next number by scanning existing
@@ -1508,6 +1510,16 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
    * routes and fans mutation events out to their sinks. (RFC 0003 Phase 3.)
    */
   plugins?: Plugin[];
+  /**
+   * Optional prefix for Honocube-owned system tables (kernel defaults
+   * such as `naming_counters` / `write_guards`). Default: NO prefix —
+   * no brand is forced into the developer's database. Set e.g.
+   * `"app_"` to group system tables; pass the same prefix to plugin
+   * `declare*Table({ tablePrefix })` factories and stores so package
+   * tables match. Explicit table names/objects are never renamed
+   * unless a prefix is also given there.
+   */
+  tablePrefix?: string;
 }
 
 

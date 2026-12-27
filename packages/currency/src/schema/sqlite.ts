@@ -17,8 +17,16 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareCurrencyTable(name = "currencies") {
+export function declareCurrencyTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("currencies", nameOrOptions, options);
   return sqliteTable(name, {
     code: text("code").primaryKey(),
     name: text("name").notNull(),
@@ -35,7 +43,11 @@ export function declareCurrencyTable(name = "currencies") {
   ]);
 }
 
-export function declareExchangeRateTable(name = "exchange_rates") {
+export function declareExchangeRateTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("exchange_rates", nameOrOptions, options);
   return sqliteTable(name, {
     from: text("from_code").notNull(),
     to: text("to_code").notNull(),

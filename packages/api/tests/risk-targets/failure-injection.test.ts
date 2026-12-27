@@ -47,7 +47,7 @@ describe("write-guard failure injection", () => {
   it("guard declared but table missing: loud 500, no rows written, no outbox", async () => {
     const { adapter, client } = await createTestDb();
     // The fixture creates the guard table; drop it to inject the failure.
-    await client.execute("DROP TABLE honocube_write_guard");
+    await client.execute("DROP TABLE write_guards");
     const [a, b] = await seedTwo(adapter);
     const outbox: any[] = [];
     const app = createApp({
@@ -118,7 +118,7 @@ describe("CAS races", () => {
     const { adapter, client } = await createTestDb();
     const [a, b] = await seedTwo(adapter);
     await client.execute(
-      "CREATE TABLE IF NOT EXISTS honocube_write_guard (id TEXT PRIMARY KEY, ok INTEGER NOT NULL CHECK (ok = 1))");
+      "CREATE TABLE IF NOT EXISTS write_guards (id TEXT PRIMARY KEY, ok INTEGER NOT NULL CHECK (ok = 1))");
     const app = createApp({
       adapter: batchDriverLike(adapter),
       atomicity: { writeGuard: true },
@@ -144,7 +144,7 @@ describe("CAS races", () => {
     expect(await titleOf(adapter, a.id)).toBe("one");
     expect(await titleOf(adapter, b.id)).toBe("two");
     // Guard row cleaned up / rolled back with the batch.
-    const guard = await client.execute("SELECT count(*) AS n FROM honocube_write_guard");
+    const guard = await client.execute("SELECT count(*) AS n FROM write_guards");
     expect(Number((guard.rows[0] as any).n)).toBe(0);
   });
 });

@@ -1,4 +1,5 @@
 import { ApiError, errorChainMatches } from "../utils/errors.js";
+import { applyTablePrefix } from "@honocube/contracts";
 import { buildLikeCondition } from "../data/search/engine.js";
 import {
   allocateNamingCounterValue,
@@ -9,7 +10,7 @@ import {
  * Naming-series generation for documents (ERP style numbering), P0.2/H6.
  *
  * Allocation truth: the next number comes from ONE atomic counter
- * statement keyed by (tenant, series) in `honocube_naming_counter`
+ * statement keyed by (tenant, series) in `naming_counters`
  * (INSERT ... ON CONFLICT DO UPDATE ... RETURNING on SQLite/D1/
  * PostgreSQL; INSERT ... ON DUPLICATE KEY UPDATE value =
  * LAST_INSERT_ID(value + 1) on MySQL). Concurrent creates can never
@@ -233,11 +234,13 @@ export async function generateSeriesNumber(
   } else if (legacyScan) {
     nextNum = await allocateLegacyScan(config, field, prefix, suffix, tenancy, tx, localSeriesTracker);
   } else {
-    const table = assertIdentifier(
+    const explicitTable =
       config.namingSeries.counterTable ??
       globalConfig?.namingSeries?.counterTable ??
-      globalConfig?.atomicity?.namingCounterTable ??
-      "honocube_naming_counter"
+      globalConfig?.atomicity?.namingCounterTable;
+    const table = assertIdentifier(
+      explicitTable ??
+        applyTablePrefix(globalConfig?.tablePrefix, "naming_counters")
     );
     // The local tracker is deliberately NOT consulted: local
     // increments would collide with concurrent allocations from the

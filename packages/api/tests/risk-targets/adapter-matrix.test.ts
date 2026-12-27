@@ -181,19 +181,19 @@ describe("execute / rawStatement seams", () => {
       .toThrow(/Invalid table name/);
     expect(() => adapter.guardCleanupStatement!("bad name", "tok"))
       .toThrow(/Invalid table name/);
-    expect(adapter.guardStatement!("honocube_write_guard", "tok", [])).toBeTruthy();
-    expect(adapter.guardCleanupStatement!("honocube_write_guard", "tok")).toBeTruthy();
+    expect(adapter.guardStatement!("write_guards", "tok", [])).toBeTruthy();
+    expect(adapter.guardCleanupStatement!("write_guards", "tok")).toBeTruthy();
   });
 
   it("guard with checks composes exists() predicates; table without id refuses", () => {
     const adapter = createDrizzleAdapter(
       { run: (q: any) => q }, { dialect: "sqlite", driver: "d1" });
-    const stmt = adapter.guardStatement!("honocube_write_guard", "tok", [
+    const stmt = adapter.guardStatement!("write_guards", "tok", [
       { table: items, id: 1 },
       { table: items, id: 2, predicate: undefined },
     ]);
     expect(stmt).toBeTruthy();
-    expect(() => adapter.guardStatement!("honocube_write_guard", "tok", [
+    expect(() => adapter.guardStatement!("write_guards", "tok", [
       { table: noId, id: 1 },
     ])).toThrow(/must have an 'id' column/);
     expect(() => adapter.updateStmt(noId, 1, { title: "x" }))
@@ -203,14 +203,14 @@ describe("execute / rawStatement seams", () => {
 
   it("raw statement with no run/execute/all seam is loud", () => {
     const adapter = createDrizzleAdapter({}, { dialect: "sqlite", driver: "libsql" });
-    expect(() => adapter.guardCleanupStatement!("honocube_write_guard", "tok"))
+    expect(() => adapter.guardCleanupStatement!("write_guards", "tok"))
       .toThrow(/does not support raw statements/);
     const viaAll = createDrizzleAdapter(
       { all: (q: any) => q }, { dialect: "sqlite", driver: "better-sqlite3" });
-    expect(viaAll.guardCleanupStatement!("honocube_write_guard", "tok")).toBeTruthy();
+    expect(viaAll.guardCleanupStatement!("write_guards", "tok")).toBeTruthy();
     const viaExecute = createDrizzleAdapter(
       { execute: (q: any) => q }, { dialect: "postgresql", driver: "postgres-js" });
-    expect(viaExecute.guardCleanupStatement!("honocube_write_guard", "tok")).toBeTruthy();
+    expect(viaExecute.guardCleanupStatement!("write_guards", "tok")).toBeTruthy();
   });
 });
 

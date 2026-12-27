@@ -569,9 +569,6 @@ export function createWritePipeline(deps: any) {
   const guardTable = (): string | undefined => {
     const guard = guardConfig();
     if (!guard) return undefined;
-    if (typeof guard === "object" && typeof guard.table === "string") {
-      return guard.table;
-    }
     return guardShape().tableName;
   };
 
@@ -579,10 +576,13 @@ export function createWritePipeline(deps: any) {
   const guardShape = (adapter?: any): WriteGuardShape => {
     const guard = guardConfig();
     const dialect = adapter?.getDialect?.() ?? "sqlite";
-    return resolveWriteGuardShape(
-      dialect,
-      typeof guard === "object" ? guard : {}
-    );
+    return resolveWriteGuardShape(dialect, {
+      ...(typeof guard === "object" ? guard : {}),
+      tablePrefix:
+        (typeof guard === "object" ? guard.tablePrefix : undefined) ??
+        globalConfig?.tablePrefix ??
+        config.tablePrefix,
+    });
   };
 
   /**
@@ -608,7 +608,7 @@ export function createWritePipeline(deps: any) {
     throw new ApiError(500, "ATOMIC_BATCH_GUARD_REQUIRED",
       "This driver executes batches atomically but has no interactive " +
       "transactions, so a compare-and-swap write cannot be made atomic " +
-      "without the write-guard table. Create honocube_write_guard (see " +
+      "without the write-guard table. Create write_guards (see " +
       "schema factories / README) and set atomicity: { writeGuard: true }, " +
       "or use a driver with interactive transactions. Nothing was written.");
   };

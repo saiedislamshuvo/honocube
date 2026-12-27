@@ -38,7 +38,7 @@ serve({ fetch: api.fetch, port: 3000 });
 
 Honocube imposes no tables and ships no migration runner. Your
 first migration (`migrations/0001_init.sql`) creates `posts` plus
-`honocube_idempotency` (backing table for the shipped idempotency
+`idempotency_keys` (backing table for the shipped idempotency
 store); apply `migrations/*.sql` in order with a tiny
 `src/migrate.ts` tracked in `_migrations`, or your usual tool:
 

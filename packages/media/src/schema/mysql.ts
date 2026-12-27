@@ -21,8 +21,16 @@ import {
   datetime,
   index,
 } from "drizzle-orm/mysql-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareMediaAssetTable(name = "media_assets") {
+export function declareMediaAssetTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("media_assets", nameOrOptions, options);
   return mysqlTable(name, {
     id: varchar("id", { length: 64 }).primaryKey(),
     filename: text("filename").notNull(),

@@ -290,7 +290,7 @@ describe("naming series branches", () => {
   it("missing counter table fails with setup guidance, never a scan fallback", async () => {
     const tx = fakeTx({
       queryRaw: vi.fn(async () => {
-        throw new Error("Failed query", { cause: new Error("no such table: honocube_naming_counter") });
+        throw new Error("Failed query", { cause: new Error("no such table: naming_counters") });
       }),
     });
     await expect(generateSeriesNumber(

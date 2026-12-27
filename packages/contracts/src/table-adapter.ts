@@ -79,6 +79,53 @@ export function assertSqlIdentifier(name: string, kind = "table"): string {
   return name;
 }
 
+/**
+ * Optional prefix for Honocube-owned system/package tables. Default is
+ * NO prefix (`audit_logs`, `idempotency_keys`, …): the developer owns
+ * the database, so no brand is forced into it. A developer who wants
+ * system tables grouped (or must avoid a name collision) sets e.g.
+ * `tablePrefix: "app_"` and every `declare*Table` factory / store
+ * default applies it consistently. Developer-named tables passed
+ * explicitly are never renamed unless a prefix is also given, and a
+ * name that already carries the prefix is not double-prefixed.
+ */
+export interface TableNameOptions {
+  tablePrefix?: string;
+}
+
+/** Apply an optional table prefix to a plain table name. */
+export function applyTablePrefix(
+  tablePrefix: string | undefined,
+  name: string
+): string {
+  assertSqlIdentifier(name);
+  if (!tablePrefix) return name;
+  if (!SQL_IDENTIFIER.test(tablePrefix)) {
+    throw new Error(
+      `Invalid tablePrefix "${String(tablePrefix)}": expected a plain SQL identifier prefix such as "app_".`
+    );
+  }
+  return name.startsWith(tablePrefix) ? name : `${tablePrefix}${name}`;
+}
+
+/**
+ * Resolve a `declare*Table` factory argument: no argument (default
+ * name), a custom name, `{ tablePrefix }` (default name + prefix), or
+ * a custom name plus `{ tablePrefix }`.
+ */
+export function resolveTableName(
+  defaultName: string,
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+): string {
+  const name =
+    typeof nameOrOptions === "string" ? nameOrOptions : defaultName;
+  const prefix =
+    options?.tablePrefix ??
+    (typeof nameOrOptions === "object" ? nameOrOptions.tablePrefix : undefined);
+  return applyTablePrefix(prefix, name);
+}
+
 /** Minimal structural shape of a Drizzle column. */
 export interface TableColumnLike {
   name: string;

@@ -148,7 +148,7 @@ async function setupD1(): Promise<Harness> {
     "created_at TEXT, updated_at TEXT, deleted_at TEXT)"
   ).run();
   await d1.prepare(
-    "CREATE TABLE honocube_write_guard (id TEXT PRIMARY KEY, ok INTEGER NOT NULL CHECK (ok = 1))"
+    "CREATE TABLE write_guards (id TEXT PRIMARY KEY, ok INTEGER NOT NULL CHECK (ok = 1))"
   ).run();
   const db = drizzle(d1);
   const table = sqliteTable("items", {

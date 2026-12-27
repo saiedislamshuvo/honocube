@@ -98,7 +98,7 @@ describe("webhook pipeline primitives", () => {
 });
 
 describe("processOutboxQueue selection (P1 single delivery path)", () => {
-  const outboxTable = sqliteTable("webhook_outbox", {
+  const outboxTable = sqliteTable("webhook_outboxes", {
     id: text("id").primaryKey(),
     resource: text("resource").notNull(),
     recordId: text("record_id").notNull(),
@@ -126,7 +126,7 @@ describe("processOutboxQueue selection (P1 single delivery path)", () => {
     ];
     for (const [id, status, attempts, nextRetryAt] of rows) {
       await client.execute({
-        sql: `INSERT INTO webhook_outbox
+        sql: `INSERT INTO webhook_outboxes
           (id, resource, record_id, event, payload, tenant_id, status, attempts, next_retry_at, created_at)
           VALUES (?, 'orders', '7', 'create', '{}', 'acme', ?, ?, ?, ?)`,
         args: [id, status, attempts, nextRetryAt, now],
@@ -144,7 +144,7 @@ describe("processOutboxQueue selection (P1 single delivery path)", () => {
     expect(result.processed).toBe(2);
     expect(fetchFn).toHaveBeenCalledTimes(2);
     const statuses = await client.execute(
-      "SELECT id, status FROM webhook_outbox ORDER BY id"
+      "SELECT id, status FROM webhook_outboxes ORDER BY id"
     );
     expect(Object.fromEntries(statuses.rows.map((r: any) => [r.id, r.status]))).toEqual({
       "due-failed": "delivered",

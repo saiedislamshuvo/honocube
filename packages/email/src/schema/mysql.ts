@@ -20,8 +20,16 @@ import {
   json,
   index,
 } from "drizzle-orm/mysql-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareEmailTemplateTable(name = "email_templates") {
+export function declareEmailTemplateTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("email_templates", nameOrOptions, options);
   return mysqlTable(name, {
     id: varchar("id", { length: 64 }).primaryKey(),
     name: varchar("name", { length: 191 }).notNull(),

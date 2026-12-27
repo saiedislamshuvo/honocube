@@ -267,7 +267,7 @@ describe("dialect correctness", () => {
 
   it("error cause chain: wrapped messages match; seed is one atomic upsert", async () => {
     const wrapped = new Error("Failed query", {
-      cause: new Error("driver", { cause: new Error("UNIQUE constraint failed: honocube_naming_counter") }),
+      cause: new Error("driver", { cause: new Error("UNIQUE constraint failed: naming_counters") }),
     } as any);
     expect(errorChainMatches(wrapped, /unique/i)).toBe(true);
     // Seed no longer inserts-then-updates on conflict (table-ports
@@ -338,7 +338,7 @@ describe("live-harness regressions (pglite/D1)", () => {
     const prepared: any[] = [];
     const mockDb: any = {
       run: (_query: any) => ({
-        getQuery: () => ({ sql: "insert into honocube_write_guard (id, ok) select ?, 1", params: ["tok"] }),
+        getQuery: () => ({ sql: "insert into write_guards (id, ok) select ?, 1", params: ["tok"] }),
       }),
       $client: {
         prepare: (text: string) => {
@@ -349,11 +349,11 @@ describe("live-harness regressions (pglite/D1)", () => {
       },
     };
     const adapter: any = createDrizzleAdapter(mockDb, { dialect: "sqlite", driver: "d1" });
-    const stmt = adapter.guardStatement("honocube_write_guard", "tok", []);
+    const stmt = adapter.guardStatement("write_guards", "tok", []);
     const preparedQuery = stmt._prepare();
     expect(preparedQuery.getQuery().params).toEqual(["tok"]);
     expect(preparedQuery.stmt.bind("tok")).toEqual({
-      text: "insert into honocube_write_guard (id, ok) select ?, 1", args: ["tok"],
+      text: "insert into write_guards (id, ok) select ?, 1", args: ["tok"],
     });
     expect(prepared).toHaveLength(1);
   });

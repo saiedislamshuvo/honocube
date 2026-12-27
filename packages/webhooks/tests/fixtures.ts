@@ -15,7 +15,7 @@ export async function createTestDb() {
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL
   )`);
-  await client.execute(`CREATE TABLE webhook_outbox (
+  await client.execute(`CREATE TABLE webhook_outboxes (
     id TEXT PRIMARY KEY, resource TEXT NOT NULL, record_id TEXT NOT NULL,
     event TEXT NOT NULL, payload TEXT, headers TEXT, tenant_id TEXT,
     status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,

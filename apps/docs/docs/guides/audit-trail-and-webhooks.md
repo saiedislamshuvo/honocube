@@ -67,7 +67,7 @@ The audit runner logs persistence errors server-side without failing the main re
 
 Record selected resource mutations and attempt signed webhook deliveries with configurable retry metadata. Delivery is not guaranteed: configure persistent stores and a worker to process pending retries for a production deployment.
 
-Dispatch signed outbox events by registering `@honocube/webhooks` explicitly through `plugins`. Resource-level `outbox` selects what gets emitted; the package owns registry, delivery and retry storage. All three stores are required — there is no implicit in-memory default; copy the `webhook_outbox` / `webhook_deliveries` / `webhook_endpoints` gists from the [feature-tables guide](./feature-tables.md) into your migration.
+Dispatch signed outbox events by registering `@honocube/webhooks` explicitly through `plugins`. Resource-level `outbox` selects what gets emitted; the package owns registry, delivery and retry storage. All three stores are required — there is no implicit in-memory default; copy the `webhook_outboxes` / `webhook_deliveries` / `webhook_endpoints` gists from the [feature-tables guide](./feature-tables.md) into your migration.
 
 ```typescript
 import { createApp } from "@honocube/api";

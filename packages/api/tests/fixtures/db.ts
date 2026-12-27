@@ -159,13 +159,13 @@ export async function createTestDb() {
   // P0.2 atomicity tables (guard + naming counter), as a deployment
   // opting into those features would create them.
   await client.execute(`
-    CREATE TABLE IF NOT EXISTS honocube_write_guard (
+    CREATE TABLE IF NOT EXISTS write_guards (
       id TEXT PRIMARY KEY,
       ok INTEGER NOT NULL CHECK (ok = 1)
     );
   `);
   await client.execute(`
-    CREATE TABLE IF NOT EXISTS honocube_naming_counter (
+    CREATE TABLE IF NOT EXISTS naming_counters (
       tenant_id TEXT NOT NULL DEFAULT '',
       series TEXT NOT NULL,
       value INTEGER NOT NULL DEFAULT 0,

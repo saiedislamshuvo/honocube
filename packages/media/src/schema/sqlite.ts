@@ -7,8 +7,16 @@
  */
 
 import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareMediaAssetTable(name = "media_assets") {
+export function declareMediaAssetTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("media_assets", nameOrOptions, options);
   return sqliteTable(name, {
     id: text("id").primaryKey(),
     filename: text("filename").notNull(),

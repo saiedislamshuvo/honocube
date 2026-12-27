@@ -72,10 +72,26 @@ migrate them (`ALTER TABLE ... MODIFY col datetime(3)`) under a
 UTC session (`SET time_zone = '+00:00'`) so stored instants keep
 their meaning.
 
-Naming: kernel tables keep the `honocube_` prefix
-(`honocube_idempotency`, `honocube_naming_counter`,
-`honocube_write_guard`); plugin tables use plain feature names
-(`audit_logs`, `notifications`, …).
+Naming: every Honocube-owned table is plural and carries **no prefix
+by default** — no brand is forced into your database
+(`idempotency_keys`, `naming_counters`, `write_guards`,
+`audit_logs`, `notifications`, `webhook_outboxes`, `settings`, …;
+per-resource metadata tables stay `<resource>_metadatas`). If you want
+system tables grouped, set an optional prefix and apply it
+consistently: `tablePrefix: "app_"` on the app config (kernel
+defaults) and `declareAuditTable({ tablePrefix: "app_" })` /
+the same `tablePrefix` option on each plugin factory and store.
+Explicit table names/objects you pass are never renamed unless you
+also give a prefix there.
+
+> **Migration (clean break, no backward compatibility):** rename
+> `honocube_idempotency` → `idempotency_keys`,
+> `honocube_naming_counter` → `naming_counters`,
+> `honocube_write_guard` → `write_guards`, and
+> `webhook_outbox` → `webhook_outboxes` in your migrations
+> (indexes/constraints follow the new names), or pass your existing
+> table name/object explicitly to the factory/store — adapter mapping
+> keeps custom tables working without a rename.
 
 ## Kernel tables
 

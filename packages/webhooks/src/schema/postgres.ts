@@ -5,8 +5,16 @@
  */
 
 import { pgTable, text, integer, jsonb, timestamp, boolean, index } from "drizzle-orm/pg-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareOutboxTable(name = "webhook_outbox") {
+export function declareOutboxTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("webhook_outboxeses", nameOrOptions, options);
   return pgTable(name, {
     id: text("id").primaryKey(),
     resource: text("resource").notNull(),
@@ -27,7 +35,11 @@ export function declareOutboxTable(name = "webhook_outbox") {
   ]);
 }
 
-export function declareWebhookDeliveryTable(name = "webhook_deliveries") {
+export function declareWebhookDeliveryTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("webhook_deliveries", nameOrOptions, options);
   return pgTable(name, {
     id: text("id").primaryKey(),
     outboxId: text("outbox_id"),
@@ -48,7 +60,11 @@ export function declareWebhookDeliveryTable(name = "webhook_deliveries") {
   ]);
 }
 
-export function declareWebhookEndpointTable(name = "webhook_endpoints") {
+export function declareWebhookEndpointTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("webhook_endpoints", nameOrOptions, options);
   return pgTable(name, {
     id: text("id").primaryKey(),
     name: text("name"),

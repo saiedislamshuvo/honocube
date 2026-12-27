@@ -412,7 +412,7 @@ describe("webhook stores — mysql (SIMULATED, SQL-generation only)", () => {
       createdAt: "2026-12-24T10:00:00.000Z",
     });
     const outboxInsert = seen.filter((s) => s.sql.startsWith("insert")).at(-1)!;
-    expect(outboxInsert.sql).toContain("`webhook_outbox`");
+    expect(outboxInsert.sql).toContain("`webhook_outboxes`");
     expect(outboxInsert.params).toContain(JSON.stringify({ title: "hello" }));
     expect(outboxInsert.params).toContain("2026-12-24 10:00:00.000");
     void mysqlDelivery;

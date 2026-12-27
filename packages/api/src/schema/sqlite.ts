@@ -4,18 +4,18 @@
  * The kernel owns no schema by default; these tables exist only when a
  * deployment opts into the features that need them:
  *
- * - `honocube_write_guard` — required for CAS-bearing writes on batch
+ * - `write_guards` — required for CAS-bearing writes on batch
  *   drivers without interactive transactions (D1, neon-http) when
  *   `atomicity: { writeGuard: true }` is configured. One guard row is
  *   inserted (and removed) inside each guarded batch; `CHECK (ok = 1)`
  *   makes a CAS mismatch abort and roll back the whole batch.
- * - `honocube_naming_counter` — required by naming series (unless a
+ * - `naming_counters` — required by naming series (unless a
  *   custom counter port or the explicit legacy-scan opt-in is used).
  *   Keyed by (tenant_id, series); allocation is a single atomic
  *   INSERT ... ON CONFLICT/DUPLICATE KEY statement, so concurrent
  *   creates can never receive the same number. Gaps after a failed
  *   write are expected; duplicates/reuse are not.
- * - `honocube_idempotency` — backing table for the shipped
+ * - `idempotency_keys` — backing table for the shipped
  *   `createSqliteIdempotencyStorage` (the shared-store implementation
  *   of the contracts `IdempotencyStorage` claim port). Keyed by the
  *   actor/tenant-scoped idempotency key; claim is a single atomic
@@ -49,6 +49,10 @@ import {
   type NamingCounterAdapterOptions,
   type NamingCounterOptions,
 } from "./naming-counter.js";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -59,7 +63,11 @@ function assertTableIdentifier(name: string): string {
   return name;
 }
 
-export function declareSqliteWriteGuardTable(name = "honocube_write_guard") {
+export function declareSqliteWriteGuardTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("write_guards", nameOrOptions, options);
   assertTableIdentifier(name);
   return sqliteTable(name, {
     id: text("id").primaryKey(),
@@ -67,7 +75,11 @@ export function declareSqliteWriteGuardTable(name = "honocube_write_guard") {
   }, (t) => [check(writeGuardConstraintName(name), sql`${t.ok} = 1`)]);
 }
 
-export function declareSqliteNamingCounterTable(name = "honocube_naming_counter") {
+export function declareSqliteNamingCounterTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("naming_counters", nameOrOptions, options);
   assertTableIdentifier(name);
   return sqliteTable(name, {
     tenantId: text("tenant_id").notNull().default(""),
@@ -85,10 +97,11 @@ export function declareSqliteNamingCounterTable(name = "honocube_naming_counter"
  */
 export async function seedSqliteNamingCounter(
   executor: any,
-  seed: { tenantId?: string; series: string; value: number; table?: string }
+  seed: { tenantId?: string; series: string; value: number; table?: string; tablePrefix?: string }
 ): Promise<void> {
   await createSqlNamingCounter("sqlite", executor, {
     table: seed.table,
+    tablePrefix: seed.tablePrefix,
   }).seed(seed);
 }
 
@@ -103,7 +116,11 @@ export async function seedSqliteNamingCounter(
  * kernel owns no schema unless a deployment opts in. The expiry index
  * backs `cleanupExpired` and expired-row reclaim scans.
  */
-export function declareSqliteIdempotencyTable(name = "honocube_idempotency") {
+export function declareSqliteIdempotencyTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("idempotency_keys", nameOrOptions, options);
   assertTableIdentifier(name);
   return sqliteTable(name, {
     key: text("key").primaryKey(),

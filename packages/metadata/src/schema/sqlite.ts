@@ -10,8 +10,16 @@
  */
 
 import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareMetadataDefinitionTable(name = "metadata_definitions") {
+export function declareMetadataDefinitionTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("metadata_definitions", nameOrOptions, options);
   return sqliteTable(name, {
     id: text("id").primaryKey(),
     // '' = shared definition (or plain definition when tenancy is
@@ -50,7 +58,8 @@ export function declareMetadataDefinitionTable(name = "metadata_definitions") {
  * validated against the definitions at write time and are not core
  * reporting data.
  */
-export function declareMetadataTable(name: string) {
+export function declareMetadataTable(name: string, options?: TableNameOptions) {
+  name = resolveTableName(name, options);
   if (!name) {
     throw new Error(
       'declareMetadataTable: table name is required — name it after your resource, e.g. declareMetadataTable("purchase_order_metadatas").'
@@ -80,7 +89,11 @@ export type MetadataTable = ReturnType<typeof declareMetadataTable>;
  * shared object with the same name for that tenant only. `fields`
  * is the JSON field-definition array.
  */
-export function declareCustomObjectTable(name = "custom_objects") {
+export function declareCustomObjectTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("custom_objects", nameOrOptions, options);
   return sqliteTable(name, {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull().default(""),
@@ -101,7 +114,11 @@ export function declareCustomObjectTable(name = "custom_objects") {
  * tenant (`tenant_id ''` = plain record when tenancy is not
  * enabled); a shared object never means shared records.
  */
-export function declareCustomRecordTable(name = "custom_records") {
+export function declareCustomRecordTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("custom_records", nameOrOptions, options);
   return sqliteTable(name, {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull().default(""),
@@ -127,7 +144,11 @@ export type CustomRecordTable = ReturnType<typeof declareCustomRecordTable>;
  * text so the type round-trips (string "BDT", number, boolean, null,
  * object). The developer owns the migration.
  */
-export function declareSettingsTable(name = "settings") {
+export function declareSettingsTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("settings", nameOrOptions, options);
   return sqliteTable(name, {
     tenantId: text("tenant_id").notNull().default(""),
     key: text("key").notNull(),

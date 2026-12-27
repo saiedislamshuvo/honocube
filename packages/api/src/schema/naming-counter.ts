@@ -58,11 +58,13 @@ export interface NamingCounterOptions<TTable = any> {
   /**
    * Your table object (typed path; enables `columns` mapping), or a
    * plain table name assuming canonical column names.
-   * Default `honocube_naming_counter`.
+   * Default `naming_counters`.
    */
   table?: string | TTable;
   /** Canonical field -> JS property name on `table`, for renamed columns. */
   columns?: ColumnMapping<NamingCounterField>;
+  /** Optional prefix for the default/string table name. Default: none. */
+  tablePrefix?: string;
   /** Per-field value transformers for differing storage shapes. */
   transforms?: ColumnTransforms<NamingCounterField>;
 }
@@ -96,7 +98,7 @@ export function resolveNamingCounterShape(
     `${dialect} naming counter`,
     NAMING_COUNTER_FIELDS,
     CANONICAL_SQL_NAMES,
-    "honocube_naming_counter",
+    "naming_counters",
     options
   );
 }

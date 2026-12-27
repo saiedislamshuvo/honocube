@@ -2,12 +2,12 @@
  * Write-guard table shape (table-ports Phase 1): column mapping for
  * the CAS batch guard table, so an existing renamed guard table works
  * via `atomicity: { writeGuard: { table: myGuardTable, columns: {...} } }`
- * instead of only the canonical `honocube_write_guard (id, ok)`.
+ * instead of only the canonical `write_guards (id, ok)`.
  *
  * Constraint naming: factories derive the CHECK constraint name from
  * the table name (`<table>_ok`), so two guard tables in one database
  * cannot collide on a hardcoded constraint name. The default table
- * keeps the historical `honocube_write_guard_ok` name.
+ * keeps the historical `write_guards_ok` name.
  */
 import type {
   ColumnMapping,
@@ -38,11 +38,13 @@ export interface WriteGuardOptions {
   /**
    * Your guard table object (typed path; enables `columns` mapping),
    * or a plain table name assuming canonical `(id, ok)` columns.
-   * Default `honocube_write_guard`.
+   * Default `write_guards`.
    */
   table?: string | Record<string, any>;
   /** Canonical field -> JS property name on `table`, for renamed columns. */
   columns?: ColumnMapping<WriteGuardField>;
+  /** Optional prefix for the default/string table name. Default: none. */
+  tablePrefix?: string;
 }
 
 export function resolveWriteGuardShape(
@@ -54,7 +56,7 @@ export function resolveWriteGuardShape(
     "write guard",
     WRITE_GUARD_FIELDS,
     CANONICAL_SQL_NAMES,
-    "honocube_write_guard",
+    "write_guards",
     options as TableShapeOptions<WriteGuardField>
   );
   return {

@@ -6,8 +6,16 @@
  */
 
 import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareNotificationTable(name = "notifications") {
+export function declareNotificationTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("notifications", nameOrOptions, options);
   return sqliteTable(name, {
     id: text("id").primaryKey(),
     // Inbox owner — required; notifications are per-user.
@@ -28,7 +36,11 @@ export function declareNotificationTable(name = "notifications") {
   ]);
 }
 
-export function declareNotificationRuleTable(name = "notification_rules") {
+export function declareNotificationRuleTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("notification_rules", nameOrOptions, options);
   return sqliteTable(name, {
     id: text("id").primaryKey(),
     name: text("name").notNull(),

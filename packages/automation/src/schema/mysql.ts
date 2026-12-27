@@ -15,8 +15,16 @@ import {
   json,
   index,
 } from "drizzle-orm/mysql-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareAutomationRuleTable(name = "automation_rules") {
+export function declareAutomationRuleTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("automation_rules", nameOrOptions, options);
   return mysqlTable(name, {
     id: varchar("id", { length: 64 }).primaryKey(),
     name: varchar("name", { length: 191 }).notNull(),
@@ -36,7 +44,11 @@ export function declareAutomationRuleTable(name = "automation_rules") {
   ]);
 }
 
-export function declareAutomationRunTable(name = "automation_runs") {
+export function declareAutomationRunTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("automation_runs", nameOrOptions, options);
   return mysqlTable(name, {
     id: varchar("id", { length: 64 }).primaryKey(),
     ruleId: varchar("rule_id", { length: 64 }).notNull(),

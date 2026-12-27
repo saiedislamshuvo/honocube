@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
+  applyTablePrefix,
   assertSqlIdentifier,
   createColumnMapper,
+  resolveTableName,
 } from "../src/table-adapter.js";
 
 const table = {
@@ -110,8 +112,8 @@ describe("createColumnMapper", () => {
 
 describe("assertSqlIdentifier", () => {
   it("accepts plain identifiers and rejects everything else", () => {
-    expect(assertSqlIdentifier("honocube_idempotency")).toBe(
-      "honocube_idempotency"
+    expect(assertSqlIdentifier("idempotency_keys")).toBe(
+      "idempotency_keys"
     );
     for (const bad of ["", "1abc", "a-b", "a b", 'a"b', "a;b", "a.b"]) {
       expect(() => assertSqlIdentifier(bad)).toThrow(/Invalid table name/);
@@ -274,5 +276,26 @@ describe("createColumnMapper optional fields", () => {
         owner: "test store",
       })
     ).toThrow(/missing required column/);
+  });
+});
+
+describe("table naming / optional prefix", () => {
+  it("defaults to no prefix, plural plain names", () => {
+    expect(resolveTableName("idempotency_keys")).toBe("idempotency_keys");
+    expect(resolveTableName("audit_logs", {})).toBe("audit_logs");
+    expect(applyTablePrefix(undefined, "write_guards")).toBe("write_guards");
+    expect(applyTablePrefix("", "naming_counters")).toBe("naming_counters");
+  });
+
+  it("applies a developer prefix consistently, never double", () => {
+    expect(resolveTableName("audit_logs", { tablePrefix: "app_" })).toBe("app_audit_logs");
+    expect(resolveTableName("audit_logs", "my_logs", { tablePrefix: "app_" })).toBe("app_my_logs");
+    expect(resolveTableName("audit_logs", "app_audit_logs", { tablePrefix: "app_" })).toBe("app_audit_logs");
+    expect(resolveTableName("audit_logs", "my_logs")).toBe("my_logs");
+  });
+
+  it("rejects invalid prefixes and names loudly", () => {
+    expect(() => applyTablePrefix("app-; DROP", "audit_logs")).toThrow(/tablePrefix/);
+    expect(() => resolveTableName("audit logs")).toThrow(/Invalid table name/);
   });
 });

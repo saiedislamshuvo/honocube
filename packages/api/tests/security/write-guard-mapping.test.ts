@@ -21,8 +21,8 @@ import { setupDialect } from "../fixtures/dialect-harness.js";
  */
 describe("write guard constraint naming", () => {
   it("derives the constraint name from the table name", () => {
-    expect(writeGuardConstraintName("honocube_write_guard")).toBe(
-      "honocube_write_guard_ok"
+    expect(writeGuardConstraintName("write_guards")).toBe(
+      "write_guards_ok"
     );
     const renamed = deriveTableGist(
       "write-guard", "sqlite", "declareSqliteWriteGuardTable",
@@ -44,7 +44,7 @@ describe("write guard constraint naming", () => {
       "write-guard", "sqlite", "declareSqliteWriteGuardTable",
       declareSqliteWriteGuardTable()
     );
-    expect(dflt.sql).toContain('"honocube_write_guard_ok"');
+    expect(dflt.sql).toContain('"write_guards_ok"');
   });
 
   it("rejects non-identifier guard table names in factories", () => {

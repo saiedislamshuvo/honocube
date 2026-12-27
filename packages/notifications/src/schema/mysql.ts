@@ -16,8 +16,16 @@ import {
   json,
   index,
 } from "drizzle-orm/mysql-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareNotificationTable(name = "notifications") {
+export function declareNotificationTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("notifications", nameOrOptions, options);
   return mysqlTable(name, {
     id: varchar("id", { length: 64 }).primaryKey(),
     // Inbox owner — required; notifications are per-user.
@@ -39,7 +47,11 @@ export function declareNotificationTable(name = "notifications") {
   ]);
 }
 
-export function declareNotificationRuleTable(name = "notification_rules") {
+export function declareNotificationRuleTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("notification_rules", nameOrOptions, options);
   return mysqlTable(name, {
     id: varchar("id", { length: 64 }).primaryKey(),
     name: varchar("name", { length: 191 }).notNull(),

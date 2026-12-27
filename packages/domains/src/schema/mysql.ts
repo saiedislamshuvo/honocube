@@ -21,8 +21,16 @@ import {
   index,
   uniqueIndex,
 } from "drizzle-orm/mysql-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareTenantDomainTable(name = "tenant_domains") {
+export function declareTenantDomainTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("tenant_domains", nameOrOptions, options);
   return mysqlTable(name, {
     id: varchar("id", { length: 64 }).primaryKey(),
     domain: varchar("domain", { length: 255 }).notNull(), // normalized; unique below

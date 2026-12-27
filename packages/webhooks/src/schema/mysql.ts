@@ -10,8 +10,16 @@
  */
 
 import { mysqlTable, varchar, text, json, datetime, int, boolean, index } from "drizzle-orm/mysql-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareOutboxTable(name = "webhook_outbox") {
+export function declareOutboxTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("webhook_outboxeses", nameOrOptions, options);
   return mysqlTable(name, {
     id: varchar("id", { length: 64 }).primaryKey(),
     resource: varchar("resource", { length: 191 }).notNull(),
@@ -32,7 +40,11 @@ export function declareOutboxTable(name = "webhook_outbox") {
   ]);
 }
 
-export function declareWebhookDeliveryTable(name = "webhook_deliveries") {
+export function declareWebhookDeliveryTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("webhook_deliveries", nameOrOptions, options);
   return mysqlTable(name, {
     id: varchar("id", { length: 64 }).primaryKey(),
     outboxId: varchar("outbox_id", { length: 64 }),
@@ -53,7 +65,11 @@ export function declareWebhookDeliveryTable(name = "webhook_deliveries") {
   ]);
 }
 
-export function declareWebhookEndpointTable(name = "webhook_endpoints") {
+export function declareWebhookEndpointTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("webhook_endpoints", nameOrOptions, options);
   return mysqlTable(name, {
     id: varchar("id", { length: 64 }).primaryKey(),
     name: varchar("name", { length: 191 }),

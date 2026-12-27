@@ -9,8 +9,16 @@
  * `created_at`/`updated_at` are epoch milliseconds (64-bit here).
  */
 import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareEmailTemplateTable(name = "email_templates") {
+export function declareEmailTemplateTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("email_templates", nameOrOptions, options);
   return sqliteTable(name, {
     id: text("id").primaryKey(),
     name: text("name").notNull(),

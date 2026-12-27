@@ -32,11 +32,11 @@ const DDL = (table: string) => `
   CREATE INDEX ${table}_expires_at_idx ON ${table} (expires_at);
 `;
 
-async function setup(table = "honocube_idempotency") {
+async function setup(table = "idempotency_keys") {
   const { adapter, client, db } = await createTestDb();
   await client.executeMultiple(DDL(table));
   let clock = 1_700_000_000_000;
-  const options = table === "honocube_idempotency"
+  const options = table === "idempotency_keys"
     ? { now: () => clock }
     : { table, now: () => clock };
   return {
@@ -200,7 +200,7 @@ describe("sqlite idempotency storage (shipped shared store)", () => {
     ]);
     expect(getTableConfig(declared).indexes.map((i) => i.config.name))
       .toEqual(["my_idempotency_expires_at_idx"]);
-    expect(getTableName(declareSqliteIdempotencyTable())).toBe("honocube_idempotency");
+    expect(getTableName(declareSqliteIdempotencyTable())).toBe("idempotency_keys");
 
     for (const bad of ["bad-name", "x; DROP TABLE posts", "9abc", "a b", ""]) {
       expect(() => declareSqliteIdempotencyTable(bad)).toThrow(/Invalid table name/);
@@ -249,7 +249,7 @@ describe("sqlite idempotency storage (shipped shared store)", () => {
     "runtime %s with the shipped store: no implicit-memory failure, 2xx replay, non-2xx retry",
     async (runtime) => {
       const { adapter, client } = await createTestDb();
-      await client.executeMultiple(DDL("honocube_idempotency"));
+      await client.executeMultiple(DDL("idempotency_keys"));
       const storage = createSqliteIdempotencyStorage(adapter);
       expect(isMemoryStore(storage)).toBe(false);
 
