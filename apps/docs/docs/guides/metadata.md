@@ -268,6 +268,95 @@ dropped with the resource, and a value store can never read another
 resource's rows — the table is the resource scope. `record_id` is
 text so numeric and UUID record ids both work.
 
+## Custom objects (dynamic, opt-in)
+
+Runtime-defined objects — a name, a label, typed fields — plus
+records holding a JSON values object validated against those
+fields. This is for shapes end users define at runtime (a CRM
+workspace's custom objects); anything needing joins, reporting, or
+workflow state should be a real resource in code instead. Records
+are not core reporting data, same guardrail as metadata values.
+
+Explicit opt-in: pass both stores and the routes mount; omit them
+and `/metadata/objects*` is a plain 404 and no tables are needed.
+
+```ts
+import {
+  createDrizzleCustomObjectStore,
+  createDrizzleCustomRecordStore,
+} from "@honocube/metadata/drizzle";
+import {
+  declareCustomObjectTable,
+  declareCustomRecordTable,
+} from "@honocube/metadata/schema/postgres";
+
+createMetadataPlugin({
+  authorize, authorizeDefinitions, definitions, values,
+  customObjects: {
+    objects: createDrizzleCustomObjectStore({
+      db, table: declareCustomObjectTable(), // custom_objects
+    }),
+    records: createDrizzleCustomRecordStore({
+      db, table: declareCustomRecordTable(), // custom_records
+    }),
+    // seed: [{ id, name, label, fields }] — shared unless tenantId set.
+  },
+});
+```
+
+Tenancy follows definitions exactly. Single mode
+(`tenancy: { mode: "single" }`): objects are just objects behind
+the one `authorize` gate, no tenant concepts, a body/seed
+`tenantId` is rejected. With tenancy enabled: an object is shared
+(operator-managed, `?shared=1` + `authorizeDefinitions`) or one
+tenant's own (tenant-facing `authorize`), and a tenant's own
+object shadows the shared object with the same `name` for that
+tenant only — two workspaces can have different shapes for the
+same object name. Both gates default to deny. Records are always
+the writing tenant's own: a shared object never means shared
+records, another tenant's record is a 404, and an unresolved
+tenant is a 403.
+
+Fields reuse the six metadata types (`text`, `number`, `date`,
+`boolean`, `select`, `textarea`) and validators — required,
+select options, defaults, unknown keys rejected. There is no
+`relation` type yet. Object `name` is immutable (records address
+it by name); fields may evolve — old records read with defaults
+for added fields, writes validate against the current shape, and
+a patch prunes keys whose field was removed. Deleting an object
+is **blocked while records exist** (409 with the count; for a
+shared object, any tenant's records block the operator) — delete
+the records first; there is no cascade.
+
+| Route | What |
+|---|---|
+| `GET /metadata/objects` | Effective objects (`?shared=1`: shared set, operator) |
+| `POST /metadata/objects` | Create own object (`?shared=1`: shared, operator) |
+| `GET /metadata/objects/:name` | Effective object by name |
+| `PATCH /metadata/objects/:name` | Update the object you own |
+| `DELETE /metadata/objects/:name` | Delete (blocked while records exist) |
+| `GET /metadata/objects/:name/records` | List: `filter.<field>=`, `search=`, `sort=`, `order=`, `limit=`, `offset=` |
+| `POST /metadata/objects/:name/records` | Create record (`{ values }`, optional `id`) |
+| `GET /metadata/objects/:name/records/:id` | One record (defaults applied) |
+| `PUT` / `PATCH .../records/:id` | Replace / merge values (`null` removes) |
+| `DELETE .../records/:id` | Delete record |
+
+Query scope is deliberately phase-1: equality filter per field
+(coerced by field type, defaults included), case-insensitive text
+search over text/textarea/select values, sort by one field (or
+`id`/`createdAt`/`updatedAt`), offset pagination (`limit` 1–500).
+Unknown filter/sort fields and unknown query parameters fail loud
+(400) — never silently ignored. No joins, no group-by.
+
+Trusted server code can skip HTTP with
+`createCustomObjectService({ objects, records, tenancy })` — same
+scope contract as the metadata service (no scope in single mode,
+explicit scope in multi). Contracts (`CustomObjectDefinition`,
+`CustomRecord`, `validateCustomObjectDefinition`,
+`applyCustomRecordQuery`, `effectiveCustomObjects`) live in
+`@honocube/contracts` so a headless client can derive a collection
+config from an object definition; rendering stays app-side.
+
 ## Existing tables and column mapping
 
 Already have tables with different property names? Map canonical

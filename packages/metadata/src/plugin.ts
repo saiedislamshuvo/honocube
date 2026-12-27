@@ -23,6 +23,7 @@
 import type {
   Plugin,
   PluginContext,
+  CustomObjectDefinition,
   MetadataFieldDefinition,
   PluginAuthorizeContext,
   PluginTenancyOptions,
@@ -38,11 +39,27 @@ import {
   SYSTEM_TENANT_SCOPE,
   isPluginTenantConflictError,
   isMetadataValidationError,
+  isCustomObjectQueryError,
   MetadataValidationError,
   assertStoreChoice,
 } from "@honocube/contracts";
-import type { MetadataDefinitionStore, MetadataValueStore } from "./store.js";
-import { isMetadataDefinitionDuplicateError } from "./store.js";
+import type {
+  CustomObjectStore,
+  CustomRecordStore,
+  MetadataDefinitionStore,
+  MetadataValueStore,
+} from "./store.js";
+import {
+  isCustomObjectDuplicateError,
+  isCustomRecordDuplicateError,
+  isMetadataDefinitionDuplicateError,
+} from "./store.js";
+import {
+  createCustomObjectService,
+  isCustomObjectInUseError,
+  isCustomObjectNotFoundError,
+  type CustomObjectService,
+} from "./custom-objects.js";
 import {
   createMetadataService,
   isMetadataNotEnabledError,
@@ -75,6 +92,19 @@ export interface MetadataPluginOptions {
    */
   seed?: MetadataFieldDefinition[];
   /**
+   * Dynamic custom objects — explicit opt-in. Pass both stores to
+   * mount `/metadata/objects*` routes (object definitions + records);
+   * omit it and no object routes exist (404) and no tables are
+   * needed. `seed` objects register at boot like seed definitions:
+   * shared unless the object carries a `tenantId` (that tenant's
+   * own, trusted code only; single mode rejects it).
+   */
+  customObjects?: {
+    objects: CustomObjectStore;
+    records: CustomRecordStore;
+    seed?: CustomObjectDefinition[];
+  };
+  /**
    * Guards the tenant-facing routes: definition reads (the tenant's
    * effective shared + own set), validation, values, and — with
    * tenancy enabled — writes to the caller's OWN tenant definitions
@@ -94,16 +124,18 @@ export interface MetadataPluginOptions {
    */
   authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
   /**
-   * Guards SHARED definition writes only, and only when tenancy is
-   * enabled: `POST /metadata/definitions?shared=1`,
+   * Guards SHARED definition/object writes only, and only when
+   * tenancy is enabled: `POST /metadata/definitions?shared=1`,
    * `PUT/DELETE /metadata/definitions/:id` on a shared definition,
-   * and `GET /metadata/definitions?shared=1` (the shared set).
+   * `GET /metadata/definitions?shared=1` (the shared set), and the
+   * same shapes under `/metadata/objects` for shared custom
+   * objects (record routes are never operator-granted).
    * Operator-level and default-deny: when this hook is absent,
    * shared writes answer 403 no matter what `authorize` or `public`
    * say — a tenant admin cannot redefine fields for other tenants.
    * The operator needs no resolved tenant for shared writes and
    * need not also pass `authorize`; conversely the operator hook
-   * alone never grants own-tenant definition writes or values.
+   * alone never grants own-tenant definition/object writes, values, or records.
    * Passing it in single mode throws at construction (there is no
    * shared shape there — use `authorize`). Seed shared definitions
    * in code or use the service directly if they are never managed
@@ -156,6 +188,40 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
     values: options?.values,
     tenancy: options?.tenancy,
   });
+  // Custom objects: explicit opt-in only — absent stores, no
+  // service, no routes, no tables. Construction enforces both
+  // stores loudly when the option is present at all.
+  const customService: CustomObjectService | undefined = options.customObjects
+    ? createCustomObjectService({
+        objects: options.customObjects.objects,
+        records: options.customObjects.records,
+        tenancy: options?.tenancy,
+      })
+    : undefined;
+  const seedObjects = options.customObjects?.seed ?? [];
+  if (single) {
+    for (const object of seedObjects) {
+      if (object.tenantId) {
+        throw new Error(
+          `Seed custom object "${object.id}" carries tenantId ` +
+            `"${object.tenantId}", but tenancy is not enabled (single mode) — ` +
+            "objects are just objects there. Remove tenantId, or enable tenancy."
+        );
+      }
+    }
+  }
+  const seededObjects: Promise<void> = customService
+    ? Promise.all(
+        seedObjects.map((object) =>
+          options.customObjects!.objects.create(
+            single ? singleTenantScope(options.tenancy) : SYSTEM_TENANT_SCOPE,
+            object
+          )
+        )
+      ).then(() => undefined)
+    : Promise.resolve();
+  seededObjects.catch(() => {});
+
   // Seed: shared unless the definition carries a tenantId (that
   // tenant's own — trusted code only). Single mode has no tenants:
   // a seed tenantId is a developer error, loudly, at construction.
@@ -216,6 +282,20 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         state,
       });
     }
+    if (options.customObjects) {
+      assertStoreChoice({
+        concern: "metadata.customObjects",
+        store: options.customObjects.objects,
+        runtime,
+        state,
+      });
+      assertStoreChoice({
+        concern: "metadata.customRecords",
+        store: options.customObjects.records,
+        runtime,
+        state,
+      });
+    }
   };
   if (options.runtime !== undefined || options.state !== undefined) {
     assertStores(options.runtime, options.state);
@@ -238,6 +318,16 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
     /(^|\/)metadata\/definitions(\/|$)/.test(path);
   const isDefinitionsPath = (path: string): boolean =>
     /(^|\/)metadata\/definitions(\/|$)/.test(path);
+  // Object-definition writes (create/update/delete the object
+  // itself) split exactly like definition writes; record routes
+  // (one more path segment) are tenant-facing only.
+  const isObjectWrite = (method: string, path: string): boolean =>
+    ["POST", "PUT", "PATCH", "DELETE"].includes(method.toUpperCase()) &&
+    /(^|\/)metadata\/objects(\/[^/]+)?$/.test(path);
+  const isObjectsPath = (path: string): boolean =>
+    /(^|\/)metadata\/objects(\/[^/]+)?$/.test(path);
+  const isOperatorGuardedWrite = (method: string, path: string): boolean =>
+    isDefinitionWrite(method, path) || isObjectWrite(method, path);
   const wantsShared = (c: any): boolean => {
     const value = c?.req?.query?.("shared");
     return value === "1" || value === "true";
@@ -264,8 +354,13 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
       appContext: any,
       context: PluginAuthorizeContext
     ): Promise<boolean> => {
+      // Custom objects not opted in: the routes answer 404 (no
+      // tables, no data) regardless of the gates.
+      if (!customService && /(^|\/)metadata\/objects(\/|$)/.test(context.path)) {
+        return true;
+      }
       if (single) return tenantFacing(c, appContext, context);
-      if (isDefinitionWrite(context.method, context.path)) {
+      if (isOperatorGuardedWrite(context.method, context.path)) {
         if (wantsShared(c)) return operator(c, appContext, context);
         return (
           (await operator(c, appContext, context)) ||
@@ -274,7 +369,7 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
       }
       if (
         context.method.toUpperCase() === "GET" &&
-        isDefinitionsPath(context.path) &&
+        (isDefinitionsPath(context.path) || isObjectsPath(context.path)) &&
         wantsShared(c)
       ) {
         return (
@@ -298,7 +393,19 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
     if (isMetadataNotEnabledError(error)) {
       return c.json({ error: error.message, code: error.code }, 404);
     }
-    if (isPluginTenantConflictError(error) || isMetadataDefinitionDuplicateError(error)) {
+    if (isCustomObjectNotFoundError(error)) {
+      return c.json({ error: error.message, code: error.code }, 404);
+    }
+    if (isCustomObjectQueryError(error)) {
+      return c.json({ error: error.message, code: error.code }, 400);
+    }
+    if (
+      isPluginTenantConflictError(error) ||
+      isMetadataDefinitionDuplicateError(error) ||
+      isCustomObjectDuplicateError(error) ||
+      isCustomRecordDuplicateError(error) ||
+      isCustomObjectInUseError(error)
+    ) {
       return c.json({ error: error.message, code: error.code }, 409);
     }
     throw error;
@@ -308,7 +415,7 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
     name: "metadata",
     apiVersion: 1,
     capabilities: { routes: [{ prefix: "/metadata" }], validateWrite: true, writeSink: true },
-    permissions: ["metadata:manage", "metadata:definitions:manage"],
+    permissions: ["metadata:manage", "metadata:definitions:manage", "metadata:objects:manage"],
     authorization,
 
     async validateWrite(data, ctx) {
@@ -808,6 +915,492 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
           return errorResponse(c, error);
         }
       });
+
+      // Custom-object routes (explicit opt-in). Same tenancy shape
+      // as definitions: single mode plain objects behind the one
+      // authorize gate; multi mode reads serve the effective set
+      // (shared + own overlay; `?shared=1` the shared set to the
+      // operator), object-definition writes split by owner (shared
+      // -> operator hook, own -> resolved tenant + tenant-facing
+      // gate, another tenant's -> 404), and records are always
+      // tenant-facing and tenant-owned — a shared object never
+      // means shared records, and the operator hook alone never
+      // grants record access. Absent the opt-in, the whole
+      // /metadata/objects* namespace is a plain 404.
+      if (!customService) {
+        const notEnabled = (c: any) =>
+          c.json(
+            {
+              error:
+                "Custom objects are not enabled: pass customObjects: { objects, records } stores to createMetadataPlugin.",
+              code: "CUSTOM_OBJECTS_NOT_ENABLED",
+            },
+            404
+          );
+        api.all("/metadata/objects", notEnabled);
+        api.all("/metadata/objects/*", notEnabled);
+      } else {
+        const objects = customService;
+
+        // Owner-exact write target for PATCH/DELETE object, mirroring
+        // definitionWriteScope. Multi only; single writes plain.
+        const objectWriteScope = async (
+          c: any,
+          name: string,
+          bodyTenantId?: unknown
+        ): Promise<{ scope: any } | { response: Response }> => {
+          const raw = await options.customObjects!.objects.list(
+            SYSTEM_TENANT_SCOPE
+          );
+          const candidates = raw.filter((o) => o.name === name);
+          if (candidates.length === 0) {
+            return {
+              response: c.json(
+                { error: "Custom object not found", code: "CUSTOM_OBJECT_NOT_FOUND" },
+                404
+              ),
+            };
+          }
+          const sharedObject = candidates.find((o) => !o.tenantId);
+          if (wantsShared(c)) {
+            if (!sharedObject) {
+              return {
+                response: c.json(
+                  { error: "Custom object not found", code: "CUSTOM_OBJECT_NOT_FOUND" },
+                  404
+                ),
+              };
+            }
+            if (!(await isOperator(c))) {
+              return {
+                response: forbidden(c, "Unauthorized to manage shared custom objects."),
+              };
+            }
+            if (bodyTenantId) {
+              return {
+                response: tenantIdRejected(
+                  c,
+                  "A shared object carries no tenantId; seed a tenant's own object in code instead."
+                ),
+              };
+            }
+            return { scope: SYSTEM_TENANT_SCOPE };
+          }
+          // The caller's own object wins when a tenant is resolved;
+          // otherwise the shared object is the operator's target.
+          const tenant = requireTenant(c, options.tenancy);
+          const ownObject = tenant.ok
+            ? candidates.find((o) => o.tenantId === tenant.tenantId)
+            : undefined;
+          if (ownObject) {
+            if (!(await isTenantFacing(c))) {
+              return { response: forbidden(c, "Unauthorized to manage metadata.") };
+            }
+            if (bodyTenantId && tenant.ok && bodyTenantId !== tenant.tenantId) {
+              return {
+                response: forbidden(c, "An object cannot be moved to another tenant."),
+              };
+            }
+            return { scope: (tenant as any).scope };
+          }
+          if (sharedObject) {
+            if (!(await isOperator(c))) {
+              return {
+                response: forbidden(
+                  c,
+                  "Unauthorized to manage shared custom objects."
+                ),
+              };
+            }
+            if (bodyTenantId) {
+              return {
+                response: tenantIdRejected(
+                  c,
+                  "A shared object carries no tenantId; seed a tenant's own object in code instead."
+                ),
+              };
+            }
+            return { scope: SYSTEM_TENANT_SCOPE };
+          }
+          // Only another tenant's object exists: existence unconfirmed.
+          if (!tenant.ok) return { response: tenant.response };
+          return {
+            response: c.json(
+              { error: "Custom object not found", code: "CUSTOM_OBJECT_NOT_FOUND" },
+              404
+            ),
+          };
+        };
+
+        api.get("/metadata/objects", async (c: any) => {
+          await seededObjects;
+          if (single) {
+            const items = await objects.listObjects(singleScope);
+            return c.json({ data: items, total: items.length });
+          }
+          if (wantsShared(c)) {
+            if (!(await isOperator(c))) {
+              return forbidden(c, "Unauthorized to manage shared custom objects.");
+            }
+            const items = await objects.listObjects(SYSTEM_TENANT_SCOPE);
+            return c.json({ data: items, total: items.length });
+          }
+          const tenant = requireTenant(c, options.tenancy);
+          if (!tenant.ok) return tenant.response;
+          const items = await objects.listObjects(tenant.scope);
+          return c.json({ data: items, total: items.length });
+        });
+
+        api.post("/metadata/objects", async (c: any) => {
+          await seededObjects;
+          const body = (await c.req.json()) ?? {};
+          try {
+            if (single) {
+              if (body.tenantId !== undefined) {
+                return tenantIdRejected(
+                  c,
+                  "tenantId is not accepted when tenancy is not enabled (single mode)."
+                );
+              }
+              if (
+                body.id &&
+                (await options.customObjects!.objects.get(singleScope, body.id))
+              ) {
+                return c.json(
+                  { error: "Custom object id already exists", code: "TENANT_ID_CONFLICT" },
+                  409
+                );
+              }
+              const created = await objects.createObject(singleScope, body);
+              return c.json({ data: created }, 201);
+            }
+            if (wantsShared(c)) {
+              if (!(await isOperator(c))) {
+                return forbidden(c, "Unauthorized to manage shared custom objects.");
+              }
+              if (body.tenantId) {
+                return tenantIdRejected(
+                  c,
+                  "A shared object carries no tenantId; seed a tenant's own object in code instead."
+                );
+              }
+              if (
+                body.id &&
+                (await options.customObjects!.objects.get(SYSTEM_TENANT_SCOPE, body.id))
+              ) {
+                return c.json(
+                  { error: "Custom object id already exists", code: "TENANT_ID_CONFLICT" },
+                  409
+                );
+              }
+              const { tenantId: _sharedTenant, ...rest } = body;
+              const created = await objects.createObject(SYSTEM_TENANT_SCOPE, rest);
+              return c.json({ data: created }, 201);
+            }
+            const tenant = requireTenant(c, options.tenancy);
+            if (!tenant.ok) return tenant.response;
+            if (!(await isTenantFacing(c))) {
+              return forbidden(c, "Unauthorized to manage metadata.");
+            }
+            if (body.tenantId && body.tenantId !== tenant.tenantId) {
+              return forbidden(
+                c,
+                "An object can only be created for your own tenant; the tenant comes from request context, never the body."
+              );
+            }
+            if (
+              body.id &&
+              (await options.customObjects!.objects.get(SYSTEM_TENANT_SCOPE, body.id))
+            ) {
+              return c.json(
+                { error: "Custom object id already exists", code: "TENANT_ID_CONFLICT" },
+                409
+              );
+            }
+            const created = await objects.createObject(tenant.scope, body);
+            return c.json({ data: created }, 201);
+          } catch (error: any) {
+            return errorResponse(c, error);
+          }
+        });
+
+        api.get("/metadata/objects/:name", async (c: any) => {
+          await seededObjects;
+          const name = c.req.param("name");
+          if (single) {
+            const item = await objects.getObject(singleScope, name);
+            if (!item) {
+              return c.json(
+                { error: "Custom object not found", code: "CUSTOM_OBJECT_NOT_FOUND" },
+                404
+              );
+            }
+            return c.json({ data: item });
+          }
+          if (wantsShared(c)) {
+            if (!(await isOperator(c))) {
+              return forbidden(c, "Unauthorized to manage shared custom objects.");
+            }
+            const item = await objects.getObject(SYSTEM_TENANT_SCOPE, name);
+            if (!item) {
+              return c.json(
+                { error: "Custom object not found", code: "CUSTOM_OBJECT_NOT_FOUND" },
+                404
+              );
+            }
+            return c.json({ data: item });
+          }
+          const tenant = requireTenant(c, options.tenancy);
+          if (!tenant.ok) return tenant.response;
+          const item = await objects.getObject(tenant.scope, name);
+          if (!item) {
+            return c.json(
+              { error: "Custom object not found", code: "CUSTOM_OBJECT_NOT_FOUND" },
+              404
+            );
+          }
+          return c.json({ data: item });
+        });
+
+        const updateObjectRoute = async (c: any) => {
+          await seededObjects;
+          const body = (await c.req.json()) ?? {};
+          try {
+            if (single) {
+              if (body.tenantId !== undefined) {
+                return tenantIdRejected(
+                  c,
+                  "tenantId is not accepted when tenancy is not enabled (single mode)."
+                );
+              }
+              const updated = await objects.updateObject(
+                singleScope,
+                c.req.param("name"),
+                body
+              );
+              if (!updated) {
+                return c.json(
+                  { error: "Custom object not found", code: "CUSTOM_OBJECT_NOT_FOUND" },
+                  404
+                );
+              }
+              return c.json({ data: updated });
+            }
+            const target = await objectWriteScope(
+              c,
+              c.req.param("name"),
+              body.tenantId
+            );
+            if ("response" in target) return target.response;
+            const updated = await objects.updateObject(
+              target.scope,
+              c.req.param("name"),
+              body
+            );
+            if (!updated) {
+              return c.json(
+                { error: "Custom object not found", code: "CUSTOM_OBJECT_NOT_FOUND" },
+                404
+              );
+            }
+            return c.json({ data: updated });
+          } catch (error: any) {
+            return errorResponse(c, error);
+          }
+        };
+        api.patch("/metadata/objects/:name", updateObjectRoute);
+        api.put("/metadata/objects/:name", updateObjectRoute);
+
+        api.delete("/metadata/objects/:name", async (c: any) => {
+          await seededObjects;
+          try {
+            if (single) {
+              const removed = await objects.deleteObject(
+                singleScope,
+                c.req.param("name")
+              );
+              if (!removed) {
+                return c.json(
+                  { error: "Custom object not found", code: "CUSTOM_OBJECT_NOT_FOUND" },
+                  404
+                );
+              }
+              return c.json({ success: removed });
+            }
+            const target = await objectWriteScope(c, c.req.param("name"));
+            if ("response" in target) return target.response;
+            const removed = await objects.deleteObject(
+              target.scope,
+              c.req.param("name")
+            );
+            if (!removed) {
+              return c.json(
+                { error: "Custom object not found", code: "CUSTOM_OBJECT_NOT_FOUND" },
+                404
+              );
+            }
+            return c.json({ success: removed });
+          } catch (error: any) {
+            return errorResponse(c, error);
+          }
+        });
+
+        // Records. Query: ?filter.<field>=<value> (equality, coerced
+        // by field type), ?search=, ?sort=<field|id|createdAt|
+        // updatedAt>, ?order=asc|desc, ?limit=, ?offset=. Unknown
+        // parameters fail loud (400) — never silently ignored.
+        const parseRecordQuery = (c: any) => {
+          const raw =
+            typeof c.req.queries === "function"
+              ? c.req.queries()
+              : Object.fromEntries(
+                  new URL(c.req.url).searchParams.entries()
+                );
+          const query: Record<string, any> = { filter: {} };
+          for (const [key, value] of Object.entries(raw)) {
+            const singleValue = Array.isArray(value) ? value[0] : value;
+            if (key.startsWith("filter.")) {
+              query.filter[key.slice("filter.".length)] = singleValue;
+            } else if (["search", "sort", "order"].includes(key)) {
+              query[key] = singleValue;
+            } else if (key === "limit" || key === "offset") {
+              query[key] = Number(singleValue);
+            } else {
+              throw Object.assign(
+                new Error(
+                  `Unknown query parameter "${key}" for custom records. ` +
+                    "Supported: filter.<field>, search, sort, order, limit, offset."
+                ),
+                { code: "CUSTOM_OBJECT_QUERY", status: 400 }
+              );
+            }
+          }
+          if (Object.keys(query.filter).length === 0) delete query.filter;
+          return query;
+        };
+
+        api.get("/metadata/objects/:name/records", async (c: any) => {
+          await seededObjects;
+          const tenant = requireTenant(c, options.tenancy);
+          if (!tenant.ok) return tenant.response;
+          try {
+            const page = await objects.listRecords(
+              tenant.scope,
+              c.req.param("name"),
+              parseRecordQuery(c)
+            );
+            return c.json(page);
+          } catch (error: any) {
+            return errorResponse(c, error);
+          }
+        });
+
+        api.post("/metadata/objects/:name/records", async (c: any) => {
+          await seededObjects;
+          const tenant = requireTenant(c, options.tenancy);
+          if (!tenant.ok) return tenant.response;
+          const body = (await c.req.json()) ?? {};
+          try {
+            if (body.tenantId !== undefined && !single) {
+              if (body.tenantId !== tenant.tenantId) {
+                return forbidden(
+                  c,
+                  "A record can only be created for your own tenant; the tenant comes from request context, never the body."
+                );
+              }
+            }
+            if (single && body.tenantId !== undefined) {
+              return tenantIdRejected(
+                c,
+                "tenantId is not accepted when tenancy is not enabled (single mode)."
+              );
+            }
+            const values = body.values ?? body;
+            const created = await objects.createRecord(
+              tenant.scope,
+              c.req.param("name"),
+              values,
+              body.values ? body.id : undefined
+            );
+            return c.json({ data: created }, 201);
+          } catch (error: any) {
+            return errorResponse(c, error);
+          }
+        });
+
+        api.get("/metadata/objects/:name/records/:id", async (c: any) => {
+          await seededObjects;
+          const tenant = requireTenant(c, options.tenancy);
+          if (!tenant.ok) return tenant.response;
+          try {
+            const record = await objects.getRecord(
+              tenant.scope,
+              c.req.param("name"),
+              c.req.param("id")
+            );
+            if (!record) return c.json({ error: "Custom record not found" }, 404);
+            return c.json({ data: record });
+          } catch (error: any) {
+            return errorResponse(c, error);
+          }
+        });
+
+        const writeRecord = (mode: "replace" | "patch") => async (c: any) => {
+          await seededObjects;
+          const tenant = requireTenant(c, options.tenancy);
+          if (!tenant.ok) return tenant.response;
+          const body = (await c.req.json()) ?? {};
+          try {
+            if (single && body.tenantId !== undefined) {
+              return tenantIdRejected(
+                c,
+                "tenantId is not accepted when tenancy is not enabled (single mode)."
+              );
+            }
+            if (!single && body.tenantId !== undefined && body.tenantId !== tenant.tenantId) {
+              return forbidden(c, "A record cannot be moved to another tenant.");
+            }
+            const values = body.values ?? body;
+            const record =
+              mode === "replace"
+                ? await objects.replaceRecord(
+                    tenant.scope,
+                    c.req.param("name"),
+                    c.req.param("id"),
+                    values
+                  )
+                : await objects.patchRecord(
+                    tenant.scope,
+                    c.req.param("name"),
+                    c.req.param("id"),
+                    values
+                  );
+            if (!record) return c.json({ error: "Custom record not found" }, 404);
+            return c.json({ data: record });
+          } catch (error: any) {
+            return errorResponse(c, error);
+          }
+        };
+        api.put("/metadata/objects/:name/records/:id", writeRecord("replace"));
+        api.patch("/metadata/objects/:name/records/:id", writeRecord("patch"));
+
+        api.delete("/metadata/objects/:name/records/:id", async (c: any) => {
+          await seededObjects;
+          const tenant = requireTenant(c, options.tenancy);
+          if (!tenant.ok) return tenant.response;
+          try {
+            const removed = await objects.deleteRecord(
+              tenant.scope,
+              c.req.param("name"),
+              c.req.param("id")
+            );
+            if (!removed) return c.json({ error: "Custom record not found" }, 404);
+            return c.json({ success: removed });
+          } catch (error: any) {
+            return errorResponse(c, error);
+          }
+        });
+      }
 
       // Bulk values for list pages: GET /metadata/:resource?recordIds=1,2
       // (bounded; one request per page, never one per row).

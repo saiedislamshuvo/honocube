@@ -26,6 +26,8 @@
  */
 
 import type {
+  CustomObjectDefinition,
+  CustomRecord,
   MetadataFieldDefinition,
   MetadataRecord,
   MetadataValues,
@@ -104,7 +106,7 @@ export function assertNoDuplicateDefinition(
  */
 export function definitionVisibleTo(
   scope: PluginTenantScope,
-  definition: MetadataFieldDefinition
+  definition: Pick<MetadataFieldDefinition, "tenantId">
 ): boolean {
   const owner = definitionTenantId(definition);
   if (scope.mode === "system") return true;
@@ -122,7 +124,7 @@ export function definitionVisibleTo(
  */
 export function definitionWritableBy(
   scope: PluginTenantScope,
-  definition: MetadataFieldDefinition
+  definition: Pick<MetadataFieldDefinition, "tenantId">
 ): boolean {
   const owner = definitionTenantId(definition);
   if (scope.mode === "system" || scope.mode === "single") {
@@ -143,7 +145,7 @@ export function definitionWritableBy(
  */
 export function definitionStampForScope(
   scope: PluginTenantScope,
-  definition: MetadataFieldDefinition
+  definition: Pick<MetadataFieldDefinition, "id" | "tenantId">
 ): string | undefined {
   const declared = definitionTenantId(definition);
   if (scope.mode === "single") {
@@ -174,7 +176,7 @@ export function definitionStampForScope(
  * owner re-registering the same id overwrites (seed-at-boot).
  */
 export function assertDefinitionCreateAllowed(
-  existing: MetadataFieldDefinition | undefined,
+  existing: Pick<MetadataFieldDefinition, "tenantId"> | undefined,
   stamp: string | undefined
 ): void {
   if (existing && definitionTenantId(existing) !== stamp) {
@@ -416,5 +418,419 @@ export function createMemoryMetadataValueStore(resource: string): MetadataValueS
       },
     },
     `metadata.values.${resource}`
+  );
+}
+
+/**
+ * Custom objects (dynamic, runtime-defined) — the second half of
+ * this package, opt-in via explicit stores exactly like metadata
+ * values: a developer who never passes custom-object stores gets no
+ * tables and no routes.
+ *
+ * - {@link CustomObjectStore} — object definitions, one table
+ *   (default `custom_objects`). Same tenancy shape as definitions:
+ *   single mode objects are just objects; multi mode an object is
+ *   shared (no `tenantId`, operator-managed) or one tenant's own,
+ *   shadowing the shared object with the same `name` for that
+ *   tenant only. Visibility/writability/stamping reuse the
+ *   definition rules above verbatim.
+ * - {@link CustomRecordStore} — records for every object in one
+ *   generic table (default `custom_records`), one JSON values
+ *   object per record. Records belong to the writing tenant in
+ *   multi mode (a shared object never means shared records); the
+ *   system scope enumerates across tenants for operator
+ *   maintenance, single scope sees plain records only.
+ */
+
+/** Normalized owning tenant of an object/record; `undefined` = shared/plain. */
+export function customObjectTenantId(
+  item: Pick<CustomObjectDefinition, "tenantId">
+): string | undefined {
+  return item.tenantId ? item.tenantId : undefined;
+}
+
+/**
+ * An object already exists for (tenant, name) — the shared set and
+ * each tenant may each define the same `name` (the tenant's shadows
+ * the shared one), but never two within the same owner. Enforced by
+ * the unique index and by the memory store alike.
+ */
+export class CustomObjectDuplicateError extends Error {
+  readonly status = 409;
+  readonly code = "CUSTOM_OBJECT_DUPLICATE";
+  constructor(name: string, tenantId?: string) {
+    super(
+      `A custom object named "${name}" already exists` +
+        (tenantId ? ` for tenant "${tenantId}".` : " (shared objects).")
+    );
+    this.name = "CustomObjectDuplicateError";
+  }
+}
+
+export function isCustomObjectDuplicateError(
+  error: unknown
+): error is CustomObjectDuplicateError {
+  return (
+    error instanceof CustomObjectDuplicateError ||
+    (typeof error === "object" &&
+      error !== null &&
+      (error as { code?: unknown }).code === "CUSTOM_OBJECT_DUPLICATE")
+  );
+}
+
+/** Throws CustomObjectDuplicateError on a (tenant, name) clash. */
+export function assertNoDuplicateCustomObject(
+  existing: Iterable<CustomObjectDefinition>,
+  candidate: CustomObjectDefinition
+): void {
+  for (const object of existing) {
+    if (
+      object.id !== candidate.id &&
+      object.name === candidate.name &&
+      customObjectTenantId(object) === customObjectTenantId(candidate)
+    ) {
+      throw new CustomObjectDuplicateError(
+        candidate.name,
+        customObjectTenantId(candidate)
+      );
+    }
+  }
+}
+
+export interface CustomObjectStore {
+  /**
+   * Raw objects visible to `scope` (tenant: shared + own; system:
+   * every row; single: plain only). The service overlays shared +
+   * own into the effective set; the store never hides a shadowed
+   * shared row.
+   */
+  list(
+    scope: PluginTenantScope
+  ): CustomObjectDefinition[] | Promise<CustomObjectDefinition[]>;
+  /** One object visible to `scope`; another tenant's reads as absent. */
+  get(
+    scope: PluginTenantScope,
+    id: string
+  ): (CustomObjectDefinition | undefined) | Promise<CustomObjectDefinition | undefined>;
+  /**
+   * Register an object under `scope` (stamping as
+   * {@link definitionStampForScope}). Same id + same owner
+   * overwrites (seed semantics); id reuse across owners throws
+   * {@link PluginTenantConflictError}; a second object with the
+   * same (tenant, name) throws {@link CustomObjectDuplicateError}.
+   */
+  create(
+    scope: PluginTenantScope,
+    object: CustomObjectDefinition
+  ): CustomObjectDefinition | Promise<CustomObjectDefinition>;
+  /**
+   * Update an object `scope` may write (tenant: its own; operator:
+   * shared; single: plain); anything else reads as absent.
+   * `tenantId` and `name` are immutable.
+   */
+  update(
+    scope: PluginTenantScope,
+    id: string,
+    updates: Partial<CustomObjectDefinition>
+  ): (CustomObjectDefinition | undefined) | Promise<CustomObjectDefinition | undefined>;
+  /** Delete an object `scope` may write; otherwise `false`. */
+  delete(scope: PluginTenantScope, id: string): boolean | Promise<boolean>;
+  /** Clear objects `scope` owns (tenant: own; system: all; single: plain). */
+  clear(scope: PluginTenantScope): void | Promise<void>;
+}
+
+const cloneObject = (object: CustomObjectDefinition): CustomObjectDefinition => ({
+  ...object,
+  fields: object.fields.map((field) => ({
+    ...field,
+    options: field.options ? [...field.options] : undefined,
+  })),
+});
+
+export function createMemoryCustomObjectStore(
+  initialObjects: CustomObjectDefinition[] = []
+): CustomObjectStore {
+  const store = new Map<string, CustomObjectDefinition>();
+  for (const object of initialObjects) {
+    const item = cloneObject({ ...object, tenantId: customObjectTenantId(object) });
+    assertNoDuplicateCustomObject(store.values(), item);
+    store.set(item.id, item);
+  }
+
+  return tagMemoryStore(
+    {
+      list(scope) {
+        return Array.from(store.values())
+          .filter((o) => definitionVisibleTo(scope, o))
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map(cloneObject);
+      },
+      get(scope, id) {
+        const item = store.get(id);
+        return item && definitionVisibleTo(scope, item)
+          ? cloneObject(item)
+          : undefined;
+      },
+      create(scope, object) {
+        const stamp = definitionStampForScope(scope, object);
+        const now = Date.now();
+        const existing = object.id ? store.get(object.id) : undefined;
+        const item: CustomObjectDefinition = cloneObject({
+          ...object,
+          tenantId: stamp,
+          id:
+            object.id ||
+            `co_${now}_${Math.random().toString(36).substring(2, 7)}`,
+          createdAt: existing?.createdAt ?? object.createdAt ?? now,
+          updatedAt: now,
+        });
+        assertDefinitionCreateAllowed(existing, stamp);
+        assertNoDuplicateCustomObject(store.values(), item);
+        store.set(item.id, item);
+        return cloneObject(item);
+      },
+      update(scope, id, updates) {
+        const existing = store.get(id);
+        if (!existing || !definitionWritableBy(scope, existing)) return undefined;
+        if (
+          updates.tenantId !== undefined &&
+          customObjectTenantId(updates as CustomObjectDefinition) !==
+            customObjectTenantId(existing)
+        ) {
+          throw new PluginTenantConflictError(
+            "tenantId is immutable; an object cannot be moved to another tenant."
+          );
+        }
+        if (updates.name !== undefined && updates.name !== existing.name) {
+          throw new PluginTenantConflictError(
+            "name is immutable; an object cannot be renamed (records address it by name)."
+          );
+        }
+        const updated = cloneObject({
+          ...existing,
+          ...updates,
+          id,
+          name: existing.name,
+          tenantId: existing.tenantId,
+          createdAt: existing.createdAt,
+          updatedAt: Date.now(),
+        });
+        assertNoDuplicateCustomObject(store.values(), updated);
+        store.set(id, updated);
+        return cloneObject(updated);
+      },
+      delete(scope, id) {
+        const existing = store.get(id);
+        if (!existing || !definitionWritableBy(scope, existing)) return false;
+        return store.delete(id);
+      },
+      clear(scope) {
+        for (const [id, object] of store) {
+          const owned =
+            scope.mode === "system" ? true : definitionWritableBy(scope, object);
+          if (owned) store.delete(id);
+        }
+      },
+    },
+    "metadata.customObjects"
+  );
+}
+
+/**
+ * Records for every custom object. Validation against the object's
+ * fields and query semantics (filter/search/sort/pagination) are
+ * the service's job; the store scopes by tenant + object (the
+ * `(tenant_id, object_name)` index is the access path) and never
+ * returns another tenant's records to a tenant scope.
+ */
+export interface CustomRecordStore {
+  /** Records of one object visible to `scope`. */
+  list(
+    scope: PluginTenantScope,
+    objectName: string
+  ): CustomRecord[] | Promise<CustomRecord[]>;
+  /** One record visible to `scope`; another tenant's reads as absent. */
+  get(
+    scope: PluginTenantScope,
+    id: string
+  ): (CustomRecord | undefined) | Promise<CustomRecord | undefined>;
+  /**
+   * Insert a record under `scope`. A tenant scope stamps itself; a
+   * mismatched `tenantId` in the record is a conflict. Reusing an
+   * id owned by another tenant/object is a 409, never an overwrite.
+   */
+  create(
+    scope: PluginTenantScope,
+    record: CustomRecord
+  ): CustomRecord | Promise<CustomRecord>;
+  /**
+   * Replace a record's values (scope must own it; system scope is
+   * operator maintenance). `tenantId`/`objectName` are immutable.
+   */
+  update(
+    scope: PluginTenantScope,
+    id: string,
+    values: MetadataValues
+  ): (CustomRecord | undefined) | Promise<CustomRecord | undefined>;
+  /** Delete a record `scope` owns; otherwise `false`. */
+  delete(scope: PluginTenantScope, id: string): boolean | Promise<boolean>;
+  /**
+   * How many records of `objectName` exist for `scope` (tenant: its
+   * own; system: every tenant's — the operator delete guard;
+   * single: plain).
+   */
+  count(scope: PluginTenantScope, objectName: string): number | Promise<number>;
+  /** Clear records `scope` owns, optionally for one object. */
+  clear(scope: PluginTenantScope, objectName?: string): void | Promise<void>;
+}
+
+/** A record id already exists (same tenant/object, or a conflicting reuse). */
+export class CustomRecordDuplicateError extends Error {
+  readonly status = 409;
+  readonly code = "CUSTOM_RECORD_DUPLICATE";
+  constructor(id: string) {
+    super(`A custom record with id "${id}" already exists.`);
+    this.name = "CustomRecordDuplicateError";
+  }
+}
+
+export function isCustomRecordDuplicateError(
+  error: unknown
+): error is CustomRecordDuplicateError {
+  return (
+    error instanceof CustomRecordDuplicateError ||
+    (typeof error === "object" &&
+      error !== null &&
+      (error as { code?: unknown }).code === "CUSTOM_RECORD_DUPLICATE")
+  );
+}
+
+/**
+ * Can `scope` see/own this record? Records are stricter than
+ * definitions: there is no shared-record visibility for tenants —
+ * a tenant sees only its own, single sees plain, system sees all
+ * (operator maintenance).
+ */
+export function customRecordVisibleTo(
+  scope: PluginTenantScope,
+  record: Pick<CustomRecord, "tenantId">
+): boolean {
+  if (scope.mode === "system") return true;
+  if (scope.mode === "single") return !record.tenantId;
+  return record.tenantId === scope.tenantId;
+}
+
+/**
+ * The tenant stamp a record `create` under `scope` writes. Tenant
+ * scope stamps itself (mismatch = conflict); single rejects a
+ * `tenantId` loudly; system is trusted operator code and the
+ * record's stamp stands (absent = shared/plain record, visible to
+ * no tenant).
+ */
+export function customRecordStampForScope(
+  scope: PluginTenantScope,
+  record: Pick<CustomRecord, "id" | "tenantId">
+): string | undefined {
+  const declared = record.tenantId ? record.tenantId : undefined;
+  if (scope.mode === "single") {
+    if (declared !== undefined) {
+      throw new Error(
+        `Custom record "${record.id}" carries tenantId "${declared}", but ` +
+          "tenancy is not enabled (single mode) — records are just records " +
+          "there. Remove tenantId, or enable tenancy."
+      );
+    }
+    return undefined;
+  }
+  if (scope.mode === "multi") {
+    if (declared !== undefined && declared !== scope.tenantId) {
+      throw new PluginTenantConflictError(
+        "Record tenant does not match the caller's tenant scope."
+      );
+    }
+    return scope.tenantId;
+  }
+  return declared;
+}
+
+const cloneRecord = (record: CustomRecord): CustomRecord => ({
+  ...record,
+  values: { ...record.values },
+});
+
+export function createMemoryCustomRecordStore(
+  initialRecords: CustomRecord[] = []
+): CustomRecordStore {
+  const store = new Map<string, CustomRecord>();
+  for (const record of initialRecords) {
+    store.set(record.id, cloneRecord(record));
+  }
+
+  return tagMemoryStore(
+    {
+      list(scope, objectName) {
+        return Array.from(store.values())
+          .filter(
+            (r) => r.objectName === objectName && customRecordVisibleTo(scope, r)
+          )
+          .map(cloneRecord);
+      },
+      get(scope, id) {
+        const item = store.get(id);
+        return item && customRecordVisibleTo(scope, item)
+          ? cloneRecord(item)
+          : undefined;
+      },
+      create(scope, record) {
+        const stamp = customRecordStampForScope(scope, record);
+        const existing = store.get(record.id);
+        if (existing) {
+          if (
+            customObjectTenantId(existing) !== stamp ||
+            existing.objectName !== record.objectName
+          ) {
+            throw new PluginTenantConflictError(
+              "A custom record with this id already exists under another tenant or object."
+            );
+          }
+          throw new CustomRecordDuplicateError(record.id);
+        }
+        const item = cloneRecord({ ...record, tenantId: stamp });
+        store.set(item.id, item);
+        return cloneRecord(item);
+      },
+      update(scope, id, values) {
+        const existing = store.get(id);
+        if (!existing || !customRecordVisibleTo(scope, existing)) return undefined;
+        const updated = cloneRecord({
+          ...existing,
+          values: { ...values },
+          updatedAt: Date.now(),
+        });
+        store.set(id, updated);
+        return cloneRecord(updated);
+      },
+      delete(scope, id) {
+        const existing = store.get(id);
+        if (!existing || !customRecordVisibleTo(scope, existing)) return false;
+        return store.delete(id);
+      },
+      count(scope, objectName) {
+        return Array.from(store.values()).filter(
+          (r) => r.objectName === objectName && customRecordVisibleTo(scope, r)
+        ).length;
+      },
+      clear(scope, objectName) {
+        for (const [id, record] of store) {
+          if (
+            customRecordVisibleTo(scope, record) &&
+            (objectName === undefined || record.objectName === objectName)
+          ) {
+            store.delete(id);
+          }
+        }
+      },
+    },
+    "metadata.customRecords"
   );
 }

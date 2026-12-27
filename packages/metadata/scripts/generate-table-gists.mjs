@@ -23,14 +23,20 @@ import {
 import {
   declareMetadataDefinitionTable as SqliteDefinitions,
   declareMetadataTable as SqliteValues,
+  declareCustomObjectTable as SqliteObjects,
+  declareCustomRecordTable as SqliteRecords,
 } from "../dist/schema/sqlite.js";
 import {
   declareMetadataDefinitionTable as PostgresDefinitions,
   declareMetadataTable as PostgresValues,
+  declareCustomObjectTable as PostgresObjects,
+  declareCustomRecordTable as PostgresRecords,
 } from "../dist/schema/postgres.js";
 import {
   declareMetadataDefinitionTable as MysqlDefinitions,
   declareMetadataTable as MysqlValues,
+  declareCustomObjectTable as MysqlObjects,
+  declareCustomRecordTable as MysqlRecords,
 } from "../dist/schema/mysql.js";
 
 // The values gist uses the conventional example table name; the
@@ -48,14 +54,21 @@ const gists = [
   deriveTableGist("metadata", "sqlite", "declareMetadataTable", SqliteValues(EXAMPLE_VALUES_TABLE)),
   deriveTableGist("metadata", "postgresql", "declareMetadataTable", PostgresValues(EXAMPLE_VALUES_TABLE)),
   deriveTableGist("metadata", "mysql", "declareMetadataTable", MysqlValues(EXAMPLE_VALUES_TABLE)),
+  deriveTableGist("metadata", "sqlite", "declareCustomObjectTable", SqliteObjects()),
+  deriveTableGist("metadata", "postgresql", "declareCustomObjectTable", PostgresObjects()),
+  deriveTableGist("metadata", "mysql", "declareCustomObjectTable", MysqlObjects()),
+  deriveTableGist("metadata", "sqlite", "declareCustomRecordTable", SqliteRecords()),
+  deriveTableGist("metadata", "postgresql", "declareCustomRecordTable", PostgresRecords()),
+  deriveTableGist("metadata", "mysql", "declareCustomRecordTable", MysqlRecords()),
 ];
 
 const sqlFile = (dialect, label) =>
-  `-- Generated from @honocube/metadata/schema/${label} (declareMetadataDefinitionTable / declareMetadataTable)\n` +
+  `-- Generated from @honocube/metadata/schema/${label} (declareMetadataDefinitionTable / declareMetadataTable / declareCustomObjectTable / declareCustomRecordTable)\n` +
   `-- by scripts/generate-table-gists.mjs — do not edit by hand.\n` +
   `-- Copy into your migration; Honocube never creates these tables.\n` +
   `-- Rename purchase_order_metadatas after your resource (<resource>_metadatas),\n` +
-  `-- one values table per metadata-enabled resource.\n` +
+  `-- one values table per metadata-enabled resource. custom_objects /\n` +
+  `-- custom_records are only needed when custom objects are opted in.\n` +
   gists
     .filter((g) => g.dialect === dialect)
     .map((g) => g.sql)
