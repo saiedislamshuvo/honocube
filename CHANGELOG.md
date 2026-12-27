@@ -21,6 +21,23 @@ first-day reader lands: npm `latest` is `@honocube/api` 2.0.2, the
 rest of this train is not yet on npm, and trying `main` means
 cloning the monorepo and using the workspace packages.
 
+### Small fixes — metadata table name, currency SQLite rates, benchmark dialects
+
+- `declareMetadataTable` with a missing/empty name again throws the
+  guidance error (`table name is required — name it after your
+  resource, e.g. "purchase_order_metadatas"`) in all three dialects;
+  the optional-prefix resolution no longer masks it behind a generic
+  identifier error. Plural per-resource name, no default, unchanged.
+- Currency exchange rates on SQLite/D1 are exact decimal `text`, not
+  `real` (binary float), matching PostgreSQL `numeric(20, 10)` /
+  MySQL `decimal(20, 10)` and the `DecimalString` port boundary.
+  String-mode columns take the exact normalized decimal text; a
+  bring-your-own float column still takes a number. Clean break:
+  recreate `exchange_rates` from the current gist.
+- `packages/api/scripts/benchmark.mjs` accepts `--db
+  sqlite|postgres|mysql` (PostgreSQL via PGlite or `HONOCUBE_PG_URL`,
+  MySQL via `HONOCUBE_MYSQL_URL`; optional drivers, not dependencies).
+
 ### Frontend contract alignment (`@honocube/core`, `@honocube/app`)
 
 - **Workflow executes through the transition endpoint.** The frontend
