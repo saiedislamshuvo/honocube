@@ -32,11 +32,11 @@ import { assertSafeMediaUrl } from "./store.js";
 
 /** Canonical media-asset fields the adapter maps onto your table. */
 export type MediaAssetField =
-  | "id" | "filename" | "mimeType" | "size" | "url" | "path" | "checksum"
+  | "id" | "filename" | "mimeType" | "size" | "url" | "path" | "storageKey" | "isPrivate" | "checksum"
   | "recordId" | "collection" | "tenantId" | "createdAt" | "updatedAt";
 
 export const MEDIA_ASSET_FIELDS: readonly MediaAssetField[] = [
-  "id", "filename", "mimeType", "size", "url", "path", "checksum",
+  "id", "filename", "mimeType", "size", "url", "path", "storageKey", "isPrivate", "checksum",
   "recordId", "collection", "tenantId", "createdAt", "updatedAt",
 ];
 
@@ -57,6 +57,9 @@ export function createDrizzleMediaAssetStore<TDb = any, TTable = any>(
     fields: MEDIA_ASSET_FIELDS,
     columns: options.columns,
     transforms: options.transforms,
+    // Upload columns: legacy tables without them keep working for
+    // URL-registered assets; uploads need the columns (gist).
+    optionalFields: ["storageKey", "isPrivate"],
     owner: "media asset store",
   });
   const col = (field: MediaAssetField) => mapper.column(field) as any;
@@ -71,6 +74,8 @@ export function createDrizzleMediaAssetStore<TDb = any, TTable = any>(
       size: Number(asset.size),
       url: asset.url,
       path: asset.path ?? null,
+      storageKey: asset.storageKey ?? null,
+      isPrivate: asset.isPrivate ?? false,
       checksum: asset.checksum ?? null,
       recordId: asset.recordId == null ? null : String(asset.recordId),
       collection: asset.collection ?? null,
@@ -87,6 +92,8 @@ export function createDrizzleMediaAssetStore<TDb = any, TTable = any>(
       size: Number(r.size),
       url: r.url as string,
       path: (r.path as string | null) ?? undefined,
+      storageKey: (r.storageKey as string | null) ?? undefined,
+      isPrivate: Boolean(r.isPrivate),
       checksum: (r.checksum as string | null) ?? undefined,
       recordId: (r.recordId as string | null) ?? undefined,
       collection: (r.collection as string | null) ?? undefined,

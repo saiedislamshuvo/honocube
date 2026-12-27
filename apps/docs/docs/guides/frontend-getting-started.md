@@ -271,7 +271,7 @@ Screens are controlled (props in, callbacks out); each package's
 `create<Plugin>Client(apiClient)` wires those callbacks to the
 plugin's real routes — pass e.g. `onSaveRule={client.saveRule}`.
 Where the backend has no route (webhook delivery retry, automation
-log clearing, single notification mark-read, binary media upload),
+log clearing, single notification mark-read),
 there is deliberately no client function and no fake success state:
 the affordance renders only when the host supplies its own handler.
 Import is the exception that proves the rule: it mounts no routes of

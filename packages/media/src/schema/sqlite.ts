@@ -16,6 +16,8 @@ export function declareMediaAssetTable(name = "media_assets") {
     size: integer("size").notNull().default(0),
     url: text("url").notNull(),
     path: text("path"),
+    storageKey: text("storage_key"),
+    isPrivate: integer("is_private", { mode: "boolean" }).notNull().default(false),
     checksum: text("checksum"),
     recordId: text("record_id"),
     collection: text("collection"),

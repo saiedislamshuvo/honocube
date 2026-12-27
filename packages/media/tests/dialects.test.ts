@@ -171,7 +171,7 @@ describe("media adapter — mysql (SIMULATED, SQL-generation only)", () => {
       if (method === "all") {
         return { rows: [[
           "med-1", "movie.mp4", "video/mp4", 3_000_000_000,
-          asset.url, null, "abc123", "3", "products", "tenant-a",
+          asset.url, null, null, 0, "abc123", "3", "products", "tenant-a",
           asset.createdAt.replace("T", " ").replace("Z", ""), null,
         ]] };
       }

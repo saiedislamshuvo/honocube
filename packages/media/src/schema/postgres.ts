@@ -6,7 +6,7 @@
  * here yet — `collection`/`record_id` carry the link (Phase 3 scope).
  */
 
-import { pgTable, text, bigint, timestamp, index } from "drizzle-orm/pg-core";
+import { pgTable, text, bigint, boolean, timestamp, index } from "drizzle-orm/pg-core";
 
 export function declareMediaAssetTable(name = "media_assets") {
   return pgTable(name, {
@@ -17,6 +17,8 @@ export function declareMediaAssetTable(name = "media_assets") {
     size: bigint("size", { mode: "number" }).notNull().default(0),
     url: text("url").notNull(),
     path: text("path"),
+    storageKey: text("storage_key"),
+    isPrivate: boolean("is_private").notNull().default(false),
     checksum: text("checksum"),
     recordId: text("record_id"),
     collection: text("collection"),

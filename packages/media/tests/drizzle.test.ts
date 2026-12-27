@@ -11,7 +11,7 @@ describe("Drizzle media store (issue #353)", () => {
   it("persists asset metadata and generated ids across stores and plugin routes", async () => {
     const client = createClient({ url: ":memory:" });
     const db = drizzle(client);
-    await client.execute(`CREATE TABLE media_assets (id TEXT PRIMARY KEY, filename TEXT NOT NULL, mime_type TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, url TEXT NOT NULL, path TEXT, checksum TEXT, record_id TEXT, collection TEXT, tenant_id TEXT, created_at TEXT, updated_at TEXT)`);
+    await client.execute(`CREATE TABLE media_assets (id TEXT PRIMARY KEY, filename TEXT NOT NULL, mime_type TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, url TEXT NOT NULL, path TEXT, storage_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, checksum TEXT, record_id TEXT, collection TEXT, tenant_id TEXT, created_at TEXT, updated_at TEXT)`);
     const table = declareMediaAssetTable();
     const store = createDrizzleMediaAssetStore({ db, table });
     const app = createApp({ adapter: {} as any, getContext: () => ({ tenantId: "tenant-a" }), plugins: [createMediaPlugin({ public: true, store })] } as any);
@@ -33,7 +33,7 @@ describe("Drizzle media store (issue #353)", () => {
   it("honors legacy numeric record filters after serialization", async () => {
     const client = createClient({ url: ":memory:" });
     const db = drizzle(client);
-    await client.execute(`CREATE TABLE media_assets (id TEXT PRIMARY KEY, filename TEXT NOT NULL, mime_type TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, url TEXT NOT NULL, path TEXT, checksum TEXT, record_id TEXT, collection TEXT, tenant_id TEXT, created_at TEXT, updated_at TEXT)`);
+    await client.execute(`CREATE TABLE media_assets (id TEXT PRIMARY KEY, filename TEXT NOT NULL, mime_type TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, url TEXT NOT NULL, path TEXT, storage_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, checksum TEXT, record_id TEXT, collection TEXT, tenant_id TEXT, created_at TEXT, updated_at TEXT)`);
     const store = createDrizzleMediaAssetStore({ db, table: declareMediaAssetTable() });
     await store.create({ id: "a", filename: "a", mimeType: "text", size: 1, url: "/a", recordId: 50 });
     expect(await store.list(SYSTEM_TENANT_SCOPE, { recordId: 50 })).toHaveLength(1);
