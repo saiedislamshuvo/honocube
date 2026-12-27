@@ -10,7 +10,7 @@
  * default, and a store registered for a composed resource that did
  * not opt in with `metadata: true` fails assembly too — the resource
  * config is authoritative in both directions. Mounts `/metadata*`
- * routes (fail-closed authorization, tenant-scoped values) and
+ * routes (fail-closed authorization) and
  * validates + persists a `metadata` object in resource create/update
  * payloads through the kernel's `validateWrite`/`writeSink` seams:
  * create replaces the record's values, update merges supplied keys
@@ -31,8 +31,11 @@ import type {
 } from "@honocube/contracts";
 import {
   guardPluginApp,
+  pluginAuthorizeActionFor,
   requireTenant,
   scopeForEventTenant,
+  singleTenantScope,
+  SYSTEM_TENANT_SCOPE,
   isPluginTenantConflictError,
   isMetadataValidationError,
   MetadataValidationError,
@@ -61,38 +64,67 @@ export interface MetadataPluginOptions {
    * `metadata: true` must appear here or app assembly fails loudly.
    */
   values: Record<string, MetadataValueStore>;
-  /** Seed definitions at boot (registered into the store). */
+  /**
+   * Seed definitions at boot (registered into the store). With
+   * tenancy enabled a seed without `tenantId` is a shared
+   * definition; a seed with `tenantId` seeds that tenant's own
+   * definition (trusted code only — routes never accept a target
+   * tenant). In single mode a seed `tenantId` throws at
+   * construction: tenancy is not enabled, definitions are just
+   * definitions.
+   */
   seed?: MetadataFieldDefinition[];
   /**
-   * Guards the tenant-facing routes: definition reads and validation.
-   * Per-record values additionally require the composed record's own
-   * permission (detail to read, update to write/delete — the same
-   * permission as editing the record, fail-closed); this hook alone
-   * never grants value access to a composed resource. It does NOT
-   * grant definition writes —
-   * definitions are shared by every tenant, so redefining them is
-   * operator-level (see `authorizeDefinitions`). A tenant admin
-   * authorized here cannot redefine fields for other tenants.
+   * Guards the tenant-facing routes: definition reads (the tenant's
+   * effective shared + own set), validation, values, and — with
+   * tenancy enabled — writes to the caller's OWN tenant definitions
+   * (`POST /metadata/definitions`, `PUT/DELETE` on an own
+   * definition). A tenant admin authorized here manages only its
+   * own tenant's fields; it can never write the shared shape or
+   * another tenant's definitions. Per-record values additionally
+   * require the composed record's own permission (detail to read,
+   * update to write/delete — the same permission as editing the
+   * record, fail-closed); this hook alone never grants value access
+   * to a composed resource. Default-deny: absent this hook (and
+   * without `public: true`) tenant-facing routes answer 403. In
+   * single mode this is the only gate — definitions are just
+   * definitions, there is no shared/own split. Hooks are predicates:
+   * definition writes may evaluate a hook twice (route guard, then
+   * the handler's exact split check), so keep them side-effect free.
    */
   authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
   /**
-   * Guards definition writes only (`POST/PUT/DELETE
-   * /metadata/definitions*`): creating, updating, or deleting the
-   * shared shape every tenant validates against. Operator-only by
-   * design and default-deny: when this hook is absent, definition
-   * writes answer 403 no matter what `authorize` or `public` say.
-   * When present it is the only gate on those routes (no tenant
-   * need resolve — definitions carry no tenant), and it need not
-   * also pass `authorize`. Seed definitions in code or use the
-   * service directly if definitions are never managed over HTTP.
+   * Guards SHARED definition writes only, and only when tenancy is
+   * enabled: `POST /metadata/definitions?shared=1`,
+   * `PUT/DELETE /metadata/definitions/:id` on a shared definition,
+   * and `GET /metadata/definitions?shared=1` (the shared set).
+   * Operator-level and default-deny: when this hook is absent,
+   * shared writes answer 403 no matter what `authorize` or `public`
+   * say — a tenant admin cannot redefine fields for other tenants.
+   * The operator needs no resolved tenant for shared writes and
+   * need not also pass `authorize`; conversely the operator hook
+   * alone never grants own-tenant definition writes or values.
+   * Passing it in single mode throws at construction (there is no
+   * shared shape there — use `authorize`). Seed shared definitions
+   * in code or use the service directly if they are never managed
+   * over HTTP.
    */
   authorizeDefinitions?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
-  /** Value tenant isolation; default multi, `{mode:"single"}` opts out. Definitions are shared either way. */
+  /**
+   * Tenancy shape; default multi. `{ mode: "single" }` is the
+   * non-tenant deployment: no tenant resolution, no shared/own
+   * definition split, one `authorize` gate. Multi: definitions are
+   * shared + per-tenant overlay, values tenant-scoped, unresolved
+   * tenant answers 403 on tenant-facing routes.
+   */
   tenancy?: PluginTenancyOptions;
   /**
    * Explicitly serve the tenant-facing routes without
-   * authorization. Default: false (fail-closed). Never opens
-   * definition writes; those still need `authorizeDefinitions`.
+   * authorization. Default: false (fail-closed). With tenancy
+   * enabled this also opens own-tenant definition writes to any
+   * resolved tenant; it never opens shared definition writes
+   * (those still need `authorizeDefinitions`). In single mode it
+   * opens definition writes too — there is no split to protect.
    */
   public?: boolean;
   /** Declared deployment shape (P0.6); app-level runtime via PluginContext takes precedence. */
@@ -109,17 +141,37 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
       );
     }
   }
+  const single = options?.tenancy?.mode === "single";
+  if (single && options.authorizeDefinitions !== undefined) {
+    throw new Error(
+      "createMetadataPlugin: authorizeDefinitions only guards shared " +
+        "definitions when tenancy is enabled. In single mode definitions " +
+        "are just definitions — gate their writes with authorize (or " +
+        "public) and remove authorizeDefinitions."
+    );
+  }
   // Service construction enforces the explicit-store contract loudly.
   const service: MetadataService = createMetadataService({
     definitions: options?.definitions,
     values: options?.values,
+    tenancy: options?.tenancy,
   });
-  // Definitions are shared across tenants: seed needs no tenantId
-  // (a legacy tenantId on a seed definition is ignored).
-  const seed = (options.seed ?? []).map((def) => {
-    const { tenantId: _legacyTenant, ...rest } = def as any;
-    return rest;
-  });
+  // Seed: shared unless the definition carries a tenantId (that
+  // tenant's own — trusted code only). Single mode has no tenants:
+  // a seed tenantId is a developer error, loudly, at construction.
+  const seed = options.seed ?? [];
+  if (single) {
+    for (const def of seed) {
+      if (def.tenantId) {
+        throw new Error(
+          `Seed metadata definition "${def.id}" carries tenantId ` +
+            `"${def.tenantId}", but tenancy is not enabled (single mode) — ` +
+            "definitions are just definitions there. Remove tenantId, or " +
+            "enable tenancy."
+        );
+      }
+    }
+  }
   for (const def of seed) {
     if (!service.isEnabled(def.resource)) {
       throw new Error(
@@ -133,7 +185,12 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
   // of the same id); awaited before validation and routes so
   // first use sees them. Seeding failures surface on first use.
   const seeded: Promise<void> = Promise.all(
-    seed.map((def) => options.definitions.create(def))
+    seed.map((def) =>
+      options.definitions.create(
+        single ? singleTenantScope(options.tenancy) : SYSTEM_TENANT_SCOPE,
+        def
+      )
+    )
   ).then(() => undefined);
   seeded.catch(() => {});
   let seededSettled = false;
@@ -165,37 +222,74 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
   }
 
   // One guard surface (kernel + direct registration share it), two
-  // trust levels behind it: definition writes are operator-level
-  // and default-deny, everything else is tenant-facing. The split
-  // lives here, not in a comment telling developers to sniff paths
-  // in their own hook — the unsafe wiring (one tenant-admin hook
-  // covering shared definitions) is no longer the easy wiring.
+  // trust levels behind it when tenancy is enabled: shared
+  // definition writes are operator-level, own-tenant definition
+  // writes and everything else are tenant-facing. The guard cannot
+  // know a PUT/DELETE target's owner without a store read, so for
+  // definition writes it admits a caller passing either gate and
+  // the handler enforces the exact split (shared -> operator only,
+  // own -> that tenant + tenant-facing only, other tenant -> 404).
+  // Both gates default-deny, so admitting either at the guard never
+  // widens access: the handler re-checks the specific gate. In
+  // single mode there is no split — the tenant-facing gate is the
+  // only gate.
   const isDefinitionWrite = (method: string, path: string): boolean =>
     ["POST", "PUT", "PATCH", "DELETE"].includes(method.toUpperCase()) &&
     /(^|\/)metadata\/definitions(\/|$)/.test(path);
+  const isDefinitionsPath = (path: string): boolean =>
+    /(^|\/)metadata\/definitions(\/|$)/.test(path);
+  const wantsShared = (c: any): boolean => {
+    const value = c?.req?.query?.("shared");
+    return value === "1" || value === "true";
+  };
+  const tenantFacing = async (
+    c: any,
+    appContext: any,
+    context: PluginAuthorizeContext
+  ): Promise<boolean> =>
+    options.authorize
+      ? Boolean(await options.authorize(c, appContext, context))
+      : options.public === true;
+  const operator = async (
+    c: any,
+    appContext: any,
+    context: PluginAuthorizeContext
+  ): Promise<boolean> =>
+    options.authorizeDefinitions
+      ? Boolean(await options.authorizeDefinitions(c, appContext, context))
+      : false;
   const authorization = {
     authorize: async (
       c: any,
       appContext: any,
       context: PluginAuthorizeContext
     ): Promise<boolean> => {
+      if (single) return tenantFacing(c, appContext, context);
       if (isDefinitionWrite(context.method, context.path)) {
-        return options.authorizeDefinitions
-          ? Boolean(await options.authorizeDefinitions(c, appContext, context))
-          : false;
+        if (wantsShared(c)) return operator(c, appContext, context);
+        return (
+          (await operator(c, appContext, context)) ||
+          tenantFacing(c, appContext, context)
+        );
       }
-      if (options.authorize) {
-        return Boolean(await options.authorize(c, appContext, context));
+      if (
+        context.method.toUpperCase() === "GET" &&
+        isDefinitionsPath(context.path) &&
+        wantsShared(c)
+      ) {
+        return (
+          (await operator(c, appContext, context)) ||
+          tenantFacing(c, appContext, context)
+        );
       }
-      return options.public === true;
+      return tenantFacing(c, appContext, context);
     },
     // The composite above already folds `public` in for the
-    // tenant-facing routes (and never for definition writes), so
-    // the shared guard must not short-circuit on it.
+    // tenant-facing routes (and never for shared definition
+    // writes), so the shared guard must not short-circuit on it.
     public: false,
     message: "Unauthorized to manage metadata.",
   };
-
 
   const errorResponse = (c: any, error: any) => {
     if (isMetadataValidationError(error)) {
@@ -237,10 +331,10 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         "metadata" in payload &&
         payload.metadata !== undefined &&
         payload.metadata !== null;
-      // Definitions are shared (same for all tenants), so validation
-      // needs no tenant. Values are tenant-scoped: supplied metadata
-      // with an unresolved tenant in multi mode fails closed rather
-      // than being stored under another tenant (or globally).
+      // Validation runs against the writing tenant's effective
+      // definitions (shared + own overlay). Supplied metadata with
+      // an unresolved tenant in multi mode fails closed rather than
+      // being stored under another tenant (or globally).
       const scope = scopeForEventTenant(ctx.tenantId, options.tenancy);
       if (!scope && hasMetadata) {
         return {
@@ -255,7 +349,9 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         // Required fields bite on create even without a metadata
         // object; partial updates without metadata are untouched.
         if (ctx.action !== "create") return { valid: true };
-        return service.validate(ctx.resource, {});
+        // Unresolved tenant: only the shared required fields can
+        // bite — the tenant's own shape is unknowable without it.
+        return service.validate(scope ?? SYSTEM_TENANT_SCOPE, ctx.resource, {});
       }
       if (typeof payload.metadata !== "object" || Array.isArray(payload.metadata)) {
         return {
@@ -264,6 +360,7 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
         };
       }
       const result = await service.validate(
+        scope!,
         ctx.resource,
         payload.metadata as Record<string, unknown>
       );
@@ -339,9 +436,10 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
             ? createMetadataService({
                 definitions: options.definitions.inTransaction(tx),
                 values: options.values,
+                tenancy: options.tenancy,
               })
             : service;
-        const result = await svc.validate(ctx.resource, values);
+        const result = await svc.validate(scope, ctx.resource, values);
         if (!result.valid) throw new MetadataValidationError(result.errors);
       };
 
@@ -467,33 +565,104 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
             );
       };
 
-      // Tenant-facing routes: requireTenant first (403 unresolved).
-      // Values are tenant-scoped (another tenant's row is
-      // invisible); definition reads serve the shared shape to
-      // every resolved tenant. Definition writes are the exception:
-      // operator-level, gated only by `authorizeDefinitions`
-      // (default-deny in the composite guard above), with no tenant
-      // to resolve — definitions carry none.
+      // Definition routes. Single mode: plain definitions behind
+      // the one authorize gate, no tenant anywhere. Multi mode:
+      // reads serve the caller's effective set (shared + own
+      // overlay; `?shared=1` serves the shared set to the
+      // operator); writes split by owner — shared writes need the
+      // operator hook, own writes need the resolved tenant plus the
+      // tenant-facing gate, another tenant's definition is a 404.
+      // The tenant always comes from request context, never the
+      // body: a body tenantId that disagrees is rejected, never
+      // honoured or silently stripped.
+      const singleScope = singleTenantScope(options.tenancy);
+      const gateContext = (c: any): PluginAuthorizeContext => ({
+        action: pluginAuthorizeActionFor(c.req.method ?? "GET", c.req.path ?? "", "metadata"),
+        pluginName: "metadata",
+        method: c.req.method ?? "GET",
+        path: c.req.path ?? "",
+      });
+      const isOperator = (c: any) =>
+        operator(c, c.get?.("appContext") ?? {}, gateContext(c));
+      const isTenantFacing = (c: any) =>
+        tenantFacing(c, c.get?.("appContext") ?? {}, gateContext(c));
+      const forbidden = (c: any, message: string) =>
+        c.json({ error: message }, 403);
+      const tenantIdRejected = (c: any, message: string) =>
+        c.json(
+          { error: message, code: "METADATA_VALIDATION", errors: { tenantId: message } },
+          422
+        );
 
       api.get("/metadata/definitions", async (c: any) => {
         await seeded;
+        const resource = c.req.query("resource") || undefined;
+        if (single) {
+          const items = await service.listDefinitions(singleScope, resource);
+          return c.json({ data: items, total: items.length });
+        }
+        if (wantsShared(c)) {
+          if (!(await isOperator(c))) {
+            return forbidden(c, "Unauthorized to manage shared metadata definitions.");
+          }
+          const items = await service.listDefinitions(SYSTEM_TENANT_SCOPE, resource);
+          return c.json({ data: items, total: items.length });
+        }
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
-        const items = await service.listDefinitions(
-          c.req.query("resource") || undefined
-        );
+        const items = await service.listDefinitions(tenant.scope, resource);
         return c.json({ data: items, total: items.length });
       });
 
       api.post("/metadata/definitions", async (c: any) => {
         await seeded;
-        const body = await c.req.json();
-        const { tenantId: _bodyTenant, ...rest } = body ?? {};
-        if (rest.id && (await service.getDefinition(rest.id))) {
-          return c.json({ error: "Metadata definition id already exists", code: "TENANT_ID_CONFLICT" }, 409);
-        }
+        const body = (await c.req.json()) ?? {};
         try {
-          const created = await service.defineField(rest);
+          if (single) {
+            if (body.tenantId !== undefined) {
+              return tenantIdRejected(
+                c,
+                "tenantId is not accepted when tenancy is not enabled (single mode)."
+              );
+            }
+            if (body.id && (await service.getDefinition(singleScope, body.id))) {
+              return c.json({ error: "Metadata definition id already exists", code: "TENANT_ID_CONFLICT" }, 409);
+            }
+            const created = await service.defineField(singleScope, body);
+            return c.json({ data: created }, 201);
+          }
+          if (wantsShared(c)) {
+            if (!(await isOperator(c))) {
+              return forbidden(c, "Unauthorized to manage shared metadata definitions.");
+            }
+            if (body.tenantId) {
+              return tenantIdRejected(
+                c,
+                "A shared definition carries no tenantId; seed a tenant's own definition in code instead."
+              );
+            }
+            if (body.id && (await service.getDefinition(SYSTEM_TENANT_SCOPE, body.id))) {
+              return c.json({ error: "Metadata definition id already exists", code: "TENANT_ID_CONFLICT" }, 409);
+            }
+            const { tenantId: _sharedTenant, ...rest } = body;
+            const created = await service.defineField(SYSTEM_TENANT_SCOPE, rest);
+            return c.json({ data: created }, 201);
+          }
+          const tenant = requireTenant(c, options.tenancy);
+          if (!tenant.ok) return tenant.response;
+          if (!(await isTenantFacing(c))) {
+            return forbidden(c, "Unauthorized to manage metadata.");
+          }
+          if (body.tenantId && body.tenantId !== tenant.tenantId) {
+            return forbidden(
+              c,
+              "A definition can only be created for your own tenant; the tenant comes from request context, never the body."
+            );
+          }
+          if (body.id && (await service.getDefinition(SYSTEM_TENANT_SCOPE, body.id))) {
+            return c.json({ error: "Metadata definition id already exists", code: "TENANT_ID_CONFLICT" }, 409);
+          }
+          const created = await service.defineField(tenant.scope, body);
           return c.json({ data: created }, 201);
         } catch (error: any) {
           return errorResponse(c, error);
@@ -502,21 +671,93 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
 
       api.get("/metadata/definitions/:id", async (c: any) => {
         await seeded;
+        if (single) {
+          const item = await service.getDefinition(singleScope, c.req.param("id"));
+          if (!item) return c.json({ error: "Metadata definition not found" }, 404);
+          return c.json({ data: item });
+        }
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
-        const item = await service.getDefinition(c.req.param("id"));
+        const item = await service.getDefinition(tenant.scope, c.req.param("id"));
         if (!item) return c.json({ error: "Metadata definition not found" }, 404);
         return c.json({ data: item });
       });
 
+      // Shared write target resolution for PUT/DELETE: returns the
+      // scope to write under, or a denial Response. Multi only.
+      const definitionWriteScope = async (
+        c: any,
+        id: string,
+        bodyTenantId?: unknown
+      ): Promise<{ scope: any } | { response: Response }> => {
+        const existing = await service.getDefinition(SYSTEM_TENANT_SCOPE, id);
+        if (!existing) {
+          return { response: c.json({ error: "Metadata definition not found" }, 404) };
+        }
+        if (!existing.tenantId) {
+          if (!(await isOperator(c))) {
+            return {
+              response: forbidden(
+                c,
+                "Unauthorized to manage shared metadata definitions."
+              ),
+            };
+          }
+          if (bodyTenantId) {
+            return {
+              response: tenantIdRejected(
+                c,
+                "A shared definition carries no tenantId; seed a tenant's own definition in code instead."
+              ),
+            };
+          }
+          return { scope: SYSTEM_TENANT_SCOPE };
+        }
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return { response: tenant.response };
+        if (tenant.tenantId !== existing.tenantId) {
+          // Another tenant's definition: existence is not confirmed.
+          return { response: c.json({ error: "Metadata definition not found" }, 404) };
+        }
+        if (!(await isTenantFacing(c))) {
+          return { response: forbidden(c, "Unauthorized to manage metadata.") };
+        }
+        if (bodyTenantId && bodyTenantId !== tenant.tenantId) {
+          return {
+            response: forbidden(
+              c,
+              "A definition cannot be moved to another tenant."
+            ),
+          };
+        }
+        return { scope: tenant.scope };
+      };
+
       api.put("/metadata/definitions/:id", async (c: any) => {
         await seeded;
-        const body = await c.req.json();
-        const { tenantId: _bodyTenant, ...rest } = body ?? {};
+        const body = (await c.req.json()) ?? {};
         try {
+          if (single) {
+            if (body.tenantId !== undefined) {
+              return tenantIdRejected(
+                c,
+                "tenantId is not accepted when tenancy is not enabled (single mode)."
+              );
+            }
+            const updated = await service.updateDefinition(
+              singleScope,
+              c.req.param("id"),
+              body
+            );
+            if (!updated) return c.json({ error: "Metadata definition not found" }, 404);
+            return c.json({ data: updated });
+          }
+          const target = await definitionWriteScope(c, c.req.param("id"), body.tenantId);
+          if ("response" in target) return target.response;
           const updated = await service.updateDefinition(
+            target.scope,
             c.req.param("id"),
-            rest
+            body
           );
           if (!updated) return c.json({ error: "Metadata definition not found" }, 404);
           return c.json({ data: updated });
@@ -527,19 +768,41 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
 
       api.delete("/metadata/definitions/:id", async (c: any) => {
         await seeded;
-        const removed = await service.deleteDefinition(c.req.param("id"));
-        if (!removed) return c.json({ error: "Metadata definition not found" }, 404);
-        return c.json({ success: removed });
+        try {
+          if (single) {
+            const removed = await service.deleteDefinition(
+              singleScope,
+              c.req.param("id")
+            );
+            if (!removed) return c.json({ error: "Metadata definition not found" }, 404);
+            return c.json({ success: removed });
+          }
+          const target = await definitionWriteScope(c, c.req.param("id"));
+          if ("response" in target) return target.response;
+          const removed = await service.deleteDefinition(
+            target.scope,
+            c.req.param("id")
+          );
+          if (!removed) return c.json({ error: "Metadata definition not found" }, 404);
+          return c.json({ success: removed });
+        } catch (error: any) {
+          return errorResponse(c, error);
+        }
       });
 
       api.post("/metadata/validate", async (c: any) => {
         await seeded;
-        const tenant = requireTenant(c, options.tenancy);
-        if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
         try {
+          if (single) {
+            return c.json(
+              await service.validate(singleScope, body.resource, body.values ?? {})
+            );
+          }
+          const tenant = requireTenant(c, options.tenancy);
+          if (!tenant.ok) return tenant.response;
           return c.json(
-            await service.validate(body.resource, body.values ?? {})
+            await service.validate(tenant.scope, body.resource, body.values ?? {})
           );
         } catch (error: any) {
           return errorResponse(c, error);

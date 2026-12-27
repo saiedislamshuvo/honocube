@@ -5,6 +5,7 @@
 -- one values table per metadata-enabled resource.
 CREATE TABLE "metadata_definitions" (
   "id" text PRIMARY KEY,
+  "tenant_id" text NOT NULL DEFAULT '',
   "resource" text NOT NULL,
   "name" text NOT NULL,
   "label" text NOT NULL,
@@ -16,8 +17,8 @@ CREATE TABLE "metadata_definitions" (
   "required" boolean NULL,
   "position" integer NULL
 );
-CREATE INDEX "metadata_definitions_resource_idx" ON "metadata_definitions" ("resource");
-CREATE UNIQUE INDEX "metadata_definitions_resource_name_unique" ON "metadata_definitions" ("resource", "name");
+CREATE INDEX "metadata_definitions_tenant_resource_idx" ON "metadata_definitions" ("tenant_id", "resource");
+CREATE UNIQUE INDEX "metadata_definitions_tenant_resource_name_unique" ON "metadata_definitions" ("tenant_id", "resource", "name");
 CREATE TABLE "purchase_order_metadatas" (
   "id" text PRIMARY KEY,
   "record_id" text NOT NULL,

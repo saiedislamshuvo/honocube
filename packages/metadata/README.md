@@ -39,10 +39,11 @@ const app = createApp({
   adapter,
   plugins: [
     createMetadataPlugin({
-      // Tenant-facing: definition reads, validation, values.
+      // Tenant-facing: definition reads, own definition writes,
+      // validation, values.
       authorize: (c, ctx) => !!ctx?.user?.isAdmin,
-      // Operator-only: redefining the shared shape (default-deny
-      // when omitted; seed in code instead).
+      // Operator-only: shared definition writes (?shared=1;
+      // default-deny when omitted; seed in code instead).
       authorizeDefinitions: (c, ctx) => !!ctx?.user?.isOperator,
       // Explicit stores — no implicit in-memory default. The memory
       // stores are the explicit dev/test choice.
@@ -70,9 +71,11 @@ Two developer-owned tables (copy the per-dialect gist from the
 [feature-tables guide](https://honocube.com/docs/guides/feature-tables)
 into your migration — Honocube never creates them):
 
-- `metadata_definitions` — typed field definitions scoped by
-  resource only, one per `(resource, name)`, shared by all tenants
-  (no tenant column).
+- `metadata_definitions` — typed field definitions, one per
+  `(tenant, resource, name)`. `tenant_id ''` is a shared definition
+  (or a plain definition when tenancy is not enabled); a tenant id
+  is that tenant's own, shadowing the shared field for that tenant
+  only.
 - `<resource>_metadatas` (you name it, e.g.
   `purchase_order_metadatas`) — one row per `(record, tenant)`
   holding a JSON `values` object. One JSON row per record, not EAV:
@@ -84,16 +87,23 @@ into your migration — Honocube never creates them):
 
 ## Notes
 
-- Definitions are shared (same for all tenants) and operator-level:
-  definition writes need the separate `authorizeDefinitions` hook
-  and deny by default without it — `authorize` (tenant admin) and
-  `public: true` never grant them. Values are tenant-scoped and
-  fail closed. Value routes do not verify the record exists or
+- Tenancy is opt-in. Single mode (`tenancy: { mode: "single" }`):
+  definitions are just definitions behind the one `authorize`
+  gate, no tenant concepts. With tenancy enabled, definitions are
+  shared + per-tenant overlay (a tenant's own definition shadows
+  the shared `(resource, name)` for that tenant only; writes
+  validate against the tenant's effective set). Own definition
+  writes run the tenant-facing `authorize` gate; shared writes
+  (`?shared=1`) need the separate operator `authorizeDefinitions`
+  hook — both default to deny, and `authorize`/`public: true`
+  never grant shared writes. Values are tenant-scoped and fail
+  closed. Value routes do not verify the record exists or
   apply per-record resource permissions; gate that in `authorize`
   (its context carries the path) if it matters.
-  Single-tenant deployments opt in with `tenancy: { mode: "single" }`.
-  Unstamped values rows use the `''` tenant sentinel so the unique
-  index covers them.
+  Shared definitions and unstamped values rows use the `''` tenant
+  sentinel so the unique indexes cover them. Clean break
+  (pre-stable): use the fresh definitions gist as-is — no legacy
+  table shim, no ALTER migration.
 - Routes: `/metadata/definitions*`, `/metadata/validate`,
   `/metadata/:resource/:recordId` (GET/PUT/PATCH/DELETE values).
   A `metadata` object in a `metadata: true` resource's
@@ -108,7 +118,8 @@ into your migration — Honocube never creates them):
   `columns: { recordId: "poId", tenantId: "orgId", values: "payload" }`.
 - `seed` definitions register into the store at boot (same id
   re-registers), so code-defined definitions overwrite same-id rows
-  on restart.
+  on restart. A seed without `tenantId` is shared; with one it
+  seeds that tenant's own definition (single mode rejects it).
 - This package replaces `@honocube/custom-fields` (clean break,
   pre-stable) — see the metadata guide's migration note.
 

@@ -153,6 +153,19 @@ export function MetadataManagerDialog({
                             Required
                           </Badge>
                         )}
+                        {/* Shared/own marks only appear when tenancy is
+                            enabled (some definition carries a tenant);
+                            without tenancy definitions are just definitions. */}
+                        {metadata.some((d) => d.tenantId) &&
+                          (cf.tenantId ? (
+                            <Badge variant="secondary" className="text-[9px] h-4 px-1">
+                              Yours
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline" className="text-[9px] h-4 px-1">
+                              Shared
+                            </Badge>
+                          ))}
                       </div>
                       <div className="text-[11px] text-muted-foreground mt-0.5 flex items-center gap-2">
                         <span className="capitalize">{cf.type}</span>

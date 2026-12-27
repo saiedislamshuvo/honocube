@@ -253,15 +253,18 @@ config) stays an ordinary business field.
 ## Plugin tenancy
 
 Plugin packages (webhooks, audit, automation, notifications, email,
-media, metadata values, domains) isolate their objects by tenant the
+media, metadata, domains) isolate their objects by tenant the
 same way: cross-tenant by-id access answers 404, an unresolved tenant
 answers 403 — never an all-tenants fallback — and server-generated
-ids cannot collide across tenants. Metadata field *definitions* are
-the deliberate exception alongside jobs and currency: registered
-once, the same for all tenants (definition writes are
-operator-level, behind the separate default-deny
-`authorizeDefinitions` hook — a tenant admin cannot redefine the
-shared shape); only metadata *values* are tenant-scoped.
+ids cannot collide across tenants. Metadata field *definitions*
+overlay: shared definitions (operator-level, behind the separate
+default-deny `authorizeDefinitions` hook — a tenant admin cannot
+redefine the shared shape) form the base every tenant sees, and a
+tenant's own definitions shadow shared fields for that tenant only.
+Metadata *values* are tenant-scoped and validate against the
+writing tenant's effective definitions. Without tenancy
+(`tenancy: { mode: "single" }` on the plugin) none of this exists:
+definitions are just definitions.
 
 Single-tenant deployments opt out explicitly, per plugin:
 

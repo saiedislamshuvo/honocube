@@ -256,14 +256,16 @@ factories — recreate or alter those columns to the gist shape.
 
 ### Metadata (`@honocube/metadata`)
 
-Two tables: the shared `metadata_definitions` table and one values
+Two tables: the `metadata_definitions` table and one values
 table per metadata-enabled resource, named by you after the resource
 (the gist shows `purchase_order_metadatas` — rename it, one per
 resource). Both stores (`definitions`, and one `values` store per
 resource) are required and explicit; `metadata: true` on a resource
 without its value store fails assembly (and a store for a resource
-without `metadata: true` fails too). Definitions are shared — one
-per (resource, name), no tenant column; values are tenant-scoped —
+without `metadata: true` fails too). Definitions are one per
+(tenant, resource, name): `tenant_id ''` is shared (or plain when
+tenancy is not enabled), a tenant's own definition shadows the
+shared field for that tenant only; values are tenant-scoped —
 one row per (record, tenant) with `tenant_id` `NOT NULL` and `''`
 as the sentinel for unstamped rows so the unique index covers them. `defaultValue` is JSON-encoded so its type
 round-trips (number `12`, string `"5"`, boolean, object); `values`

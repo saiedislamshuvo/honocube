@@ -405,6 +405,7 @@ export type {
 export {
   validateMetadataDefinition,
   validateMetadataValues,
+  effectiveDefinitions,
   effectiveMetadataValues,
   injectMetadataIntoCollection,
   extractMetadata,

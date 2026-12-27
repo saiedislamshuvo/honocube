@@ -41,5 +41,6 @@ export {
   isMetadataValidationError,
   validateMetadataDefinition,
   validateMetadataValues,
+  effectiveDefinitions,
   effectiveMetadataValues,
 } from "@honocube/contracts";

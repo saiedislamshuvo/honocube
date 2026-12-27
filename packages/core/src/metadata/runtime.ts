@@ -11,12 +11,14 @@ import {
   type MetadataValues,
   validateMetadataDefinition,
   validateMetadataValues,
+  effectiveDefinitions,
   effectiveMetadataValues,
 } from "@honocube/contracts";
 
 export {
   validateMetadataDefinition,
   validateMetadataValues,
+  effectiveDefinitions,
   effectiveMetadataValues,
   type MetadataFieldType,
   type MetadataFieldDefinition,
@@ -26,6 +28,12 @@ export {
 /**
  * Injects user-defined runtime metadata fields into a static collection definition.
  * Enables dynamic discovery by forms, tables, grid views, and export routines.
+ *
+ * Pass the tenant's effective definitions (the plugin's definition
+ * list already overlays shared + own). If shared and tenant
+ * definitions are passed together, the overlay is applied here too:
+ * a tenant definition shadows the shared one with the same name.
+ * Without tenancy definitions carry no tenant and inject as-is.
  */
 export function injectMetadataIntoCollection<T extends Collection<any>>(
   collection: T,
@@ -35,7 +43,11 @@ export function injectMetadataIntoCollection<T extends Collection<any>>(
     return collection;
   }
 
-  const ordered = [...metadata].sort(
+  const effective = effectiveDefinitions(
+    metadata.filter((d) => !d.tenantId),
+    metadata.filter((d) => d.tenantId)
+  );
+  const ordered = [...effective].sort(
     (a, b) => (a.position ?? 0) - (b.position ?? 0)
   );
   const metadataFieldMap = new Map<string, MetadataFieldDefinition>();
