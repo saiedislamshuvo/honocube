@@ -359,10 +359,22 @@ export function createDrizzleAdapter(
       const record = await findFirst(table, {
         where: (cols: any, { eq: eqOp }: any) => eqOp(cols.id, lookupId),
       });
+      if (!record) {
+        throw new Error(
+          "MySQL insert succeeded but the written row could not be re-read " +
+          `by id ${String(lookupId)}; refusing to return a null record.`
+        );
+      }
       return { record, affectedRows: packet.affectedRows || 1, insertId: lookupId };
     }
     const raw = await db.insert(table).values(data).returning();
-    return normalizeWriteResult(raw);
+    if (Array.isArray(raw)) {
+      if (raw.length === 0) throw new Error("Insert returned no row; refusing to return a null record.");
+      return { record: raw[0], affectedRows: raw.length };
+    }
+    const result = normalizeWriteResult(raw);
+    if (!result.record) throw new Error("Insert returned no row; refusing to return a null record.");
+    return result;
   };
 
   const insert = async (table: any, data: unknown): Promise<unknown> =>
@@ -423,7 +435,9 @@ export function createDrizzleAdapter(
       return { record, affectedRows: packet.affectedRows };
     }
     const raw = await db.update(table).set(data).where(condition).returning();
-    return normalizeWriteResult(raw);
+    return Array.isArray(raw)
+      ? { record: raw[0] ?? null, affectedRows: raw.length }
+      : normalizeWriteResult(raw);
   };
 
   const update = async (table: any, id: string | number, data: any, where?: unknown): Promise<unknown> =>
@@ -434,7 +448,9 @@ export function createDrizzleAdapter(
     const raw = dialect === "mysql"
       ? await db.delete(table).where(condition)
       : await db.delete(table).where(condition).returning();
-    return normalizeWriteResult(raw);
+    return dialect !== "mysql" && Array.isArray(raw)
+      ? { record: raw[0] ?? null, affectedRows: raw.length }
+      : normalizeWriteResult(raw);
   };
 
   const deleteFn = async (table: any, id: string | number, permanent = false, where?: unknown): Promise<WriteResult> =>

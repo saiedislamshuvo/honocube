@@ -63,16 +63,29 @@ export interface AdapterCapabilities {
   maxParams?: number;
 }
 
+const PACKET_KEYS = new Set([
+  "affectedRows", "insertId", "rowsAffected", "rowCount", "changes",
+  "fieldCount", "warningStatus", "serverStatus", "info", "command",
+  "oid", "fields", "rows", "results", "success", "meta", "columns",
+  "columnTypes", "lastInsertRowid",
+]);
+
 /** True for driver result packets that must never be treated as a record. */
 export function isWritePacket(raw: unknown): boolean {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
   const r = raw as Record<string, unknown>;
-  return (
+  const packetLike =
     "affectedRows" in r || "insertId" in r || "rowsAffected" in r ||
     "rowCount" in r || "changes" in r ||
     (r.meta !== null && typeof r.meta === "object" &&
-      ("changes" in (r.meta as object) || "last_row_id" in (r.meta as object)))
-  );
+      ("changes" in (r.meta as object) || "last_row_id" in (r.meta as object)));
+  if (!packetLike) return false;
+  // A RETURNING row may carry columns named like packet fields
+  // (rowCount, changes, ...). Such a record has domain keys outside
+  // the packet vocabulary — never swallow it as a packet (that made
+  // insert() resolve null for tables with a rowCount column).
+  const domainKeys = Object.keys(r).filter((k) => !PACKET_KEYS.has(k));
+  return domainKeys.length === 0;
 }
 
 /**
