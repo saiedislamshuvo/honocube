@@ -12,7 +12,6 @@ HonoCube is a kernel with an orbit (RFC 0002):
 - Plugin packages (opt-in via `createApp({ plugins: [...] })`, plugin apiVersion 1; nothing mounted by default): `@honocube/audit`, `@honocube/webhooks`, `@honocube/metadata`, `@honocube/notifications`, `@honocube/automation`, `@honocube/media`, `@honocube/import`, `@honocube/currency`, `@honocube/domains`, `@honocube/email`, `@honocube/metadata` (per-resource metadata: `metadata: true` on a resource + explicit definition/value stores, typed definitions in `metadata_definitions`, definitions shared across tenants, values one JSON row per record in the resource's own `<resource>_metadatas` table, tenant-scoped fail-closed; payload metadata persists on write in the same transaction/batch, not core reporting data), `@honocube/jobs` (background jobs: `defineJob`/`enqueue` over a pluggable `QueueAdapter`, Cloudflare Queues + in-memory adapters, tenant context propagated fail-closed, at-least-once; no routes/UI/tables).
 - Admin layer: `@honocube/core` (headless + theme contracts), `@honocube/ui` (shadcn primitives; opt-in `./extras` charts/barcode/scanner), `@honocube/app` (generic workspace shell + views). ERP/domain widgets belong in the application.
 - Auth: a **port**, not a package — fill `AppConfig.auth` (`resolve` / `getRole` / `can`) yourself (Lucia, Passport, Clerk, Auth.js, a hand-rolled JWT, …) or use the Better Auth recipe. Honocube ships no sessions/2FA/impersonation.
-- Tooling: `@honocube/cli` — `honocube generate <plugin>` emits schema DDL.
 
 Persistence rule: every plugin's storage is a **port** (memory / Drizzle via declareXTable / bring-your-own / custom). The kernel never owns a table.
 
@@ -179,7 +178,7 @@ The `createApp` takes a `strategy` config:
 *   `transaction`: Uses traditional `db.transaction()` wrapper.
 *   `none`: Executes sequentially without wrapping logic. Warns on every runtime; throws under workers/node-multi unless `state: { memoryStores: 'allow' }` accepts the risk.
 Strategy is a preference, not a promise: compare-and-swap writes and workflow transitions route to a real interactive transaction (or the D1 write guard, below) whatever the configured strategy, and are refused loudly where neither exists. On D1, a nested create without a client-generated `id` is refused (`D1_NESTED_TRANSACTION_UNSUPPORTED`); supply a UUID `id` or split the calls. Transactional posting (`workflow.hooks.transactionalAfterTransition`) requires an interactive transaction and is refused on batch-only drivers (`TRANSACTIONAL_TRANSITION_UNSUPPORTED`).
-Deployable starters: examples/api-workers (Workers+D1) and examples/api-node (Node/VPS) in the repo; guides: deploy-cloudflare-workers-d1, deploy-vps-node.
+Deployment guides: deploy-cloudflare-workers-d1, deploy-vps-node — wire them into your own app.
 
 ---
 

@@ -25,7 +25,6 @@ yarn install
 | `packages/api` | The published framework — `@honocube/api` |
 | `packages/contracts` | Shared types, ports and pure helpers (zero runtime deps) |
 | `packages/audit`, `webhooks`, `automation`, `notifications`, `email`, `media`, `metadata`, `currency`, `domains`, `import` | Opt-in plugin packages |
-| `packages/cli` | `honocube generate` schema-DDL CLI |
 | `packages/core`, `packages/app` | Headless admin data layer; generic workspace UI (core/ui only; plugin screens in each plugin's `./ui`) |
 | `packages/ui` | UI primitives + opt-in `./extras` (charts/barcode/QR) |
 | `apps/docs` | Docusaurus documentation site (port 4000) |
@@ -82,7 +81,6 @@ run the touched packages' Vitest suites:
 
 ```bash
 yarn workspace @honocube/api test
-yarn workspace @honocube/cli test
 ```
 
 Docs snippets for the quickstart, installation, and multi-tenancy guide

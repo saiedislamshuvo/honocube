@@ -4,12 +4,11 @@ title: Deploy on a VPS with Node
 
 # Deploy on a VPS with Node
 
-The runnable starter for this guide is
-[`examples/api-node`](https://github.com/saiedislamshuvo/honocube/tree/main/examples/api-node)
-in the repo: a `posts` resource on SQLite/libSQL behind an
-API-key gate, guarded docs, the shipped idempotency store, plus
-systemd and Caddy deploy files. New to Honocube? Start with
-[Installation](../getting-started/installation.md).
+This guide wires a `posts` resource on SQLite/libSQL behind an
+API-key gate, with guarded docs, the shipped idempotency store,
+plus systemd and Caddy, in your own app. Templates/starters live
+outside this repository; Honocube stays the builder. New to
+Honocube? Start with [Installation](../getting-started/installation.md).
 
 :::warning Unreleased main
 These docs describe the current `main` branch, which is **not yet
@@ -37,11 +36,11 @@ serve({ fetch: api.fetch, port: 3000 });
 
 ## 2. Migrations: you own the schema
 
-Honocube imposes no tables and ships no migration runner. The
-example's `migrations/0001_init.sql` creates `posts` plus
+Honocube imposes no tables and ships no migration runner. Your
+first migration (`migrations/0001_init.sql`) creates `posts` plus
 `honocube_idempotency` (backing table for the shipped idempotency
-store), and a tiny `src/migrate.ts` applies `migrations/*.sql` in
-order, tracked in `_example_migrations`:
+store); apply `migrations/*.sql` in order with a tiny
+`src/migrate.ts` tracked in `_migrations`, or your usual tool:
 
 ```bash
 yarn migrate   # before starting a new release
@@ -52,13 +51,13 @@ project; keep the Honocube opt-in tables in the same migrations.
 
 ## 3. systemd + Caddy
 
-`deploy/honocube-api.service` runs the built app
+A systemd unit (`deploy/honocube-api.service`) runs the built app
 (`node dist/index.js`) as a dedicated user, secrets in an
 `EnvironmentFile` (root-owned, mode 600), restart on failure, and
 basic hardening (`NoNewPrivileges`, `ProtectSystem=strict` with a
 writable data directory).
 
-`deploy/Caddyfile` puts Caddy in front: automatic HTTPS, reverse
+A `deploy/Caddyfile` puts Caddy in front: automatic HTTPS, reverse
 proxy to `127.0.0.1:3000`, JSON access logs. The Node process
 itself should not be exposed directly.
 
@@ -67,8 +66,8 @@ itself should not be exposed directly.
 Forwarded headers (`x-forwarded-host`, `x-forwarded-for`, …) are
 ignored by default (`trustProxy: false`) — otherwise any client
 could spoof another tenant's host or IP. Set `TRUST_PROXY=true`
-only when Caddy/nginx in front overwrites those headers (the
-example Caddyfile does). If clients can reach Node directly,
+only when Caddy/nginx in front overwrites those headers (your
+Caddyfile must). If clients can reach Node directly,
 leave it `false`.
 
 ## 4. `node-single` vs `node-multi`
@@ -81,8 +80,8 @@ Declare the deployment shape; Honocube does not sniff it:
 - **`HONOCUBE_RUNTIME=node-multi`** — several instances behind a
   load balancer. An *implicit* in-memory default throws at
   startup instead of silently splitting state per instance. Pass
-  shared stores for every concern you enable: the example already
-  passes `createSqliteIdempotencyStorage(adapter)` for
+  shared stores for every concern you enable: pass
+  `createSqliteIdempotencyStorage(adapter)` for
   idempotency; rate limiting needs a shared store (e.g.
   Redis/Upstash), realtime a shared event bus, plugins their
   Drizzle-backed stores. Explicitly passed memory stores are
@@ -121,7 +120,7 @@ const adapter = createDrizzleAdapter(drizzle(process.env.DATABASE_URL), {
   transactional posting (`transactionalAfterTransition`), which
   batch-only drivers refuse.
 
-## 6. Auth: API key in the example, your auth in production
+## 6. Auth: API key first, your auth in production
 
 Everything except `GET /health` requires the `x-api-key` header:
 API-key middleware plus resource `authorize` and `docs.authorize`,
@@ -135,7 +134,7 @@ session/JWT in `getContext` / `AppConfig.auth` and tighten
 The app logs to stdout/stderr (`createApp({ logger })` to plug in
 your logger); systemd captures it in the journal
 (`journalctl -u honocube-api`). Caddy access logs are JSON in the
-example Caddyfile. Ship both to your log pipeline; do not log the
+your Caddyfile. Ship both to your log pipeline; do not log the
 `x-api-key` header or request bodies with secrets.
 
 ## 8. Backup

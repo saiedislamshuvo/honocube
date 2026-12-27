@@ -6,22 +6,22 @@ import { spawnSync } from "node:child_process";
 import { createClient } from "@libsql/client";
 
 /**
- * Docs anti-rot harness (examples/docs chunk): every @honocube/*
+ * Docs anti-rot harness: every @honocube/*
  * import named in the docs must exist, every JSON fence must
  * parse, every bash fence must pass `bash -n`, and the SQL fences
  * in packages/api/README.md must execute against libSQL.
  *
  * Scope: apps/docs/docs/** (md/mdx), apps/docs/static/llm.txt,
  * the homepage (apps/docs/src/pages/index.tsx), root README,
- * packages/api/README.md, examples/**\/*.md.
+ * packages/api/README.md.
  *
  * Tier note: this is the import tier, not a typecheck tier. Most
  * doc snippets are excerpts with deliberately undefined identifiers
  * (db, schema, adapter, usersResource…), so typechecking them
  * would need a huge stub allowlist that rots faster than the docs.
  * Executable coverage lives where snippets are complete:
- * quickstart.test.ts (installation + api README + tenancy guide),
- * the examples' own tests/typecheck, and the README SQL below.
+ * quickstart.test.ts (installation + api README + tenancy guide)
+ * and the README SQL below.
  * Illustrative SQL in guides (pagination/performance, with :named
  * placeholders) is not executed; README SQL is the contract.
  *
@@ -63,7 +63,6 @@ function docFiles(): string[] {
     join(repoRoot, "apps/docs/src/pages/index.tsx"),
     join(repoRoot, "README.md"),
     join(repoRoot, "packages/api/README.md"),
-    ...walk(join(repoRoot, "examples"), [".md"]),
   ].sort();
 }
 
@@ -80,7 +79,7 @@ interface PackageInfo {
 
 function packageMap(): Map<string, PackageInfo> {
   const map = new Map<string, PackageInfo>();
-  for (const base of ["packages", "examples"]) {
+  for (const base of ["packages"]) {
     const baseDir = join(repoRoot, base);
     if (!existsSync(baseDir)) continue;
     for (const entry of readdirSync(baseDir)) {

@@ -35,7 +35,6 @@ the workspace packages; expect breaking changes before release.
 | | `@honocube/email` | Email template engine + `EmailPort` sending |
 | | `@honocube/jobs` | Background jobs — `defineJob`/`enqueue` over a pluggable `QueueAdapter` (Cloudflare Queues + in-memory); no routes, no UI, no tables |
 | **Auth** | *(a port, not a package)* | Honocube ships no auth. Fill `AppConfig.auth` yourself — [bring your own auth](../core-concepts/auth.md#bring-your-own-auth) — or follow the [Better Auth recipe](./better-auth.md) |
-| **Tooling** | `@honocube/cli` | Optional helper; the documented path for plugin tables is copying the per-dialect gist from the [feature-tables guide](./feature-tables.md) into your own schema/migration |
 
 Plugin packages mount through one seam:
 
@@ -78,7 +77,7 @@ Third-party plugins use the same contract — see [Writing plugins](./writing-pl
 ## Versioning policy (hybrid)
 
 - **Kernel family** — `@honocube/contracts`, `@honocube/api`, `@honocube/core`, `@honocube/ui`, `@honocube/app` share **one version train**. They are one typegraph; lockstep avoids a compatibility matrix.
-- **Optional packages** — the plugin packages, auth adapter and CLI version **independently** (changesets). Their compatibility contract is the peer range on `@honocube/api`/`@honocube/contracts` (`^2`).
+- **Optional packages** — the plugin packages and auth adapter version **independently** (changesets). Their compatibility contract is the peer range on `@honocube/api`/`@honocube/contracts` (`^2`).
 - **Releases are human steps**: publish, tag and version bumps are never agent actions (`AGENTS.md`).
 
 `@honocube/contracts` is the compatibility floor: if two packages agree on contracts major, they compose.

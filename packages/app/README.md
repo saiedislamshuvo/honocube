@@ -39,8 +39,7 @@ depends on it:
 @import "@honocube/app/styles.css";
 ```
 
-Runnable reference: `examples/frontend` in the monorepo. Guide:
-`apps/docs/docs/guides/frontend-getting-started.md` (frontend
+Guide: `apps/docs/docs/guides/frontend-getting-started.md` (frontend
 config separate from the backend definition, optional resource
 import, Tailwind v3 config).
 
