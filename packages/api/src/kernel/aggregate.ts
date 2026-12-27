@@ -6,8 +6,8 @@ import { stampForColumn, coerceForColumn } from "./column-values.js";
 import {
   resolveSearchStrategy,
   buildSearchSubqueries,
-  buildLikeCondition,
 } from "../data/search/engine.js";
+import { parseQueryFilters, filterConditions, assertValidSort } from "./filter.js";
 
 /**
  * Runs aggregation queries (metrics, grouping, date buckets, timeframe filters)
@@ -26,13 +26,6 @@ export async function aggregateResources(deps: any, c: any) {
   await checkAccess(appContext, "aggregate");
 
   const tenancy = await resolveTenancyContext(c, appContext, adapter);
-
-  // Cache Check
-  const cacheKey = await getCacheKey(c, "aggregate", undefined, appContext, tenancy.tenantVal, tenancy.isBypassed);
-  if (cacheKey) {
-    const cached = await globalConfig!.cache!.get(cacheKey);
-    if (cached) return c.json(cached);
-  }
 
   if (config.hooks?.beforeFetch) {
     await config.hooks.beforeFetch(c, { aggregate: true }, appContext);
@@ -107,37 +100,28 @@ export async function aggregateResources(deps: any, c: any) {
   const reservedParams = new Set([
     "limit", "page", "q", "sort", "order",
     "metrics", "aggregate", "groupBy", "group_by",
-    "timeframe", "from", "to", "startDate", "endDate"
+    "timeframe", "from", "to", "startDate", "endDate", "includeSubsidiaries"
   ]);
 
-  const allowedFilters = config.filter?.allow || [];
-  for (const [key, value] of Object.entries(queryParams)) {
-    if (reservedParams.has(key)) continue;
-    if (value === "" || value == null) continue;
+  // Fail-loud filters, same parser as list: unknown field/operator,
+  // non-allowlisted field or empty value is 400, denied field 403.
+  const parsedFilters = parseQueryFilters(queryParams, {
+    resourceName: config.name,
+    columns: cols,
+    reserved: reservedParams,
+    allowedFilters: config.filter?.allow || [],
+    deniedFields,
+  });
+  conditions.push(...filterConditions(parsedFilters, cols, ops, sqlTag, dialect));
 
-    const rangeMatch = key.match(/^(.+)__(gte|lte|gt|lt|like)$/);
-    let field = key;
-    let op = ops.eq;
-    let isLike = false;
-
-    if (rangeMatch) {
-      const [, f, suffix] = rangeMatch;
-      field = f!;
-      if (suffix === "gte") op = ops.gte;
-      else if (suffix === "lte") op = ops.lte;
-      else if (suffix === "gt") op = ops.gt;
-      else if (suffix === "lt") op = ops.lt;
-      else if (suffix === "like") isLike = true;
-    }
-
-    if (deniedFields.has(field)) continue;
-    if (allowedFilters.length > 0 && !allowedFilters.includes(field)) continue;
-    if (cols[field]) {
-      conditions.push(isLike
-        ? buildLikeCondition(cols[field], String(value), sqlTag, dialect)
-        : op(cols[field], coerceForColumn(cols[field], value)));
-    }
+  // Cache check after fail-loud filter validation.
+  // Cache Check
+  const cacheKey = await getCacheKey(c, "aggregate", undefined, appContext, tenancy.tenantVal, tenancy.isBypassed);
+  if (cacheKey) {
+    const cached = await globalConfig!.cache!.get(cacheKey);
+    if (cached) return c.json(cached);
   }
+
 
   // Date range / timeframe filters
   const timeframe = queryParams.timeframe;
@@ -238,6 +222,12 @@ export async function aggregateResources(deps: any, c: any) {
       alias = fn;
     }
 
+    if (item.split(":").length > 3 || (col !== undefined && col === "") || alias === "") {
+      throw new ApiError(400, "INVALID_METRIC", `Malformed metric '${item}'. Expected 'count' or 'sum:field' (optional ':alias').`);
+    }
+    if (fn !== "count" && !col) {
+      throw new ApiError(400, "INVALID_METRIC", `Metric '${fn}' requires a field, e.g. '${fn}:amount'.`);
+    }
     if (!allowedFns.has(fn)) {
       throw new ApiError(400, "INVALID_METRIC", `Unsupported aggregation function '${fn}'. Supported functions: count, sum, avg, min, max.`);
     }
@@ -278,6 +268,9 @@ export async function aggregateResources(deps: any, c: any) {
     }
 
     if (item.includes(":")) {
+      if (item.split(":").length > 2) {
+        throw new ApiError(400, "INVALID_GROUP_BY", `Malformed groupBy '${item}'. Expected 'field' or 'field:interval'.`);
+      }
       const [field, intervalRaw] = item.split(":");
       const interval = intervalMap[intervalRaw!.trim().toLowerCase()];
       if (!interval) {
@@ -330,6 +323,11 @@ export async function aggregateResources(deps: any, c: any) {
       selectObj[alias] = sqlTag`max(${cols[col!]})`;
     }
   }
+
+  assertValidSort(queryParams, {
+    resourceName: config.name, columns: cols, deniedFields,
+    extraSortValues: [...parsedMetrics.map((m) => m.alias), ...parsedGroupByMeta, "period"],
+  });
 
   // 6. Build and execute Query
   const db = adapter.getDb();

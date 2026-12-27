@@ -235,16 +235,12 @@ describe("fail-closed access defaults", () => {
       body: JSON.stringify({ title: "b", price: 99 }),
     });
 
-    // Filter on hidden field is ignored (not applied): both rows return.
-    const filtered = await (await resource.request("/?price=10")).json();
-    expect(filtered.data).toHaveLength(2);
-    expect(filtered.data[0].price).toBeUndefined();
+    // Filter on hidden field is refused (403, fail-loud): no probing.
+    expect((await resource.request("/?price=10")).status).toBe(403);
 
     expect((await resource.request("/?sort=price")).status).toBe(403);
     expect((await resource.request("/aggregate?metrics=sum:price")).status).toBe(403);
     expect((await resource.request("/aggregate?groupBy=price")).status).toBe(403);
-    expect((await resource.request("/aggregate?price=10")).status).toBe(200);
-    const agg = await (await resource.request("/aggregate?price=10")).json();
-    expect(agg.data.count).toBe(2);
+    expect((await resource.request("/aggregate?price=10")).status).toBe(403);
   });
 });

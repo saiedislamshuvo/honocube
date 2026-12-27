@@ -238,8 +238,8 @@ describe("column shaping helpers (Phase 2)", () => {
     expect(shapeDecimalForColumn(mysqlDecimal, 149.5)).toBe("149.5");
     expect(shapeDecimalForColumn(sqliteReal, 0.1)).toBe(0.1);
     expect(shapeDecimalForColumn(pgNumeric, null)).toBeNull();
-    expect(parseDecimalColumn("149.5000000000")).toBe(149.5);
-    expect(parseDecimalColumn(0.1)).toBe(0.1);
+    expect(parseDecimalColumn("149.5000000000")).toBe("149.5");
+    expect(parseDecimalColumn(0.1)).toBe("0.1");
     expect(parseDecimalColumn(null)).toBeUndefined();
   });
 });

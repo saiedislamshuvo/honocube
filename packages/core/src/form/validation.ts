@@ -1,5 +1,6 @@
 import type { FieldConfig } from "./field-types.js";
 import { evaluateFieldCapability } from "./capabilities.js";
+import { parseDecimal, decimalCompare } from "@honocube/contracts";
 
 /**
  * Validates a single field's value against its configuration constraints (required, min, max, pattern).
@@ -39,7 +40,19 @@ export function validateField(
   }
 
   // Type-specific validation
-  if (field.type === "number" || field.type === "currency") {
+  if (field.type === "decimal") {
+    try {
+      const parsed = parseDecimal(value as any, { precision: field.precision, scale: field.scale });
+      if (field.min !== undefined && decimalCompare(parsed, field.min) < 0) {
+        errors.push(`Must be at least ${field.min}`);
+      }
+      if (field.max !== undefined && decimalCompare(parsed, field.max) > 0) {
+        errors.push(`Must be at most ${field.max}`);
+      }
+    } catch {
+      errors.push("Must be an exact decimal (e.g. 1234.50)");
+    }
+  } else if (field.type === "number" || field.type === "currency") {
     const num = typeof value === "number" ? value : Number(value);
     if (Number.isNaN(num)) {
       errors.push("Must be a valid number");

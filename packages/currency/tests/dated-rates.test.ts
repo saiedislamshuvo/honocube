@@ -42,16 +42,16 @@ describe("dated exchange rates + transaction snapshot (Frappe shape)", () => {
     await manager.setRate("USD", "BDT", 110, "Manual", { effectiveDate: "2026-01-01" });
     await manager.setRate("USD", "BDT", 120, "Manual", { effectiveDate: "2026-06-01" });
 
-    expect(manager.getRate("USD", "BDT", { date: "2026-03-15" })).toBe(110);
-    expect(manager.getRate("USD", "BDT", { date: "2026-06-01" })).toBe(120);
+    expect(manager.getRate("USD", "BDT", { date: "2026-03-15" })).toBe("110");
+    expect(manager.getRate("USD", "BDT", { date: "2026-06-01" })).toBe("120");
     expect(manager.getRate("USD", "BDT", { date: "2025-12-31" })).toBeUndefined();
     // Inverse + effective set per date.
-    expect(manager.getRate("BDT", "USD", { date: "2026-03-15" })).toBeCloseTo(1 / 110);
+    expect(manager.getRate("BDT", "USD", { date: "2026-03-15" })).toBe("0.0090909091");
     expect(manager.listRates("2026-03-15")).toHaveLength(1);
     expect(manager.listRates()).toHaveLength(2);
     // Setting a newer rate never rewrites the older dated row.
     const march = manager.convert(10, "USD", "BDT", { date: "2026-03-15" });
-    expect(march.convertedAmount).toBe(1100);
+    expect(march.convertedAmount).toBe("1100");
     expect(march.rateDate).toBe("2026-01-01");
     expect(march.rateSource).toBe("Manual");
   });
@@ -63,18 +63,18 @@ describe("dated exchange rates + transaction snapshot (Frappe shape)", () => {
     });
     const snap = await manager.snapshot(50, "USD", { date: "2026-02-01" });
     expect(snap).toEqual({
-      amount: 50,
+      amount: "50",
       currency: "USD",
       baseCurrency: "BDT",
-      baseAmount: 5500,
-      exchangeRate: 110,
+      baseAmount: "5500",
+      exchangeRate: "110",
       rateDate: "2026-01-01",
       rateSource: "Bangladesh Bank",
     });
     // Same-currency snapshot is rate 1, no rate row needed.
     const same = await manager.snapshot(500, "BDT", { date: "2026-02-01" });
-    expect(same.exchangeRate).toBe(1);
-    expect(same.baseAmount).toBe(500);
+    expect(same.exchangeRate).toBe("1");
+    expect(same.baseAmount).toBe("500");
     // Pure helper agrees.
     expect(
       snapshotMoney({
@@ -103,7 +103,7 @@ describe("dated exchange rates + transaction snapshot (Frappe shape)", () => {
       scope: tenantScope("dhaka-co"),
     });
     expect(snap.baseCurrency).toBe("BDT");
-    expect(snap.baseAmount).toBe(1300);
+    expect(snap.baseAmount).toBe("1300");
   });
 
   it("provider refresh is dated and idempotent; job is a system job", async () => {
@@ -156,7 +156,7 @@ describe("dated exchange rates + transaction snapshot (Frappe shape)", () => {
 
     const own = (await (await post("tenant-a")).json()) as any;
     expect(own.data.baseCurrency).toBe("BDT");
-    expect(own.data.baseAmount).toBe(1200);
+    expect(own.data.baseAmount).toBe("1200");
     expect(own.data.rateDate).toBe("2026-01-01");
     // Settings wired + no resolved tenant = 403, never global fallback.
     expect((await post()).status).toBe(403);
@@ -180,6 +180,6 @@ describe("dated exchange rates + transaction snapshot (Frappe shape)", () => {
       })
     ).json()) as any;
     expect(march.data).toHaveLength(1);
-    expect(march.data[0].rate).toBe(120);
+    expect(march.data[0].rate).toBe("120");
   });
 });

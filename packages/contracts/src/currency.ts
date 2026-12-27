@@ -4,6 +4,11 @@
  * delegates here and `@honocube/core` re-exports it.
  */
 
+import {
+  normalizeDecimal, decimalMul, decimalDiv, decimalCompare, formatDecimal,
+  type DecimalString, type DecimalInput,
+} from "./decimal.js";
+
 export interface CurrencyDefinition {
   code: string; // ISO-4217 3-letter code (e.g. "USD", "EUR")
   name: string; // e.g. "US Dollar"
@@ -19,8 +24,9 @@ export interface CurrencyDefinition {
 export interface ExchangeRate {
   from: string;
   to: string;
-  rate: number;
-  inverseRate?: number;
+  /** Exact decimal string — rates are never binary floats. */
+  rate: DecimalString;
+  inverseRate?: DecimalString;
   source?: string;
   /**
    * Date this rate takes effect, `YYYY-MM-DD` (Frappe Currency
@@ -32,6 +38,12 @@ export interface ExchangeRate {
   effectiveDate?: string;
   updatedAt: string;
 }
+
+/** Rate as supplied by a developer/provider; normalized to DecimalString on store. */
+export type ExchangeRateInput = Omit<ExchangeRate, "rate" | "inverseRate"> & {
+  rate: DecimalInput;
+  inverseRate?: DecimalInput;
+};
 
 /** Options naming which dated rate a lookup/conversion should use. */
 export interface RateLookupOptions {
@@ -50,13 +62,13 @@ export interface RateLookupOptions {
  * base amount triple.
  */
 export interface MoneySnapshot {
-  amount: number;
+  amount: DecimalString;
   currency: string;
   baseCurrency: string;
   /** amount × exchangeRate, in baseCurrency. */
-  baseAmount: number;
+  baseAmount: DecimalString;
   /** Rate from `currency` to `baseCurrency` used for baseAmount. */
-  exchangeRate: number;
+  exchangeRate: DecimalString;
   /** Effective date of the rate used (`YYYY-MM-DD`). */
   rateDate: string;
   /** Where the rate came from ("Manual", provider name, …). */
@@ -64,10 +76,10 @@ export interface MoneySnapshot {
 }
 
 export interface MoneyValue {
-  amount: number;
+  amount: DecimalString;
   currency: string;
-  baseAmount?: number;
-  exchangeRate?: number;
+  baseAmount?: DecimalString;
+  exchangeRate?: DecimalString;
 }
 
 export interface CurrencyFormatOptions {
@@ -79,12 +91,12 @@ export interface CurrencyFormatOptions {
 }
 
 export interface ConversionResult {
-  amount: number;
-  convertedAmount: number;
+  amount: DecimalString;
+  convertedAmount: DecimalString;
   from: string;
   to: string;
-  rate: number;
-  inverseRate: number;
+  rate: DecimalString;
+  inverseRate: DecimalString;
   /** Effective date of the (oldest leg of the) rate used. */
   rateDate?: string;
   /** Source of the rate used, when known. */
@@ -98,7 +110,7 @@ export interface ConversionResult {
  */
 export type FxRatePort = (
   baseCurrency: string
-) => Promise<ExchangeRate[]> | ExchangeRate[];
+) => Promise<ExchangeRateInput[]> | ExchangeRateInput[];
 
 import type { PluginAuthorizeContext } from "./plugin.js";
 import type { SettingsScopeArg, SettingsService } from "./settings.js";
@@ -106,7 +118,7 @@ import type { SettingsScopeArg, SettingsService } from "./settings.js";
 export interface CurrencyManagerConfig {
   baseCurrency?: string;
   currencies?: CurrencyDefinition[];
-  exchangeRates?: ExchangeRate[];
+  exchangeRates?: ExchangeRateInput[];
   /**
    * Port used by `refreshRates()` to fetch real exchange rates.
    * Without it, `refreshRates()` refuses honestly.
@@ -141,11 +153,11 @@ export interface CurrencyManager {
   /** All dated rates, or with `date` the effective set on/before it (one row per pair). */
   listRates: (date?: string) => ExchangeRate[];
   /** Rate effective on `options.date` (default today): latest on/before. */
-  getRate: (from: string, to: string, options?: RateLookupOptions) => number | undefined;
+  getRate: (from: string, to: string, options?: RateLookupOptions) => DecimalString | undefined;
   setRate: (
     from: string,
     to: string,
-    rate: number,
+    rate: DecimalInput,
     source?: string,
     options?: { effectiveDate?: string }
   ) => Promise<ExchangeRate> | ExchangeRate;
@@ -157,8 +169,8 @@ export interface CurrencyManager {
    */
   /** `date` dates provider rows that carry no effectiveDate of their own. */
   refreshRates: (date?: string) => Promise<ExchangeRate[]>;
-  convert: (amount: number, from: string, to: string, options?: RateLookupOptions) => ConversionResult;
-  normalizeToBase: (amount: number, from: string, options?: RateLookupOptions) => { amount: number; baseAmount: number; rate: number; from: string; baseCurrency: string; rateDate?: string; rateSource?: string };
+  convert: (amount: DecimalInput, from: string, to: string, options?: RateLookupOptions) => ConversionResult;
+  normalizeToBase: (amount: DecimalInput, from: string, options?: RateLookupOptions) => { amount: DecimalString; baseAmount: DecimalString; rate: DecimalString; from: string; baseCurrency: string; rateDate?: string; rateSource?: string };
   /**
    * Company base currency for a tenant: the `baseCurrency` tenant
    * setting when a settings service is wired and the tenant set one,
@@ -171,11 +183,11 @@ export interface CurrencyManager {
    * `date`, and returns the fields to store on the transaction.
    */
   snapshot: (
-    amount: number,
+    amount: DecimalInput,
     currency: string,
     options?: RateLookupOptions & { scope?: SettingsScopeArg }
   ) => Promise<MoneySnapshot>;
-  formatAmount: (amount: number, currencyCode?: string, options?: CurrencyFormatOptions) => string;
+  formatAmount: (amount: DecimalInput, currencyCode?: string, options?: CurrencyFormatOptions) => string;
 }
 
 export const STANDARD_CURRENCIES: Record<string, CurrencyDefinition> = {
@@ -236,44 +248,34 @@ export function getCurrencyDefinition(
  * The one formatting algorithm — the currency manager's `formatAmount` delegates here.
  */
 export function formatMoney(
-  amount: number,
+  amount: DecimalInput,
   currencyCode: string = "USD",
   options: CurrencyFormatOptions = {},
   customCurrencies?: CurrencyDefinition[]
 ): string {
-  if (!Number.isFinite(amount)) return "0.00";
   const def = getCurrencyDefinition(currencyCode, customCurrencies);
   const decimals = options.decimals ?? def.decimals;
   const showSymbol = options.showSymbol ?? true;
   const showCode = options.showCode ?? false;
   const symbolPos = options.symbolPosition ?? def.symbolPosition ?? "prefix";
-
-  const numFixed = Math.abs(amount).toFixed(decimals);
-  const parts = numFixed.split(".");
-  const intPart = parts[0] || "0";
-  const decPart = parts[1];
-
-  const thousandsSep = def.thousandsSeparator || ",";
-  const decimalSep = def.decimalSeparator || ".";
-
-  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, thousandsSep);
-  const formattedNum = decPart !== undefined ? `${formattedInt}${decimalSep}${decPart}` : formattedInt;
-  const sign = amount < 0 ? "-" : "";
+  let normalized: DecimalString;
+  try {
+    normalized = normalizeDecimal(amount);
+  } catch {
+    return "0.00";
+  }
+  const sign = normalized.startsWith("-") ? "-" : "";
+  const formattedNum = formatDecimal(sign ? normalized.slice(1) : normalized, {
+    scale: decimals,
+    thousandsSeparator: def.thousandsSeparator || ",",
+    decimalSeparator: def.decimalSeparator || ".",
+  });
 
   let result = formattedNum;
-
   if (showSymbol) {
-    if (symbolPos === "prefix") {
-      result = `${def.symbol}${result}`;
-    } else {
-      result = `${result} ${def.symbol}`;
-    }
+    result = symbolPos === "prefix" ? `${def.symbol}${result}` : `${result} ${def.symbol}`;
   }
-
-  if (showCode) {
-    result = `${result} ${def.code}`;
-  }
-
+  if (showCode) result = `${result} ${def.code}`;
   return `${sign}${result}`;
 }
 
@@ -292,7 +294,7 @@ export function rateDateKey(date?: string | Date): string {
 }
 
 /** Effective date of a rate row; legacy rows fall back to updatedAt's date. */
-export function exchangeRateDate(rate: ExchangeRate): string {
+export function exchangeRateDate(rate: Pick<ExchangeRate, "effectiveDate" | "updatedAt">): string {
   return rateDateKey(rate.effectiveDate ?? rate.updatedAt);
 }
 
@@ -308,7 +310,7 @@ export function effectiveRates(
   const key = rateDateKey(date);
   const best = new Map<string, ExchangeRate>();
   for (const r of rates) {
-    if (!(r.rate > 0)) continue;
+    if (decimalCompare(r.rate, 0) <= 0) continue;
     const d = exchangeRateDate(r);
     if (d > key) continue;
     const pair = `${r.from.toUpperCase()}:${r.to.toUpperCase()}`;
@@ -321,40 +323,40 @@ export function effectiveRates(
 }
 
 interface ResolvedRate {
-  rate: number;
+  rate: DecimalString;
   rateDate?: string;
   rateSource?: string;
 }
 
 function resolveRate(
-  rates: ExchangeRate[] | Map<string, number>,
+  rates: ExchangeRate[] | Map<string, DecimalInput>,
   from: string,
   to: string,
   baseCurrency: string,
   date?: string
 ): ResolvedRate | undefined {
   const lookup = (f: string, t: string): ResolvedRate | undefined => {
-    if (f === t) return { rate: 1, rateDate: rateDateKey(date) };
+    if (f === t) return { rate: normalizeDecimal(1), rateDate: rateDateKey(date) };
     if (Array.isArray(rates)) {
       const effective = effectiveRates(rates, date);
       const direct = effective.find(
         (r) => r.from.toUpperCase() === f && r.to.toUpperCase() === t
       );
       if (direct) {
-        return { rate: direct.rate, rateDate: direct.effectiveDate, rateSource: direct.source };
+        return { rate: normalizeDecimal(direct.rate), rateDate: direct.effectiveDate, rateSource: direct.source };
       }
       const inverse = effective.find(
         (r) => r.from.toUpperCase() === t && r.to.toUpperCase() === f
       );
       if (inverse) {
-        return { rate: 1 / inverse.rate, rateDate: inverse.effectiveDate, rateSource: inverse.source };
+        return { rate: decimalDiv(1, inverse.rate), rateDate: inverse.effectiveDate, rateSource: inverse.source };
       }
     } else if (rates instanceof Map) {
       const key = `${f}:${t}`;
-      if (rates.has(key)) return { rate: rates.get(key)! };
+      if (rates.has(key)) return { rate: normalizeDecimal(rates.get(key)!) };
       const invKey = `${t}:${f}`;
-      if (rates.has(invKey) && rates.get(invKey)! > 0) {
-        return { rate: 1 / rates.get(invKey)! };
+      if (rates.has(invKey) && decimalCompare(rates.get(invKey)!, 0) > 0) {
+        return { rate: decimalDiv(1, rates.get(invKey)!) };
       }
     }
     return undefined;
@@ -365,11 +367,11 @@ function resolveRate(
 
   const fromToBase = lookup(from, baseCurrency);
   const toToBase = lookup(to, baseCurrency);
-  if (fromToBase !== undefined && toToBase !== undefined && toToBase.rate > 0) {
+  if (fromToBase !== undefined && toToBase !== undefined && decimalCompare(toToBase.rate, 0) > 0) {
     const dates = [fromToBase.rateDate, toToBase.rateDate].filter(Boolean) as string[];
     const sources = [fromToBase.rateSource, toToBase.rateSource].filter(Boolean) as string[];
     return {
-      rate: fromToBase.rate / toToBase.rate,
+      rate: decimalDiv(fromToBase.rate, toToBase.rate),
       // The snapshot is only as fresh as its oldest leg.
       rateDate: dates.length ? dates.sort()[0] : undefined,
       rateSource: sources.length ? [...new Set(sources)].join(" + ") : undefined,
@@ -384,12 +386,12 @@ function resolveRate(
  * wins: latest on or before that date. Returns undefined when no path exists.
  */
 export function getExchangeRate(
-  rates: ExchangeRate[] | Map<string, number>,
+  rates: ExchangeRate[] | Map<string, DecimalInput>,
   from: string,
   to: string,
   baseCurrency = DEFAULT_BASE_CURRENCY,
   options?: RateLookupOptions
-): number | undefined {
+): DecimalString | undefined {
   return resolveRate(
     rates,
     from.toUpperCase().trim(),
@@ -405,13 +407,14 @@ export function getExchangeRate(
  * algorithm — the currency manager's `convert` and `getRate` delegate here.
  */
 export function convertCurrency(
-  amount: number,
+  amountInput: DecimalInput,
   from: string,
   to: string,
-  rates: ExchangeRate[] | Map<string, number>,
+  rates: ExchangeRate[] | Map<string, DecimalInput>,
   baseCurrency = DEFAULT_BASE_CURRENCY,
   options?: RateLookupOptions
 ): ConversionResult {
+  const amount = normalizeDecimal(amountInput);
   const fromUpper = from.toUpperCase().trim();
   const toUpper = to.toUpperCase().trim();
   const date = rateDateKey(options?.date);
@@ -422,8 +425,8 @@ export function convertCurrency(
       convertedAmount: amount,
       from: fromUpper,
       to: toUpper,
-      rate: 1,
-      inverseRate: 1,
+      rate: normalizeDecimal(1),
+      inverseRate: normalizeDecimal(1),
       rateDate: date,
     };
   }
@@ -443,11 +446,11 @@ export function convertCurrency(
 
   return {
     amount,
-    convertedAmount: amount * resolved.rate,
+    convertedAmount: decimalMul(amount, resolved.rate),
     from: fromUpper,
     to: toUpper,
     rate: resolved.rate,
-    inverseRate: 1 / resolved.rate,
+    inverseRate: decimalDiv(1, resolved.rate),
     rateDate: resolved.rateDate ?? date,
     rateSource: resolved.rateSource,
   };
@@ -458,7 +461,7 @@ export function convertCurrency(
  * transaction row; later rate changes never rewrite it.
  */
 export function snapshotMoney(input: {
-  amount: number;
+  amount: DecimalInput;
   currency: string;
   baseCurrency: string;
   rates: ExchangeRate[];
@@ -475,7 +478,7 @@ export function snapshotMoney(input: {
     { date: input.date }
   );
   return {
-    amount: input.amount,
+    amount: normalizeDecimal(input.amount),
     currency,
     baseCurrency,
     baseAmount: converted.convertedAmount,

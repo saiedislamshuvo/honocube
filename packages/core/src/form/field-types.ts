@@ -5,6 +5,7 @@ export type BaseFieldType =
   | "textarea"
   | "number"
   | "currency"
+  | "decimal"
   | "date"
   | "datetime"
   | "boolean"
@@ -72,6 +73,21 @@ export interface NumberFieldConfig<TRecord = Record<string, unknown>> extends Ba
   thousandSeparator?: boolean | string;
   allowNegative?: boolean;
   padDecimals?: boolean;
+}
+
+/**
+ * Exact decimal money/quantity field: value is a DecimalString
+ * (string-backed, never a float). Display groups digits exactly;
+ * validation rejects non-decimal text and excess scale.
+ */
+export interface DecimalFieldConfig<TRecord = Record<string, unknown>> extends BaseFieldConfig<TRecord> {
+  type: "decimal";
+  default?: string | (() => string);
+  precision?: number;
+  scale?: number;
+  currencyCode?: string;
+  min?: string;
+  max?: string;
 }
 
 export interface DateFieldConfig<TRecord = Record<string, unknown>> extends BaseFieldConfig<TRecord> {
@@ -308,6 +324,7 @@ export interface RepeaterFieldConfig<TRecord = Record<string, unknown>> extends 
 export type FieldConfig<TRecord = Record<string, unknown>> =
   | TextFieldConfig<TRecord>
   | NumberFieldConfig<TRecord>
+  | DecimalFieldConfig<TRecord>
   | DateFieldConfig<TRecord>
   | BooleanFieldConfig<TRecord>
   | SelectFieldConfig<any, TRecord>
@@ -338,6 +355,8 @@ export type InferFieldValue<TField> = TField extends { build(): infer TBuilt }
   : TField extends { type: "tags" }
   ? string[]
   : TField extends { type: "text" | "textarea" | "series" | "slug" | "color" | "icon" | "phone" | "barcode" | "qrcode" | "signature" | "richtext" }
+  ? string
+  : TField extends { type: "decimal" }
   ? string
   : TField extends { type: "number" | "currency" }
   ? number

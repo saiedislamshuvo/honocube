@@ -69,7 +69,7 @@ describe("C4 currency global scope", () => {
     }
     // ...and the rate is unchanged.
     const rates = await (await api.request("/currencies/rates", tenant)).json() as any;
-    expect(rates.data.find((r: any) => r.from === "EUR" && r.to === "USD")?.rate).toBe(1.1);
+    expect(rates.data.find((r: any) => r.from === "EUR" && r.to === "USD")?.rate).toBe("1.1");
 
     // Platform admin can write.
     expect(

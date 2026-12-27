@@ -1,7 +1,7 @@
 export * from "./base-manager.js";
 import { createCurrencyManager } from "./base-manager.js";
 import type { CurrencyDefinition, CurrencyManager } from "@honocube/contracts";
-import { exchangeRateDate, rateDateKey } from "@honocube/contracts";
+import { exchangeRateDate, rateDateKey, normalizeDecimal, decimalDiv, decimalCompare, type DecimalInput } from "@honocube/contracts";
 import type { PersistentCurrencyManager, PersistentCurrencyManagerConfig } from "./types.js";
 
 /** Canonical-memory facade with awaited persistence and explicit rehydration. */
@@ -65,22 +65,23 @@ export async function createPersistentCurrencyManager(
   async function setRate(
     from: string,
     to: string,
-    rate: number,
+    rate: DecimalInput,
     source?: string,
     options?: { effectiveDate?: string }
   ) {
-    if (!(rate > 0)) throw new Error("Exchange rate must be greater than 0");
+    const rateDecimal = normalizeDecimal(rate);
+    if (decimalCompare(rateDecimal, 0) <= 0) throw new Error("Exchange rate must be greater than 0");
     const item = {
       from: from.toUpperCase(),
       to: to.toUpperCase(),
-      rate,
-      inverseRate: 1 / rate,
+      rate: rateDecimal,
+      inverseRate: decimalDiv(1, rateDecimal),
       source,
       effectiveDate: rateDateKey(options?.effectiveDate),
       updatedAt: new Date().toISOString(),
     };
     if (config.rateStore) await config.rateStore.upsert(item);
-    await manager.setRate(from, to, rate, source, options);
+    await manager.setRate(from, to, rateDecimal, source, options);
     if (config.onRateUpdated) await config.onRateUpdated(item);
     return item;
   }

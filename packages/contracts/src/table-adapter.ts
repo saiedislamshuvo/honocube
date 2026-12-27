@@ -23,6 +23,8 @@
  * Drizzle column exposes.
  */
 
+import { normalizeDecimal, type DecimalInput, type DecimalString } from "./decimal.js";
+
 export type TableDialect = "postgresql" | "mysql" | "sqlite";
 
 /** Canonical field name -> JS property name on the developer's table. */
@@ -460,7 +462,7 @@ export function isDecimalColumn(column: ColumnShapeLike): boolean {
  * decimal columns take the decimal text — their Drizzle mappers are
  * string-mode, and the stored value is the exact decimal the operator
  * supplied instead of a binary float; float/real columns take the
- * number. The port boundary stays `number` either way.
+ * number. The port boundary is an exact DecimalString either way.
  */
 export function shapeDecimalForColumn(
   column: ColumnShapeLike,
@@ -470,9 +472,12 @@ export function shapeDecimalForColumn(
   return isDecimalColumn(column) ? String(value) : Number(value);
 }
 
-/** Column value -> canonical number; SQL NULL reads as `undefined`. */
-export function parseDecimalColumn(value: unknown): number | undefined {
+/** Column value -> exact DecimalString; SQL NULL reads as `undefined`. */
+export function parseDecimalColumn(value: unknown): DecimalString | undefined {
   if (value === null || value === undefined) return undefined;
-  const num = Number(value);
-  return Number.isFinite(num) ? num : undefined;
+  try {
+    return normalizeDecimal(value as DecimalInput);
+  } catch {
+    return undefined;
+  }
 }
