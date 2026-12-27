@@ -7,7 +7,7 @@ title: Frontend Getting Started
 This guide wires `@honocube/core` (headless data layer) and
 `@honocube/app` (reference workspace UI) in your own Vite + React
 app against a `posts` resource. It is **wiring guidance, not a
-turnkey product** — routing, auth, branding, and Tailwind are
+turnkey product** — routing, auth, and branding are
 yours, and templates live outside this repository.
 
 :::warning Unreleased main
@@ -116,104 +116,75 @@ when you want custom defaults, devtools, or a cache shared with
 non-Honocube queries. React, ReactDOM, and TanStack Query/Table/
 Form are peer dependencies — your copies run.
 
-## Styling: shipped tokens, your Tailwind
+## Styling: one import, no Tailwind wiring
 
-Components use Tailwind utility classes over semantic design
-tokens (`bg-primary`, `text-muted-foreground`, `border-border`,
-…). Tailwind itself is **not** a dependency of any `@honocube/*`
-package and no version is forced. The contract is the shipped
-stylesheet `@honocube/app/styles.css` (which re-exports
-`@honocube/ui/styles.css`): token values for light and `.dark`,
-a minimal base, and the Tailwind v4 theme mapping. Override any
-token after importing it to re-theme.
-
-### Tailwind v4
-
-```css
-@import "tailwindcss";
-@import "@honocube/app/styles.css";
-```
-
-The shipped stylesheet points Tailwind's scanner at the packages'
-built output (`@source`), so utilities used inside components are
-generated. If any are ever missing in your build, add explicit
-sources (adjust the relative path to your entry CSS):
-
-```css
-@source "../node_modules/@honocube/app/dist";
-@source "../node_modules/@honocube/ui/dist";
-```
-
-### Tailwind v3
-
-Import the tokens from your entry CSS, then teach Tailwind where
-the classes live and what the token colors mean:
+Generated screens are styled by **one CSS import** — no host
+Tailwind setup, no content scanning, no animate plugin:
 
 ```css
 @import "@honocube/app/styles.css";
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
-
-@layer base {
-  * {
-    @apply border-border;
-  }
-}
 ```
 
-```js
-// tailwind.config.js
-const token = (name) => `hsl(var(--${name}) / <alpha-value>)`;
+That stylesheet (which re-exports `@honocube/ui/styles.css`)
+carries three things: zinc design tokens for light and `.dark`
+(`--background`, `--primary`, `--muted-foreground`, `--border`, …),
+a minimal base, and the utility classes the components use compiled
+to plain CSS. Override any token after the import to re-theme;
+components read tokens, never hard-coded colors.
 
-/** @type {import('tailwindcss').Config} */
-export default {
-  darkMode: ["class"],
-  content: [
-    "./src/**/*.{ts,tsx}",
-    "./node_modules/@honocube/app/dist/**/*.js",
-    "./node_modules/@honocube/ui/dist/**/*.js",
-  ],
-  theme: {
-    extend: {
-      colors: {
-        background: token("background"),
-        foreground: token("foreground"),
-        card: { DEFAULT: token("card"), foreground: token("card-foreground") },
-        popover: { DEFAULT: token("popover"), foreground: token("popover-foreground") },
-        primary: { DEFAULT: token("primary"), foreground: token("primary-foreground") },
-        secondary: { DEFAULT: token("secondary"), foreground: token("secondary-foreground") },
-        muted: { DEFAULT: token("muted"), foreground: token("muted-foreground") },
-        accent: { DEFAULT: token("accent"), foreground: token("accent-foreground") },
-        destructive: { DEFAULT: token("destructive"), foreground: token("destructive-foreground") },
-        border: token("border"),
-        input: token("input"),
-        ring: token("ring"),
-        sidebar: {
-          DEFAULT: token("sidebar"),
-          foreground: token("sidebar-foreground"),
-          primary: token("sidebar-primary"),
-          "primary-foreground": token("sidebar-primary-foreground"),
-          accent: token("sidebar-accent"),
-          "accent-foreground": token("sidebar-accent-foreground"),
-          border: token("sidebar-border"),
-          ring: token("sidebar-ring"),
-        },
-      },
-      borderRadius: {
-        lg: "var(--radius)",
-        md: "calc(var(--radius) - 2px)",
-        sm: "calc(var(--radius) - 4px)",
-      },
-    },
-  },
-};
-```
+Hosts that already run Tailwind keep their setup: the shipped
+stylesheet also carries the Tailwind v4 `@source`/`@theme` mapping
+so your build can generate the same utilities, and your own
+utilities layer on top. Tailwind is not a dependency of any
+`@honocube/*` package and no version is forced.
 
-Overlay enter/exit animations (`animate-in`, `fade-in-0`, …) come
-from the usual animate plugin for your Tailwind version
-(`tw-animate-css` for v4, `tailwindcss-animate` for v3). Without
-it overlays still work, they just do not animate.
+## Display: labels and exact values, not raw storage
+
+- **Relation fields show the target record's label**, not the
+  foreign key, in table, kanban, list, grid, and detail (the form
+  combobox resolves the selected label from the target collection's
+  declared endpoint). Resolution uses the field's `endpoint`, the
+  target collection in your app config, or a sibling of the owning
+  endpoint; labels are cached briefly, and a failed lookup falls
+  back to the raw id rather than blanking the cell.
+- **Money is exact.** `decimal` fields format from their string
+  form. Integer minor units declare `minorUnits: 2` on a
+  currency/number field (`amountCents: { type: "currency",
+  currencyCode: "USD", minorUnits: 2 }`) and display shifted by
+  string arithmetic — stored `4800000` renders `$48,000.00`, never
+  raw cents. Kanban column sums use the same formatting.
+- **Percent** fields declare `format: "percent"` (75 renders
+  `75%`; `percentScale: "fraction"` for 0.75).
+- **Select options may carry a `color`** — rendered as a dot in
+  table/kanban/list/grid and as the calendar event tint
+  (`calendar.colorField`).
+
+## Kanban drags respect the workflow
+
+When a board groups by the workflow status field, dragging a card
+executes the matching workflow transition
+(`POST /:id/transition`, with a reason prompt when the action
+requires one) — it never PATCHes the status column around guards,
+roles, and hooks. A drag with no declared transition reverts with
+an explanation. Boards without a workflow PATCH the group field as
+before.
+
+## Filters, saved views, calendar spans
+
+- **Filter operators are config-driven**: the toolbar offers the
+  operators the backend parser accepts (`is`, `greater than`,
+  `at least`, `less than`, `at most`, `contains`), defaulted by
+  field type and overridable per collection
+  (`filter: { allow: [...], operators: { amount: ["gte", "lte"] } }`).
+- **Saved named views**: declare shared views in config
+  (`table.savedViews: [{ id, name, filters, search, sort, columns }]`)
+  and users can save their own from the toolbar (persisted to
+  localStorage by default; pass `savedViewStorage` to the toolbar
+  for an API-backed adapter). There is no kernel table for views —
+  sharing them across users is an application concern.
+  `table.savedViews: false` disables the feature.
+- **Calendar events span start→end** (`calendar: { start, end }`),
+  with continuation segments on each covered day.
 
 ## Binding: list, form, detail against the real contract
 

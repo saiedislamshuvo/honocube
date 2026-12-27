@@ -21,6 +21,37 @@ first-day reader lands: npm `latest` is `@honocube/api` 2.0.2, the
 rest of this train is not yet on npm, and trying `main` means
 cloning the monorepo and using the workspace packages.
 
+### Frontend — shipped CSS, relation labels, exact display, workflow kanban
+
+- **One CSS import styles generated screens.** `@honocube/ui/styles.css`
+  (re-exported by `@honocube/app/styles.css`) now ships zinc tokens,
+  a minimal base, and the utility classes the ui/app components use
+  compiled to plain CSS (`packages/ui/scripts/generate-styles.mjs`,
+  fail-loud on unmapped classes). Previously only tokens shipped, so
+  screens were unstyled unless the host ran Tailwind over the
+  packages' dist output. Tailwind hosts keep working via the
+  retained `@source`/`@theme` mapping; no Tailwind dependency added.
+- **Relation labels instead of raw ids** in table/kanban/list/grid
+  (`useRelationLabels`/`resolveRelationLabels` in core: field
+  endpoint → app target collection → sibling endpoint, one list
+  request per relation plus detail fallback, brief cache, raw-id
+  fallback on failure). The form combobox now resolves the target
+  collection's declared endpoint instead of guessing `/api/<target>`.
+- **Exact display formatting**: `minorUnits` on currency/number
+  fields (cents render as dollars, string-shifted, never float),
+  `format: "percent"` with points/fraction scale, decimal percent,
+  and select-option `color` dots/tints across views.
+- **Kanban drag goes through the workflow transition endpoint**
+  when grouping by the workflow field (reason prompt when required,
+  revert + message when no transition exists or the transition
+  method is not mirrored); plain PATCH only without a workflow.
+  Also fixes the non-workflow drag payload shape (`{id, data}`).
+- **Saved named views** (config `table.savedViews` + user views
+  persisted via a storage adapter, localStorage by default),
+  **config-driven filter operators** (`filter.operators`, type-based
+  defaults, backend vocabulary only), and **calendar end-date
+  spanning** with select-color event tints.
+
 ### Small fixes — metadata table name, currency SQLite rates, benchmark dialects
 
 - `declareMetadataTable` with a missing/empty name again throws the
