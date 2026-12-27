@@ -43,9 +43,9 @@ Honocube imposes no tables. Your first migration
 (`migrations/0001_init.sql`) creates three:
 
 - `posts` — your resource table.
-- `honocube_write_guard` — opt-in table required by
+- `write_guards` — opt-in table required by
   `atomicity: { writeGuard: true }` (below).
-- `honocube_idempotency` — backing table for the shipped
+- `idempotency_keys` — backing table for the shipped
   idempotency store (below).
 
 Apply them locally and remotely:
@@ -107,7 +107,7 @@ writes) likewise throws under `workers` unless explicitly allowed.
 ## 5. Idempotency: the shipped shared store
 
 `createSqliteIdempotencyStorage` implements the atomic
-`claim`/`complete`/`release` port over `honocube_idempotency`, so
+`claim`/`complete`/`release` port over `idempotency_keys`, so
 two isolates cannot both execute one `Idempotency-Key`. The
 executor may be a Honocube adapter, a Drizzle SQLite db, a
 D1-shaped binding (`prepare(sql).bind(...params).all()`), or a
@@ -126,7 +126,7 @@ D1 batches atomically but has no interactive transaction.
 Compare-and-swap writes (version/workflow/scope-predicated update,
 delete, restore — e.g. `If-Match` with `versionControl`) need the
 write guard: with `atomicity: { writeGuard: true }` and the
-`honocube_write_guard` table present, a CAS mismatch aborts and
+`write_guards` table present, a CAS mismatch aborts and
 rolls back the whole batch. Without it those writes are refused
 before anything is prepared (`ATOMIC_BATCH_GUARD_REQUIRED`) —
 never a 409 after row 1 already committed.

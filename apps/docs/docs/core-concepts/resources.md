@@ -64,7 +64,7 @@ docs with `docs.authorize` instead of `docs.public`. See
 | `hidden` | `(keyof TSelect)[]` | Fields stripped from every response and system payload (outbox/audit/webhook); cannot be opted back in. Put secret columns here (`keyHash`, `tokenHash`, `passwordHash`) — startup warns when a secret-looking field is not hidden. |
 | `includeRestrictedFields` | `boolean \| string[]` | Opt FLAC-restricted fields back into system payloads (outbox/audit/webhook). Default: restricted fields are stripped/masked there too. |
 | `computed` | `Record<string, Function>` | Virtual fields computed at query time. |
-| `namingSeries` | `ResourceNamingSeriesConfig` | Auto-generated sequential business identifiers (e.g. `INV-2026-#####`), allocated from the atomic `honocube_naming_counter` table — create (and, when upgrading, seed) it first or allocation fails loudly. |
+| `namingSeries` | `ResourceNamingSeriesConfig` | Auto-generated sequential business identifiers (e.g. `INV-2026-#####`), allocated from the atomic `naming_counters` table — create (and, when upgrading, seed) it first or allocation fails loudly. |
 
 ## Automatic CRUD Endpoints
 

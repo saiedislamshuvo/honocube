@@ -329,7 +329,7 @@ export function defineResourceRouter<
       guidance:
         "Pass idempotency.storage implementing claim/complete/release over a " +
         "shared store — e.g. createSqliteIdempotencyStorage(adapter) over the " +
-        "honocube_idempotency table (README \"Idempotency storage\").",
+        "idempotency_keys table (README \"Idempotency storage\").",
     });
     if (hasAtomicClaim(configured)) return configured;
     const allowLegacy =

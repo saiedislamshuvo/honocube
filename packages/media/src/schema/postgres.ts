@@ -7,8 +7,16 @@
  */
 
 import { pgTable, text, bigint, boolean, timestamp, index } from "drizzle-orm/pg-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareMediaAssetTable(name = "media_assets") {
+export function declareMediaAssetTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("media_assets", nameOrOptions, options);
   return pgTable(name, {
     id: text("id").primaryKey(),
     filename: text("filename").notNull(),

@@ -1,13 +1,13 @@
 {/* Generated from the schema factories — do not edit by hand. Regenerate with the owning package's scripts/generate-table-gists.mjs. */}
 
-### webhook_outbox
+### webhook_outboxeses
 
 #### SQLite / Cloudflare D1 — `declareOutboxTable`
 
 ```ts
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-export const webhookOutbox = sqliteTable("webhook_outbox", {
+export const webhookOutboxeses = sqliteTable("webhook_outboxeses", {
   id: text("id").primaryKey(),
   resource: text("resource").notNull(),
   recordId: text("record_id").notNull(),
@@ -22,12 +22,12 @@ export const webhookOutbox = sqliteTable("webhook_outbox", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at"),
 }, (t) => [
-  index("webhook_outbox_status_retry_idx").on(t.status, t.nextRetryAt),
+  index("webhook_outboxeses_status_retry_idx").on(t.status, t.nextRetryAt),
 ]);
 ```
 
 ```sql
-CREATE TABLE "webhook_outbox" (
+CREATE TABLE "webhook_outboxeses" (
   "id" text PRIMARY KEY,
   "resource" text NOT NULL,
   "record_id" text NOT NULL,
@@ -42,7 +42,7 @@ CREATE TABLE "webhook_outbox" (
   "created_at" text NOT NULL,
   "updated_at" text NULL
 );
-CREATE INDEX "webhook_outbox_status_retry_idx" ON "webhook_outbox" ("status", "next_retry_at");
+CREATE INDEX "webhook_outboxeses_status_retry_idx" ON "webhook_outboxeses" ("status", "next_retry_at");
 ```
 
 #### PostgreSQL — `declareOutboxTable`
@@ -50,7 +50,7 @@ CREATE INDEX "webhook_outbox_status_retry_idx" ON "webhook_outbox" ("status", "n
 ```ts
 import { index, integer, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 
-export const webhookOutbox = pgTable("webhook_outbox", {
+export const webhookOutboxeses = pgTable("webhook_outboxeses", {
   id: text("id").primaryKey(),
   resource: text("resource").notNull(),
   recordId: text("record_id").notNull(),
@@ -65,12 +65,12 @@ export const webhookOutbox = pgTable("webhook_outbox", {
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }),
 }, (t) => [
-  index("webhook_outbox_status_retry_idx").on(t.status, t.nextRetryAt),
+  index("webhook_outboxeses_status_retry_idx").on(t.status, t.nextRetryAt),
 ]);
 ```
 
 ```sql
-CREATE TABLE "webhook_outbox" (
+CREATE TABLE "webhook_outboxeses" (
   "id" text PRIMARY KEY,
   "resource" text NOT NULL,
   "record_id" text NOT NULL,
@@ -85,7 +85,7 @@ CREATE TABLE "webhook_outbox" (
   "created_at" timestamptz NOT NULL,
   "updated_at" timestamptz NULL
 );
-CREATE INDEX "webhook_outbox_status_retry_idx" ON "webhook_outbox" ("status", "next_retry_at");
+CREATE INDEX "webhook_outboxeses_status_retry_idx" ON "webhook_outboxeses" ("status", "next_retry_at");
 ```
 
 #### MySQL — `declareOutboxTable`
@@ -93,7 +93,7 @@ CREATE INDEX "webhook_outbox_status_retry_idx" ON "webhook_outbox" ("status", "n
 ```ts
 import { datetime, index, int, json, mysqlTable, text, varchar } from "drizzle-orm/mysql-core";
 
-export const webhookOutbox = mysqlTable("webhook_outbox", {
+export const webhookOutboxeses = mysqlTable("webhook_outboxeses", {
   id: varchar("id", { length: 64 }).primaryKey(),
   resource: varchar("resource", { length: 191 }).notNull(),
   recordId: varchar("record_id", { length: 64 }).notNull(),
@@ -108,12 +108,12 @@ export const webhookOutbox = mysqlTable("webhook_outbox", {
   createdAt: datetime("created_at", { fsp: 3 }).notNull(),
   updatedAt: datetime("updated_at", { fsp: 3 }),
 }, (t) => [
-  index("webhook_outbox_status_retry_idx").on(t.status, t.nextRetryAt),
+  index("webhook_outboxeses_status_retry_idx").on(t.status, t.nextRetryAt),
 ]);
 ```
 
 ```sql
-CREATE TABLE `webhook_outbox` (
+CREATE TABLE `webhook_outboxeses` (
   `id` varchar(64) PRIMARY KEY,
   `resource` varchar(191) NOT NULL,
   `record_id` varchar(64) NOT NULL,
@@ -128,7 +128,7 @@ CREATE TABLE `webhook_outbox` (
   `created_at` datetime(3) NOT NULL,
   `updated_at` datetime(3) NULL
 );
-CREATE INDEX `webhook_outbox_status_retry_idx` ON `webhook_outbox` (`status`, `next_retry_at`);
+CREATE INDEX `webhook_outboxeses_status_retry_idx` ON `webhook_outboxeses` (`status`, `next_retry_at`);
 ```
 
 ### webhook_deliveries

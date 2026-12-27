@@ -40,13 +40,13 @@ describe("naming counter atomic (H6)", () => {
 
   it("missing counter table fails loudly, no silent LIKE fallback", async () => {
     const { adapter, client } = await createTestDb();
-    await client.execute("DROP TABLE IF EXISTS honocube_naming_counter");
+    await client.execute("DROP TABLE IF EXISTS naming_counters");
     const resource = namingResource(adapter);
     const res = await post(resource, "x");
     expect(res.status).toBe(500);
     const body = await res.json();
     expect(body.error.code).toBe("NAMING_COUNTER_TABLE_MISSING");
-    expect(JSON.stringify(body)).toMatch(/honocube_naming_counter/);
+    expect(JSON.stringify(body)).toMatch(/naming_counters/);
   });
 
   it("array tenant is a loud error, never first-tenant numbering", async () => {
@@ -95,7 +95,7 @@ describe("naming counter atomic (H6)", () => {
 
   it("legacy LIKE scan only as explicit opt-in, with warning", async () => {
     const { adapter, client } = await createTestDb();
-    await client.execute("DROP TABLE IF EXISTS honocube_naming_counter");
+    await client.execute("DROP TABLE IF EXISTS naming_counters");
     await adapter.insert(posts, { title: "old", slug: "INV-00041" });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {

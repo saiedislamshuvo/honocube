@@ -346,7 +346,7 @@ describe("transactionalAfterTransition (posting seam)", () => {
     expect(txCalls).toBe(0);
     expect((await readPost(post.id)).status).toBe("draft");
     // Refused before prepare: no naming-series number consumed.
-    const counter = await client.execute("SELECT value FROM honocube_naming_counter");
+    const counter = await client.execute("SELECT value FROM naming_counters");
     expect(counter.rows).toHaveLength(0);
 
     const batch = await resource.request("/batch-transition", json({ ids: [post.id], action: "submit" }));

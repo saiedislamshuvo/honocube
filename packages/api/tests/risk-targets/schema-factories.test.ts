@@ -32,19 +32,19 @@ const colSummary = (config: any) =>
 describe("write-guard factories", () => {
   it("postgres: id PK + ok NOT NULL + CHECK ok = 1", () => {
     const cfg = pgConfig(declarePostgresWriteGuardTable());
-    expect(cfg.name).toBe("honocube_write_guard");
+    expect(cfg.name).toBe("write_guards");
     expect(colSummary(cfg)).toEqual([
       { name: "id", notNull: true, primary: true, hasDefault: false },
       { name: "ok", notNull: true, primary: false, hasDefault: false },
     ]);
     expect(cfg.checks).toHaveLength(1);
-    expect(cfg.checks[0]!.name).toBe("honocube_write_guard_ok");
+    expect(cfg.checks[0]!.name).toBe("write_guards_ok");
     expect(new PgDialect().sqlToQuery(cfg.checks[0]!.value).sql).toContain('"ok" = 1');
   });
 
   it("mysql: varchar id PK + ok NOT NULL + CHECK ok = 1", () => {
     const cfg = mysqlConfig(declareMysqlWriteGuardTable());
-    expect(cfg.name).toBe("honocube_write_guard");
+    expect(cfg.name).toBe("write_guards");
     expect(colSummary(cfg)).toEqual([
       { name: "id", notNull: true, primary: true, hasDefault: false },
       { name: "ok", notNull: true, primary: false, hasDefault: false },
@@ -56,7 +56,7 @@ describe("write-guard factories", () => {
 
   it("sqlite: id PK + ok NOT NULL + CHECK ok = 1", () => {
     const cfg = sqliteConfig(declareSqliteWriteGuardTable());
-    expect(cfg.name).toBe("honocube_write_guard");
+    expect(cfg.name).toBe("write_guards");
     expect(colSummary(cfg)).toEqual([
       { name: "id", notNull: true, primary: true, hasDefault: false },
       { name: "ok", notNull: true, primary: false, hasDefault: false },
@@ -74,7 +74,7 @@ describe("write-guard factories", () => {
 
 describe("naming-counter factories", () => {
   const expectCounter = (cfg: any) => {
-    expect(cfg.name).toBe("honocube_naming_counter");
+    expect(cfg.name).toBe("naming_counters");
     expect(colSummary(cfg)).toEqual([
       { name: "tenant_id", notNull: true, primary: false, hasDefault: true },
       { name: "series", notNull: true, primary: false, hasDefault: false },
@@ -113,7 +113,7 @@ const seedCases = [
   {
     name: "postgres", seed: seedPostgresNamingCounter,
     render: (q: any) => new PgDialect().sqlToQuery(q),
-    tableSql: '"honocube_naming_counter"',
+    tableSql: '"naming_counters"',
     columnsSql: '("tenant_id", "series", "value")',
     raiseSql: "case when",
     seedParams: ["", "INV-", 41],
@@ -121,7 +121,7 @@ const seedCases = [
   {
     name: "mysql", seed: seedMysqlNamingCounter,
     render: (q: any) => new MySqlDialect().sqlToQuery(q),
-    tableSql: "`honocube_naming_counter`",
+    tableSql: "`naming_counters`",
     columnsSql: "(`tenant_id`, `series`, `value`)",
     raiseSql: "greatest(`value`, ?)",
     seedParams: ["", "INV-", 41, 41],
@@ -129,7 +129,7 @@ const seedCases = [
   {
     name: "sqlite", seed: seedSqliteNamingCounter,
     render: (q: any) => new SQLiteSyncDialect().sqlToQuery(q),
-    tableSql: '"honocube_naming_counter"',
+    tableSql: '"naming_counters"',
     columnsSql: '("tenant_id", "series", "value")',
     raiseSql: "case when",
     seedParams: ["", "INV-", 41],

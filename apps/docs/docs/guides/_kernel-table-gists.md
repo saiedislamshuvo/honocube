@@ -1,13 +1,13 @@
 {/* Generated from the schema factories — do not edit by hand. Regenerate with the owning package's scripts/generate-table-gists.mjs. */}
 
-### honocube_idempotency
+### idempotency_keys
 
 #### SQLite / Cloudflare D1 — `declareSqliteIdempotencyTable`
 
 ```ts
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-export const honocubeIdempotency = sqliteTable("honocube_idempotency", {
+export const idempotencyKeys = sqliteTable("idempotency_keys", {
   key: text("key").primaryKey(),
   fingerprint: text("fingerprint").notNull(),
   status: text("status").notNull(),
@@ -18,12 +18,12 @@ export const honocubeIdempotency = sqliteTable("honocube_idempotency", {
   createdAt: integer("created_at").notNull(),
   expiresAt: integer("expires_at").notNull(),
 }, (t) => [
-  index("honocube_idempotency_expires_at_idx").on(t.expiresAt),
+  index("idempotency_keys_expires_at_idx").on(t.expiresAt),
 ]);
 ```
 
 ```sql
-CREATE TABLE "honocube_idempotency" (
+CREATE TABLE "idempotency_keys" (
   "key" text PRIMARY KEY,
   "fingerprint" text NOT NULL,
   "status" text NOT NULL,
@@ -34,7 +34,7 @@ CREATE TABLE "honocube_idempotency" (
   "created_at" integer NOT NULL,
   "expires_at" integer NOT NULL
 );
-CREATE INDEX "honocube_idempotency_expires_at_idx" ON "honocube_idempotency" ("expires_at");
+CREATE INDEX "idempotency_keys_expires_at_idx" ON "idempotency_keys" ("expires_at");
 ```
 
 #### PostgreSQL — `declarePostgresIdempotencyTable`
@@ -42,7 +42,7 @@ CREATE INDEX "honocube_idempotency_expires_at_idx" ON "honocube_idempotency" ("e
 ```ts
 import { bigint, index, integer, pgTable, text } from "drizzle-orm/pg-core";
 
-export const honocubeIdempotency = pgTable("honocube_idempotency", {
+export const idempotencyKeys = pgTable("idempotency_keys", {
   key: text("key").primaryKey(),
   fingerprint: text("fingerprint").notNull(),
   status: text("status").notNull(),
@@ -53,12 +53,12 @@ export const honocubeIdempotency = pgTable("honocube_idempotency", {
   createdAt: bigint("created_at", { mode: "number" }).notNull(),
   expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
 }, (t) => [
-  index("honocube_idempotency_expires_at_idx").on(t.expiresAt),
+  index("idempotency_keys_expires_at_idx").on(t.expiresAt),
 ]);
 ```
 
 ```sql
-CREATE TABLE "honocube_idempotency" (
+CREATE TABLE "idempotency_keys" (
   "key" text PRIMARY KEY,
   "fingerprint" text NOT NULL,
   "status" text NOT NULL,
@@ -69,7 +69,7 @@ CREATE TABLE "honocube_idempotency" (
   "created_at" bigint NOT NULL,
   "expires_at" bigint NOT NULL
 );
-CREATE INDEX "honocube_idempotency_expires_at_idx" ON "honocube_idempotency" ("expires_at");
+CREATE INDEX "idempotency_keys_expires_at_idx" ON "idempotency_keys" ("expires_at");
 ```
 
 #### MySQL — `declareMysqlIdempotencyTable`
@@ -77,7 +77,7 @@ CREATE INDEX "honocube_idempotency_expires_at_idx" ON "honocube_idempotency" ("e
 ```ts
 import { bigint, index, int, mediumtext, mysqlTable, varchar } from "drizzle-orm/mysql-core";
 
-export const honocubeIdempotency = mysqlTable("honocube_idempotency", {
+export const idempotencyKeys = mysqlTable("idempotency_keys", {
   key: varchar("key", { length: 191 }).primaryKey(),
   fingerprint: varchar("fingerprint", { length: 191 }).notNull(),
   status: varchar("status", { length: 32 }).notNull(),
@@ -88,12 +88,12 @@ export const honocubeIdempotency = mysqlTable("honocube_idempotency", {
   createdAt: bigint("created_at", { mode: "number" }).notNull(),
   expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
 }, (t) => [
-  index("honocube_idempotency_expires_at_idx").on(t.expiresAt),
+  index("idempotency_keys_expires_at_idx").on(t.expiresAt),
 ]);
 ```
 
 ```sql
-CREATE TABLE `honocube_idempotency` (
+CREATE TABLE `idempotency_keys` (
   `key` varchar(191) PRIMARY KEY,
   `fingerprint` varchar(191) NOT NULL,
   `status` varchar(32) NOT NULL,
@@ -104,17 +104,17 @@ CREATE TABLE `honocube_idempotency` (
   `created_at` bigint NOT NULL,
   `expires_at` bigint NOT NULL
 );
-CREATE INDEX `honocube_idempotency_expires_at_idx` ON `honocube_idempotency` (`expires_at`);
+CREATE INDEX `idempotency_keys_expires_at_idx` ON `idempotency_keys` (`expires_at`);
 ```
 
-### honocube_naming_counter
+### naming_counters
 
 #### SQLite / Cloudflare D1 — `declareSqliteNamingCounterTable`
 
 ```ts
 import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-export const honocubeNamingCounter = sqliteTable("honocube_naming_counter", {
+export const namingCounters = sqliteTable("naming_counters", {
   tenantId: text("tenant_id").notNull().default(""),
   series: text("series").notNull(),
   value: integer("value").notNull().default(0),
@@ -124,7 +124,7 @@ export const honocubeNamingCounter = sqliteTable("honocube_naming_counter", {
 ```
 
 ```sql
-CREATE TABLE "honocube_naming_counter" (
+CREATE TABLE "naming_counters" (
   "tenant_id" text NOT NULL DEFAULT '',
   "series" text NOT NULL,
   "value" integer NOT NULL DEFAULT 0,
@@ -137,7 +137,7 @@ CREATE TABLE "honocube_naming_counter" (
 ```ts
 import { bigint, pgTable, primaryKey, text } from "drizzle-orm/pg-core";
 
-export const honocubeNamingCounter = pgTable("honocube_naming_counter", {
+export const namingCounters = pgTable("naming_counters", {
   tenantId: text("tenant_id").notNull().default(""),
   series: text("series").notNull(),
   value: bigint("value", { mode: "number" }).notNull().default(0),
@@ -147,7 +147,7 @@ export const honocubeNamingCounter = pgTable("honocube_naming_counter", {
 ```
 
 ```sql
-CREATE TABLE "honocube_naming_counter" (
+CREATE TABLE "naming_counters" (
   "tenant_id" text NOT NULL DEFAULT '',
   "series" text NOT NULL,
   "value" bigint NOT NULL DEFAULT 0,
@@ -160,7 +160,7 @@ CREATE TABLE "honocube_naming_counter" (
 ```ts
 import { bigint, mysqlTable, primaryKey, varchar } from "drizzle-orm/mysql-core";
 
-export const honocubeNamingCounter = mysqlTable("honocube_naming_counter", {
+export const namingCounters = mysqlTable("naming_counters", {
   tenantId: varchar("tenant_id", { length: 191 }).notNull().default(""),
   series: varchar("series", { length: 191 }).notNull(),
   value: bigint("value", { mode: "number" }).notNull().default(0),
@@ -170,7 +170,7 @@ export const honocubeNamingCounter = mysqlTable("honocube_naming_counter", {
 ```
 
 ```sql
-CREATE TABLE `honocube_naming_counter` (
+CREATE TABLE `naming_counters` (
   `tenant_id` varchar(191) NOT NULL DEFAULT '',
   `series` varchar(191) NOT NULL,
   `value` bigint NOT NULL DEFAULT 0,
@@ -178,7 +178,7 @@ CREATE TABLE `honocube_naming_counter` (
 );
 ```
 
-### honocube_write_guard
+### write_guards
 
 #### SQLite / Cloudflare D1 — `declareSqliteWriteGuardTable`
 
@@ -186,19 +186,19 @@ CREATE TABLE `honocube_naming_counter` (
 import { check, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
-export const honocubeWriteGuard = sqliteTable("honocube_write_guard", {
+export const writeGuards = sqliteTable("write_guards", {
   id: text("id").primaryKey(),
   ok: integer("ok").notNull(),
 }, (t) => [
-  check("honocube_write_guard_ok", sql`${t.ok} = 1`),
+  check("write_guards_ok", sql`${t.ok} = 1`),
 ]);
 ```
 
 ```sql
-CREATE TABLE "honocube_write_guard" (
+CREATE TABLE "write_guards" (
   "id" text PRIMARY KEY,
   "ok" integer NOT NULL,
-  CONSTRAINT "honocube_write_guard_ok" CHECK ("ok" = 1)
+  CONSTRAINT "write_guards_ok" CHECK ("ok" = 1)
 );
 ```
 
@@ -208,19 +208,19 @@ CREATE TABLE "honocube_write_guard" (
 import { check, integer, pgTable, text } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
-export const honocubeWriteGuard = pgTable("honocube_write_guard", {
+export const writeGuards = pgTable("write_guards", {
   id: text("id").primaryKey(),
   ok: integer("ok").notNull(),
 }, (t) => [
-  check("honocube_write_guard_ok", sql`${t.ok} = 1`),
+  check("write_guards_ok", sql`${t.ok} = 1`),
 ]);
 ```
 
 ```sql
-CREATE TABLE "honocube_write_guard" (
+CREATE TABLE "write_guards" (
   "id" text PRIMARY KEY,
   "ok" integer NOT NULL,
-  CONSTRAINT "honocube_write_guard_ok" CHECK ("ok" = 1)
+  CONSTRAINT "write_guards_ok" CHECK ("ok" = 1)
 );
 ```
 
@@ -230,18 +230,18 @@ CREATE TABLE "honocube_write_guard" (
 import { check, int, mysqlTable, varchar } from "drizzle-orm/mysql-core";
 import { sql } from "drizzle-orm";
 
-export const honocubeWriteGuard = mysqlTable("honocube_write_guard", {
+export const writeGuards = mysqlTable("write_guards", {
   id: varchar("id", { length: 191 }).primaryKey(),
   ok: int("ok").notNull(),
 }, (t) => [
-  check("honocube_write_guard_ok", sql`${t.ok} = 1`),
+  check("write_guards_ok", sql`${t.ok} = 1`),
 ]);
 ```
 
 ```sql
-CREATE TABLE `honocube_write_guard` (
+CREATE TABLE `write_guards` (
   `id` varchar(191) PRIMARY KEY,
   `ok` int NOT NULL,
-  CONSTRAINT `honocube_write_guard_ok` CHECK (`ok` = 1)
+  CONSTRAINT `write_guards_ok` CHECK (`ok` = 1)
 );
 ```

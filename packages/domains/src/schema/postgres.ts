@@ -13,8 +13,16 @@ import {
   index,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareTenantDomainTable(name = "tenant_domains") {
+export function declareTenantDomainTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("tenant_domains", nameOrOptions, options);
   return pgTable(name, {
     id: text("id").primaryKey(),
     domain: text("domain").notNull(), // normalized; unique index below

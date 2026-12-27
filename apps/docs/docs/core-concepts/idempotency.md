@@ -26,7 +26,7 @@ const app = createApp({
 });
 ```
 
-`createSqliteIdempotencyStorage` needs the `honocube_idempotency` table — create it in your migrations with the exported `declareSqliteIdempotencyTable()` schema factory or the DDL in the `@honocube/api` README ("Idempotency storage"). The executor may be a Honocube adapter, a Drizzle SQLite db, a D1-shaped binding, or a getter returning one. The store never creates the table and has no in-memory fallback; run its `cleanupExpired()` periodically to bound growth. The [Workers/D1](../guides/deploy-cloudflare-workers-d1.md) and [VPS/Node](../guides/deploy-vps-node.md) guides wire it end to end.
+`createSqliteIdempotencyStorage` needs the `idempotency_keys` table — create it in your migrations with the exported `declareSqliteIdempotencyTable()` schema factory or the DDL in the `@honocube/api` README ("Idempotency storage"). The executor may be a Honocube adapter, a Drizzle SQLite db, a D1-shaped binding, or a getter returning one. The store never creates the table and has no in-memory fallback; run its `cleanupExpired()` periodically to bound growth. The [Workers/D1](../guides/deploy-cloudflare-workers-d1.md) and [VPS/Node](../guides/deploy-vps-node.md) guides wire it end to end.
 
 Per-resource override uses the same shape (`idempotency: { enabled, ttlMs, leaseMs, storage }` in the resource config); resources without their own storage share the app-level key space — there is no per-resource memory fallback. The header name is fixed: `Idempotency-Key` (or `x-idempotency-key`).
 

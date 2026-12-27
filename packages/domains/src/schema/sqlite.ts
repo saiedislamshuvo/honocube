@@ -4,8 +4,16 @@
  * are generated from this factory (scripts/generate-table-gists.mjs).
  */
 import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareTenantDomainTable(name = "tenant_domains") {
+export function declareTenantDomainTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("tenant_domains", nameOrOptions, options);
   return sqliteTable(name, {
     id: text("id").primaryKey(),
     domain: text("domain").notNull(), // normalized; unique index below

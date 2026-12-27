@@ -48,7 +48,7 @@ describe("per-request post-commit context (H23)", () => {
   it("non-enlisting outbox sink is deferred: failed batch persists nothing", async () => {
     const { adapter, client } = await createTestDb();
     await client.execute(
-      "CREATE TABLE IF NOT EXISTS honocube_write_guard (id TEXT PRIMARY KEY, ok INTEGER NOT NULL CHECK (ok = 1))"
+      "CREATE TABLE IF NOT EXISTS write_guards (id TEXT PRIMARY KEY, ok INTEGER NOT NULL CHECK (ok = 1))"
     );
     const a: any = await adapter.insert(posts, { title: "one", version: 1 });
     const b: any = await adapter.insert(posts, { title: "two", version: 1 });

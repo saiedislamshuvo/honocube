@@ -92,11 +92,13 @@ export interface IdempotencyStorageOptions<TTable = any> {
   /**
    * Your table object (typed path; enables `columns` mapping), or a
    * plain table name assuming canonical column names.
-   * Default `honocube_idempotency`.
+   * Default `idempotency_keys`.
    */
   table?: string | TTable;
   /** Canonical field -> JS property name on `table`, for renamed columns. */
   columns?: ColumnMapping<IdempotencyField>;
+  /** Optional prefix for the default/string table name. Default: none. */
+  tablePrefix?: string;
   /** Per-field value transformers for differing storage shapes. */
   transforms?: ColumnTransforms<IdempotencyField>;
   /** Clock override (epoch ms), mainly for tests. Default `Date.now`. */
@@ -197,7 +199,7 @@ export function createSqlIdempotencyStorage(
     owner,
     IDEMPOTENCY_FIELDS,
     CANONICAL_SQL_NAMES,
-    "honocube_idempotency",
+    "idempotency_keys",
     options
   );
   const now = options.now ?? (() => Date.now());

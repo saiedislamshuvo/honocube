@@ -10,8 +10,16 @@
  */
 
 import { pgTable, text, boolean, bigint, jsonb, index } from "drizzle-orm/pg-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareEmailTemplateTable(name = "email_templates") {
+export function declareEmailTemplateTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("email_templates", nameOrOptions, options);
   return pgTable(name, {
     id: text("id").primaryKey(),
     name: text("name").notNull(),

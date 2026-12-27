@@ -163,19 +163,19 @@ for (const dialect of ["sqlite", "postgresql", "d1"] as const) {
       // Write-guard CHECK (ok = 1) must actually bite.
       await expect(
         harness.execSql(
-          `INSERT INTO honocube_write_guard (id, ok) VALUES ('probe', 0)`
+          `INSERT INTO write_guards (id, ok) VALUES ('probe', 0)`
         )
       ).rejects.toThrow();
       await harness.execSql(
-        `INSERT INTO honocube_write_guard (id, ok) VALUES ('probe', 1)`
+        `INSERT INTO write_guards (id, ok) VALUES ('probe', 1)`
       );
       // Naming counter composite PK must actually bite.
       await harness.execSql(
-        `INSERT INTO honocube_naming_counter (tenant_id, series, value) VALUES ('t1', 'INV-', 1)`
+        `INSERT INTO naming_counters (tenant_id, series, value) VALUES ('t1', 'INV-', 1)`
       );
       await expect(
         harness.execSql(
-          `INSERT INTO honocube_naming_counter (tenant_id, series, value) VALUES ('t1', 'INV-', 2)`
+          `INSERT INTO naming_counters (tenant_id, series, value) VALUES ('t1', 'INV-', 2)`
         )
       ).rejects.toThrow();
     });
@@ -196,7 +196,7 @@ describe("gist SQL generation — mysql (SIMULATED, SQL-generation only)", () =>
     expect(counter.sql).toContain("PRIMARY KEY (`tenant_id`, `series`)");
     const guard = mysqlGists.find((g) => g.feature === "write-guard")!;
     expect(guard.sql).toContain("`id` varchar(191) PRIMARY KEY");
-    expect(guard.sql).toContain("CONSTRAINT `honocube_write_guard_ok` CHECK (`ok` = 1)");
+    expect(guard.sql).toContain("CONSTRAINT `write_guards_ok` CHECK (`ok` = 1)");
   });
 });
 

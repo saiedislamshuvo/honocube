@@ -112,7 +112,7 @@ describe("D1 nested transaction (P0.6)", () => {
     expect(hookRan()).toBe(false);
     expect(txCalls()).toBe(0);
     const counter = await client.execute(
-      "SELECT value FROM honocube_naming_counter"
+      "SELECT value FROM naming_counters"
     );
     expect(counter.rows).toHaveLength(0);
   });

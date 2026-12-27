@@ -13,8 +13,16 @@ import {
   jsonb,
   index,
 } from "drizzle-orm/pg-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareAutomationRuleTable(name = "automation_rules") {
+export function declareAutomationRuleTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("automation_rules", nameOrOptions, options);
   return pgTable(name, {
     id: text("id").primaryKey(),
     name: text("name").notNull(),
@@ -34,7 +42,11 @@ export function declareAutomationRuleTable(name = "automation_rules") {
   ]);
 }
 
-export function declareAutomationRunTable(name = "automation_runs") {
+export function declareAutomationRunTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("automation_runs", nameOrOptions, options);
   return pgTable(name, {
     id: text("id").primaryKey(),
     ruleId: text("rule_id").notNull(),

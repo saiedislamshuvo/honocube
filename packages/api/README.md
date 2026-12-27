@@ -142,7 +142,7 @@ Semantics worth knowing before you build on this:
 - **Fail-fast state defaults.** Declare `runtime`; implicit in-memory
   stores throw at startup on `workers` / `node-multi` (below).
 - **Naming series need their counter table.** The quickstart uses none.
-  If you add `namingSeries`, create `honocube_naming_counter` first
+  If you add `namingSeries`, create `naming_counters` first
   (DDL + seeding under "Atomicity" below) — allocation fails loudly
   without it; there is no silent scan fallback.
 - **Realtime events are ids-only.** SSE subscribers receive
@@ -242,11 +242,11 @@ Create both tables with the exported schema factories
 ```sql
 -- SQLite / D1 (PostgreSQL: same shapes, BIGINT counter value;
 -- MySQL: VARCHAR(191) keys, BIGINT value, same CHECK)
-CREATE TABLE honocube_write_guard (
+CREATE TABLE write_guards (
   id TEXT PRIMARY KEY,
   ok INTEGER NOT NULL CHECK (ok = 1)
 );
-CREATE TABLE honocube_naming_counter (
+CREATE TABLE naming_counters (
   tenant_id TEXT NOT NULL DEFAULT '',
   series TEXT NOT NULL,
   value INTEGER NOT NULL DEFAULT 0,
@@ -387,7 +387,7 @@ rows. Response headers/body are stored as JSON text; a string body
 round-trips as a string, an object body as an object.
 
 ```sql
-CREATE TABLE honocube_idempotency (
+CREATE TABLE idempotency_keys (
   key TEXT PRIMARY KEY,
   fingerprint TEXT NOT NULL,
   status TEXT NOT NULL,              -- 'in_flight' | 'completed'
@@ -398,22 +398,22 @@ CREATE TABLE honocube_idempotency (
   created_at INTEGER NOT NULL,       -- epoch ms
   expires_at INTEGER NOT NULL        -- epoch ms; lease while in_flight, TTL once completed
 );
-CREATE INDEX honocube_idempotency_expires_at_idx
-  ON honocube_idempotency (expires_at);
+CREATE INDEX idempotency_keys_expires_at_idx
+  ON idempotency_keys (expires_at);
 ```
 
 Implementing the `IdempotencyStorage` port yourself (another database,
 Redis, …) remains supported — `claim`/`complete`/`release` must be
 atomic compare-and-swap. Reference shape for SQLite/D1 (PostgreSQL:
 same, with
-`ON CONFLICT (key) DO UPDATE ... WHERE honocube_idempotency.expires_at <= $now`):
+`ON CONFLICT (key) DO UPDATE ... WHERE idempotency_keys.expires_at <= $now`):
 
 ```sql
 -- claim(key, record): one atomic statement. A returned row means the
 -- claim was acquired (fresh insert, or reclaim of an expired row);
 -- no row means another live claim/completed record exists — SELECT it
 -- and return it as `existing`.
-INSERT INTO honocube_idempotency
+INSERT INTO idempotency_keys
   (key, fingerprint, status, claim_token, created_at, expires_at)
 VALUES (?, ?, 'in_flight', ?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET
@@ -423,26 +423,26 @@ ON CONFLICT(key) DO UPDATE SET
   response_status = NULL, response_headers = NULL, response_body = NULL,
   created_at = excluded.created_at,
   expires_at = excluded.expires_at
-WHERE honocube_idempotency.expires_at <= ?   -- :now
+WHERE idempotency_keys.expires_at <= ?   -- :now
 RETURNING key;
 
 -- complete(key, claimToken, record): only the claim owner, only 2xx
 -- (delete/release instead for non-2xx so retries can re-execute).
-UPDATE honocube_idempotency
+UPDATE idempotency_keys
 SET status = 'completed', response_status = ?, response_headers = ?,
     response_body = ?, expires_at = ?
 WHERE key = ? AND claim_token = ? AND status = 'in_flight'
   AND expires_at > ?;  -- :now; an expired lease no longer owns the key
 
 -- release(key, claimToken): owner-only, in-flight only.
-DELETE FROM honocube_idempotency
+DELETE FROM idempotency_keys
 WHERE key = ? AND claim_token = ? AND status = 'in_flight';
 
 -- get(key): treat expired rows as absent.
-SELECT * FROM honocube_idempotency WHERE key = ? AND expires_at > ?; -- :now
+SELECT * FROM idempotency_keys WHERE key = ? AND expires_at > ?; -- :now
 ```
 
-Run a periodic `DELETE FROM honocube_idempotency WHERE expires_at <= ?`
+Run a periodic `DELETE FROM idempotency_keys WHERE expires_at <= ?`
 (or the shipped store's `cleanupExpired()`) to bound table growth. On
 D1, `meta.changes` / the `RETURNING` row tells you whether the
 claim/complete landed.

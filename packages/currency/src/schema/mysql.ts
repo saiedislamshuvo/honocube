@@ -25,8 +25,16 @@ import {
   datetime,
   primaryKey,
 } from "drizzle-orm/mysql-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareCurrencyTable(name = "currencies") {
+export function declareCurrencyTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("currencies", nameOrOptions, options);
   return mysqlTable(name, {
     code: varchar("code", { length: 16 }).primaryKey(),
     name: varchar("name", { length: 191 }).notNull(),
@@ -40,7 +48,11 @@ export function declareCurrencyTable(name = "currencies") {
   });
 }
 
-export function declareExchangeRateTable(name = "exchange_rates") {
+export function declareExchangeRateTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("exchange_rates", nameOrOptions, options);
   return mysqlTable(name, {
     from: varchar("from_code", { length: 16 }).notNull(),
     to: varchar("to_code", { length: 16 }).notNull(),

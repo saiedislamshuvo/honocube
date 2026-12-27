@@ -21,7 +21,7 @@ describe("atomicity: batch CAS guard (H4)", () => {
   it("guard mismatch rolls back whole batch, 409 without records, no outbox", async () => {
     const { adapter, client } = await createTestDb();
     await client.execute(
-      "CREATE TABLE IF NOT EXISTS honocube_write_guard (id TEXT PRIMARY KEY, ok INTEGER NOT NULL CHECK (ok = 1))"
+      "CREATE TABLE IF NOT EXISTS write_guards (id TEXT PRIMARY KEY, ok INTEGER NOT NULL CHECK (ok = 1))"
     );
     const [a, b] = await seed(adapter);
     const outbox: any[] = [];

@@ -150,7 +150,7 @@ Notes on the choices in that snippet — each one is deliberate:
   declare a proxy that overwrites them — otherwise clients can spoof
   another tenant's host.
 - **Naming series need a counter table.** Not used above; if you add
-  `namingSeries`, create `honocube_naming_counter` (and seed it when
+  `namingSeries`, create `naming_counters` (and seed it when
   upgrading an existing series) or allocation fails loudly. There is
   no silent scan fallback.
 - **Realtime events are ids-only.** SSE subscribers get

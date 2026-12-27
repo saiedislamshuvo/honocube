@@ -5,8 +5,16 @@
  */
 
 import { sqliteTable, text, index } from "drizzle-orm/sqlite-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareAuditTable(name = "audit_logs") {
+export function declareAuditTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("audit_logs", nameOrOptions, options);
   return sqliteTable(name, {
     id: text("id").primaryKey(),
     resource: text("resource").notNull(),

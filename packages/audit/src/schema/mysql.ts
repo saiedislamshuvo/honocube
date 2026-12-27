@@ -10,8 +10,16 @@
  */
 
 import { mysqlTable, varchar, text, json, datetime, index } from "drizzle-orm/mysql-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareAuditTable(name = "audit_logs") {
+export function declareAuditTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("audit_logs", nameOrOptions, options);
   return mysqlTable(name, {
     id: varchar("id", { length: 64 }).primaryKey(),
     resource: varchar("resource", { length: 191 }).notNull(),

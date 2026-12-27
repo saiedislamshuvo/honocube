@@ -17,6 +17,7 @@
  */
 import { getTableName, param, sql } from "drizzle-orm";
 import {
+  applyTablePrefix,
   assertSqlIdentifier,
   createColumnMapper,
   type ColumnMapping,
@@ -253,6 +254,11 @@ export interface ResolvedTableShape<TField extends string> {
 export interface TableShapeOptions<TField extends string> {
   /** Table object (typed/mapped path) or plain table name (canonical shape). */
   table?: string | Record<string, any>;
+  /**
+   * Optional prefix for the default/string table name (default: none).
+   * Ignored for a table object — that table is the developer's own.
+   */
+  tablePrefix?: string;
   columns?: ColumnMapping<TField>;
   transforms?: ColumnTransforms<TField>;
 }
@@ -295,7 +301,8 @@ export function resolveTableShape<TField extends string>(
           `A table name string assumes the canonical column names.`
       );
     }
-    tableName = assertSqlIdentifier(
+    tableName = applyTablePrefix(
+      options.tablePrefix,
       typeof options.table === "string" ? options.table : defaultTableName
     );
     sqlNames = { ...canonicalSqlNames };

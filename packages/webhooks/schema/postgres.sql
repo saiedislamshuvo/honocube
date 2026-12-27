@@ -1,7 +1,7 @@
 -- Generated from @honocube/webhooks/schema/postgres (declare*Table factories)
 -- by scripts/generate-table-gists.mjs — do not edit by hand.
 -- Copy into your migration; Honocube never creates these tables.
-CREATE TABLE "webhook_outbox" (
+CREATE TABLE "webhook_outboxeses" (
   "id" text PRIMARY KEY,
   "resource" text NOT NULL,
   "record_id" text NOT NULL,
@@ -16,7 +16,7 @@ CREATE TABLE "webhook_outbox" (
   "created_at" timestamptz NOT NULL,
   "updated_at" timestamptz NULL
 );
-CREATE INDEX "webhook_outbox_status_retry_idx" ON "webhook_outbox" ("status", "next_retry_at");
+CREATE INDEX "webhook_outboxeses_status_retry_idx" ON "webhook_outboxeses" ("status", "next_retry_at");
 CREATE TABLE "webhook_deliveries" (
   "id" text PRIMARY KEY,
   "outbox_id" text NULL,

@@ -339,8 +339,8 @@ describe("docs snippet harness", () => {
         "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
       )
     ).rows.map((r) => String(r.name));
-    expect(tables).toContain("honocube_write_guard");
-    expect(tables).toContain("honocube_naming_counter");
-    expect(tables).toContain("honocube_idempotency");
+    expect(tables).toContain("write_guards");
+    expect(tables).toContain("naming_counters");
+    expect(tables).toContain("idempotency_keys");
   });
 });

@@ -10,8 +10,16 @@
  */
 
 import { pgTable, text, integer, jsonb, boolean, bigint, index, uniqueIndex } from "drizzle-orm/pg-core";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareMetadataDefinitionTable(name = "metadata_definitions") {
+export function declareMetadataDefinitionTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("metadata_definitions", nameOrOptions, options);
   return pgTable(name, {
     id: text("id").primaryKey(),
     // '' = shared (or plain, tenancy disabled); tenant id = own.
@@ -44,7 +52,8 @@ export function declareMetadataDefinitionTable(name = "metadata_definitions") {
  * validated against the definitions at write time and are not core
  * reporting data.
  */
-export function declareMetadataTable(name: string) {
+export function declareMetadataTable(name: string, options?: TableNameOptions) {
+  name = resolveTableName(name, options);
   if (!name) {
     throw new Error(
       'declareMetadataTable: table name is required — name it after your resource, e.g. declareMetadataTable("purchase_order_metadatas").'
@@ -74,7 +83,11 @@ export type MetadataTable = ReturnType<typeof declareMetadataTable>;
  * a tenant id is that tenant's own, shadowing the shared object
  * with the same name for that tenant only.
  */
-export function declareCustomObjectTable(name = "custom_objects") {
+export function declareCustomObjectTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("custom_objects", nameOrOptions, options);
   return pgTable(name, {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull().default(""),
@@ -93,7 +106,11 @@ export function declareCustomObjectTable(name = "custom_objects") {
  * Custom-object records table: one generic table for every object,
  * one JSON values object per record, tenant-scoped.
  */
-export function declareCustomRecordTable(name = "custom_records") {
+export function declareCustomRecordTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("custom_records", nameOrOptions, options);
   return pgTable(name, {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull().default(""),
@@ -115,7 +132,11 @@ export type CustomRecordTable = ReturnType<typeof declareCustomRecordTable>;
  * (tenant, key); `tenant_id ''` is the single-mode bucket. `value`
  * is JSON-encoded text so the type round-trips.
  */
-export function declareSettingsTable(name = "settings") {
+export function declareSettingsTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("settings", nameOrOptions, options);
   return pgTable(name, {
     tenantId: text("tenant_id").notNull().default(""),
     key: text("key").notNull(),

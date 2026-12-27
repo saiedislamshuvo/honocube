@@ -4,12 +4,12 @@
  * The kernel owns no schema by default; these tables exist only when a
  * deployment opts into the features that need them:
  *
- * - `honocube_write_guard` — required for CAS-bearing writes on batch
+ * - `write_guards` — required for CAS-bearing writes on batch
  *   drivers without interactive transactions (D1, neon-http) when
  *   `atomicity: { writeGuard: true }` is configured. One guard row is
  *   inserted (and removed) inside each guarded batch; `CHECK (ok = 1)`
  *   makes a CAS mismatch abort and roll back the whole batch.
- * - `honocube_naming_counter` — required by naming series (unless a
+ * - `naming_counters` — required by naming series (unless a
  *   custom counter port or the explicit legacy-scan opt-in is used).
  *   Keyed by (tenant_id, series); allocation is a single atomic
  *   INSERT ... ON CONFLICT/DUPLICATE KEY statement, so concurrent
@@ -45,8 +45,16 @@ import {
 } from "./naming-counter.js";
 import { assertSqlIdentifier } from "@honocube/contracts";
 import { sql } from "drizzle-orm";
+import {
+  resolveTableName,
+  type TableNameOptions,
+} from "@honocube/contracts";
 
-export function declareMysqlWriteGuardTable(name = "honocube_write_guard") {
+export function declareMysqlWriteGuardTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("write_guards", nameOrOptions, options);
   assertSqlIdentifier(name);
   return mysqlTable(name, {
     id: varchar("id", { length: 191 }).primaryKey(),
@@ -54,7 +62,11 @@ export function declareMysqlWriteGuardTable(name = "honocube_write_guard") {
   }, (t) => [check(writeGuardConstraintName(name), sql`${t.ok} = 1`)]);
 }
 
-export function declareMysqlNamingCounterTable(name = "honocube_naming_counter") {
+export function declareMysqlNamingCounterTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("naming_counters", nameOrOptions, options);
   assertSqlIdentifier(name);
   return mysqlTable(name, {
     tenantId: varchar("tenant_id", { length: 191 }).notNull().default(""),
@@ -72,10 +84,11 @@ export function declareMysqlNamingCounterTable(name = "honocube_naming_counter")
  */
 export async function seedMysqlNamingCounter(
   executor: any,
-  seed: { tenantId?: string; series: string; value: number; table?: string }
+  seed: { tenantId?: string; series: string; value: number; table?: string; tablePrefix?: string }
 ): Promise<void> {
   await createSqlNamingCounter("mysql", executor, {
     table: seed.table,
+    tablePrefix: seed.tablePrefix,
   }).seed(seed);
 }
 
@@ -94,7 +107,11 @@ export async function seedMysqlNamingCounter(
  * (mode number); response body/headers are `mediumtext` JSON text.
  * The expiry index backs `cleanupExpired` and reclaim scans.
  */
-export function declareMysqlIdempotencyTable(name = "honocube_idempotency") {
+export function declareMysqlIdempotencyTable(
+  nameOrOptions?: string | TableNameOptions,
+  options?: TableNameOptions
+) {
+  const name = resolveTableName("idempotency_keys", nameOrOptions, options);
   assertSqlIdentifier(name);
   return mysqlTable(name, {
     key: varchar("key", { length: 191 }).primaryKey(),
