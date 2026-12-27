@@ -217,11 +217,48 @@ export interface AppLogger {
 }
 
 
+/** One structured request observation (observability hooks). */
+export interface RequestObservation {
+  requestId: string;
+  resource: string;
+  method: string;
+  path: string;
+  status: number;
+  durationMs: number;
+  slow: boolean;
+  error?: string;
+}
+
+/**
+ * Observability (opt-in, no vendor): structured request timing via
+ * the AppLogger plus developer metrics/tracing sinks. Absent = off.
+ */
+export interface ObservabilityConfig {
+  /** Slow-request threshold in ms. Default 1000. */
+  slowMs?: number;
+  /** Log through AppLogger (info/warn slow/error). Default true. */
+  log?: boolean;
+  onRequest?: (observation: RequestObservation) => void;
+  onSlowRequest?: (observation: RequestObservation) => void;
+  onError?: (observation: RequestObservation, error: unknown) => void;
+}
+
+export type RateLimitKeyBy = "ip" | "tenant" | "user" | "api-key" | "tenant-user";
+
 export interface RateLimitConfig<
   Env extends Record<string, unknown> = Record<string, unknown>,
   AppContext = any
 > {
+  /** Opt-in: no rateLimit config = off. `enabled: false` on a resource disables an inherited app limit. */
+  enabled?: boolean;
   limit: number;
+  /**
+   * Counter identity. Default "ip" (path+ip). "tenant"/"user" read
+   * tenantId/userId (or id) from appContext; "api-key" hashes the
+   * x-api-key header (never stored raw); missing identity falls
+   * back to ip so anonymous traffic is still limited.
+   */
+  keyBy?: RateLimitKeyBy;
   window?: string; // e.g., '1m', '1h'
   windowMs?: number; // e.g., 60000
   key?: (c: Context<{ Bindings: Env }>, appContext: AppContext) => string | Promise<string>;
@@ -1442,8 +1479,9 @@ export interface AppConfig<Env extends Record<string, unknown> = Record<string, 
    */
   state?: RuntimeStateConfig;
   middleware?: MiddlewareHandler<{ Bindings: Env }>[];
-  schema?: Record<string, any>; // Global schema for convenience
+  schema?: Record<string, unknown>; // Global schema for convenience
   logger?: AppLogger; // Global framework logger
+  observability?: ObservabilityConfig; // Opt-in request timing/metrics hooks
   cache?: AppCache; // Global cache provider
   rateLimiter?: RateLimiter | RateLimitStore; // Global rate limiter
   rateLimit?: RateLimitConfig<Env, AppContext>; // Global rate limit config

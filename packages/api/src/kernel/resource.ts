@@ -14,6 +14,7 @@ import { getTimestampFieldsFor } from "../kernel/timestamps.js";
 import { createWithResolver } from "../kernel/with-resolver.js";
 import { createEventPublisher } from "../events/publisher.js";
 import { createServicePolicies } from "../infra/services.js";
+import { createObservabilityMiddleware } from "../infra/observability.js";
 import { createRealtimePolicy } from "../http/realtime.js";
 import { createUploadProcessor } from "../kernel/uploads.js";
 import { generateSeriesNumber as generateSeriesNumberImpl } from "../kernel/naming-series.js";
@@ -275,6 +276,12 @@ export function defineResourceRouter<
    * interface.
    */
   const resolveStrategy = createStrategyResolver(globalConfig);
+
+  // Observability first so timing covers everything (opt-in).
+  const observabilityMiddleware = createObservabilityMiddleware(
+    globalConfig?.observability, globalConfig?.logger, config.name
+  );
+  if (observabilityMiddleware) app.use(observabilityMiddleware);
 
   // Apply Global App Middleware
   if (globalConfig?.middleware) {

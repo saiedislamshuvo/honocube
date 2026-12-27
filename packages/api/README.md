@@ -447,6 +447,35 @@ Run a periodic `DELETE FROM idempotency_keys WHERE expires_at <= ?`
 D1, `meta.changes` / the `RETURNING` row tells you whether the
 claim/complete landed.
 
+## Rate limit, observability, benchmarks & pooling
+
+Rate limiting is opt-in (no `rateLimit` config = off), per-resource
+override wins, `enabled: false` disables an inherited limit.
+`keyBy: "ip" | "tenant" | "user" | "api-key" | "tenant-user"`
+(default ip; api-key is hashed, never stored raw). Stores: memory
+(single process), `createRedisRateLimiter` / Upstash (exact, Lua),
+`createKvRateLimitStore` (Cloudflare KV, approximate — eventually
+consistent), or your own `RateLimitStore`. No table by default.
+429 responses carry `Retry-After` + `RateLimit-*` headers.
+
+Observability is opt-in hooks, no vendor package:
+`observability: { slowMs, onRequest, onSlowRequest, onError }`
+emits structured `{ requestId, resource, method, path, status,
+durationMs, slow }` and sets `x-request-id`; `createMemoryMetrics()`
+is a small in-memory sink. Absent config = no middleware.
+
+Benchmark: `node scripts/benchmark.mjs --rows 10000 --concurrency 20`
+(after `npm run build`) seeds and reports p50/p95/errors for
+list/filtered/aggregate/create/batch-create. Pooling recipes:
+Postgres — one pool per process (`pg` Pool max ≈ 10–20, or PgBouncer
+transaction mode for many instances; Workers use Hyperdrive/Neon
+HTTP); MySQL — `mysql2` pool `connectionLimit` ≈ 10 per instance,
+watch `max_connections` across instances; SQLite/D1 — no pool,
+single writer, batch writes, index filter/sort columns. Size pools
+by DB CPU, not app instances: total connections ≈ 2× DB cores is a
+sane starting ceiling.
+
+
 ## License
 
 MIT © [Saied Islam Shuvo](https://github.com/saiedislamshuvo)

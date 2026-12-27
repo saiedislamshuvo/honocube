@@ -349,3 +349,41 @@ export function createUpstashRateLimiter(
     },
   };
 }
+
+/** Minimal Cloudflare KV shape (developer binding; no SDK dependency). */
+export interface KvLike {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  delete?(key: string): Promise<void>;
+}
+
+/**
+ * Rate-limit store over Cloudflare KV — no table, no package.
+ * Fixed-window counter per key+window with KV TTL expiry.
+ * Caveat, honestly: KV is eventually consistent and read-modify-write
+ * here is not atomic, so under heavy concurrency the limit is
+ * approximate (edge abuse protection, not billing-grade metering).
+ * For exact limits use Redis/Upstash (Lua) or Durable Objects via
+ * your own RateLimitStore.
+ */
+export function createKvRateLimitStore(kv: KvLike): RateLimitStore {
+  return {
+    async increment(key, cost, limit, windowMs) {
+      const now = Date.now();
+      const windowStart = Math.floor(now / windowMs) * windowMs;
+      const kvKey = `ratelimit:${key}:${windowStart}`;
+      const reset = Math.max(1, Math.ceil((windowStart + windowMs - now) / 1000));
+      const current = Number((await kv.get(kvKey)) ?? 0) || 0;
+      if (current + cost > limit) {
+        return { allowed: false, limit, remaining: Math.max(0, limit - current), reset, retryAfter: reset };
+      }
+      const next = current + cost;
+      await kv.put(kvKey, String(next), { expirationTtl: Math.max(60, Math.ceil(windowMs / 1000) * 2) });
+      return { allowed: true, limit, remaining: Math.max(0, limit - next), reset };
+    },
+    async reset(key) {
+      // Windowed keys expire by TTL; delete current window best-effort.
+      await kv.delete?.(`ratelimit:${key}:${Math.floor(Date.now() / 60000) * 60000}`);
+    },
+  };
+}
