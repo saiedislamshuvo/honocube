@@ -44,7 +44,7 @@ docs with `docs.authorize` instead of `docs.public`. See
 | `name` | `string` | The unique name for the resource (used in URLs). |
 | `table` | `AnyTable` | The Drizzle table object. |
 | `validator` | `StandardSchema \| { create: StandardSchema, update: StandardSchema }` | Schema(s) for validating incoming data. Any [Standard Schema](https://standardschema.dev) validator works — Zod, Valibot, ArkType. |
-| `methods` | `ResourceMethodName[]` | Which operations to enable. Default: `list/detail/create/update/delete`. Opt-in: `transition`, `batch-create`, `batch-update`, `batch-delete`, `batch-transition`, `aggregate`, `import`, `restore` (transition routes also require a `workflow` config, `import` an `import` config plus the import plugin, `restore` a `softDelete` config). Nothing mounts from config presence alone; unknown names throw. |
+| `methods` | `ResourceMethodName[]` | Which operations to enable. Default: `list/detail/create/update/delete`. Opt-in: `transition`, `batch-create`, `batch-update`, `batch-delete`, `batch-transition`, `aggregate`, `import`, `restore` (transition routes also require a `workflow` config, `import` a `defineImport` descriptor plus the import plugin, `restore` a `softDelete` config). Nothing mounts from config presence alone; unknown names throw. |
 | `middleware` | `MiddlewareHandler[]` | Hono middleware specific to this resource. |
 | `public` | `boolean` | Explicitly allow unauthenticated access. Default `false` — access is fail-closed: no `roles`/`permissions`/`authorize` policy and no `public: true` denies every operation. Demo only. |
 | `roles` | `string[] \| Partial<Record<ResourceMethodName, string[]>>` | Allowed roles for all methods, or per method. Matched against `auth.getRole` / context role. |
@@ -102,18 +102,20 @@ Consequences worth knowing:
   expectedState? }` or `POST /batch-transition { ids, action }`
   (opt-in, workflow required) with compare-and-swap on the current
   state. Detail responses carry server-computed `allowedActions`.
-- **Import is one route**: `POST /import { rows, dryRun?, mode? }`
-  (opt-in, JSON only — CSV parsing is the client's job; requires
-  `createImportPlugin()` installed, otherwise composing the API throws
-  at startup). Each row succeeds or fails independently; the report is
-  `{ created, updated, unchanged, errors: [{ index, code, message }] }`
-  plus the row payloads behind the counts. `dryRun: true` is the
-  preview — full validation, no writes, hooks, audit, or naming-series
-  consumption, under the same `import` permission. `mode` is `upsert`
-  by default; `create-only` / `update-only` only when the server allows
-  them via `import.modes`. Duplicate lookup keys in one payload are row
-  errors (first row wins). Rows are capped by
-  `import.maxRowsPerRequest` (default 100) — chunk larger imports.
+- **Import config lives outside the resource**: declare
+  `defineImport({ name, sheets })` from `@honocube/import` and pass it
+  to `createImportPlugin({ imports: [...] })`. Flat route:
+  `POST /import { rows, dryRun?, mode? }` (opt-in, JSON only —
+  CSV/Excel parsing is the client's job). Workbook routes:
+  `GET /imports/:name/template`, `POST /imports/:name/preview`,
+  `POST /imports/:name/run` with `{ sheets: { [sheet]: rows[] } }` —
+  nested parent/child sheets, dynamic pivot columns, separated
+  values, and foreign lookups in one import. Each row succeeds or
+  fails independently through the same write pipeline as batch; the
+  report is `{ created, updated, unchanged, skipped, errors }` plus
+  row payloads. `dryRun`/preview is full validation with no writes.
+  `mode` is `upsert` by default; `create-only` / `update-only` only
+  when the sheet allows them. Duplicate lookup keys are row errors.
 - **Restore**: with `softDelete` configured and `"restore"` opted in,
   `POST /:id/restore` resurrects a trashed record under its own
   `restore` permission (no child cascade). A unique value reused while

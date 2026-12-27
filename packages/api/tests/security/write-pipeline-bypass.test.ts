@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts, comments } from "../fixtures/db.js";
-import { createImportPlugin } from "../../../import/src/index.js";
+import { createImportPlugin, defineImport } from "../../../import/src/index.js";
 
 /**
  * Phase 3 (epic #384): shared write pipeline bypass regressions.
@@ -209,7 +209,7 @@ describe("shared write pipeline bypasses", () => {
     const cap = capture();
     const app = createApp({
       adapter,
-      plugins: [createImportPlugin(), cap.plugin],
+      plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug" }] })] }), cap.plugin],
       audit: { mode: "sync" },
       ...appExtra,
     } as any);
@@ -220,7 +220,6 @@ describe("shared write pipeline bypasses", () => {
         title: z.string(), slug: z.string().optional(),
         status: z.string().optional(), price: z.number().optional(),
       }),
-      import: { lookupBy: "slug" },
       audit: true, outbox: true,
       ...extra,
     } as any);
@@ -314,13 +313,12 @@ describe("shared write pipeline bypasses", () => {
     const { adapter } = await createTestDb();
     const app = createApp({
       adapter,
-      plugins: [createImportPlugin(), guard],
+      plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug" }] })] }), guard],
     } as any);
     const resource = app.defineResource({
       public: true, name: "posts", table: posts,
       methods: ["create", "update", "batch-update", "import"],
       validator: z.object({ title: z.string().optional(), slug: z.string().optional() }),
-      import: { lookupBy: "slug" },
     } as any);
     const seed: any = await adapter.insert(posts, { title: "a", slug: "s1" });
 
@@ -341,13 +339,12 @@ describe("shared write pipeline bypasses", () => {
     await client.execute(`CREATE VIRTUAL TABLE IF NOT EXISTS posts_fts USING fts5(title, content);`);
     const app = createApp({
       adapter,
-      plugins: [createImportPlugin()],
+      plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug" }] })] })],
     } as any);
     const resource = app.defineResource({
       public: true, name: "posts", table: posts, queryKey: "posts",
       methods: ["list", "create", "update", "batch-update", "import"],
       validator: z.object({ title: z.string(), slug: z.string().optional(), content: z.string().optional() }),
-      import: { lookupBy: "slug" },
       search: {
         fields: ["title", "content"], strategy: "fts5",
         virtualTable: { tableName: "posts_fts", sync: "hooks" },

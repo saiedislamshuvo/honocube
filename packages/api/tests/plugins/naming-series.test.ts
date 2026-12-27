@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 
-import { createImportPlugin } from "../../../import/src/index.js";
+import { createImportPlugin, defineImport } from "../../../import/src/index.js";
 describe("Configurable Naming Series Engine", () => {
   it("generates standard sequential series numbers on create (INV-{YYYY}-{#####})", async () => {
     const { adapter } = await createTestDb();
@@ -384,7 +384,7 @@ describe("Configurable Naming Series Engine", () => {
 
   it("assigns sequential series numbers to rows during batch import", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ plugins: [createImportPlugin()], adapter });
+    const app = createApp({ plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "title", }] })] })], adapter });
 
     const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
@@ -396,9 +396,6 @@ describe("Configurable Naming Series Engine", () => {
       namingSeries: {
         field: "slug",
         pattern: "IMP-{#####}",
-      },
-      import: {
-        lookupBy: "title",
       },
     });
 

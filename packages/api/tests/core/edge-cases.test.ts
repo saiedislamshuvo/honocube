@@ -4,7 +4,7 @@ import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
 import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts, users, tags, postTags, comments } from "../fixtures/db.js";
 
-import { createImportPlugin } from "../../../import/src/index.js";
+import { createImportPlugin, defineImport } from "../../../import/src/index.js";
 describe("Framework Edge Cases & Deep Branch Coverage", () => {
   it("covers isDefaultNotFound, custom 404 responses, and default logger methods", async () => {
     const { adapter } = await createTestDb();
@@ -288,7 +288,7 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
 
   it("covers import under strategy: 'none' for creates, updates, and OCC failure", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ plugins: [createImportPlugin()], adapter, strategy: "none" }); // Exercises non-batch import lines 1623-1643 and 1721-1743
+    const app = createApp({ plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug", maxRowsPerRequest: 10 }] })] })], adapter, strategy: "none" }); // Exercises non-batch import lines 1623-1643 and 1721-1743
 
     const tag1: any = await adapter.insert(tags, { name: "NoneTag1" });
     const tag2: any = await adapter.insert(tags, { name: "NoneTag2" });
@@ -304,7 +304,6 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
       table: posts,
       methods: ["import"],
       versionControl: { field: "version" },
-      import: { lookupBy: "slug", maxRowsPerRequest: 10 },
       relations: {
         many: [
           {
@@ -425,7 +424,8 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
 
   it("covers import with relations updates in batch mode and timestamps", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp<{ Bindings: Record<string, unknown> }, { tenantId: string }>({ plugins: [createImportPlugin()],
+    const app = createApp<{ Bindings: Record<string, unknown> }, { tenantId: string }>({ plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug",
+        maxRowsPerRequest: 10, }] })] })],
       adapter,
       getContext: () => ({ tenantId: "t-import" }),
     });
@@ -444,10 +444,6 @@ describe("Framework Edge Cases & Deep Branch Coverage", () => {
       timestamps: true,
       scope: (cols, { eq }, ctx) => eq(cols.tenantId, ctx.tenantId),
       methods: ["import"],
-      import: {
-        lookupBy: "slug",
-        maxRowsPerRequest: 10,
-      },
       relations: {
         many: [
           {

@@ -4,7 +4,7 @@ import { sqliteTable, integer, text } from "drizzle-orm/sqlite-core";
 import { createApp } from "../../src/config/factory.js";
 import { createDrizzleAdapter } from "../../src/data/drizzle.js";
 import { createTestDb, posts, comments } from "../fixtures/db.js";
-import { createImportPlugin } from "../../../import/src/index.js";
+import { createImportPlugin, defineImport } from "../../../import/src/index.js";
 
 /**
  * Transactional posting seam: workflow.hooks.transactionalAfterTransition
@@ -78,7 +78,6 @@ async function setup(opts: any = {}) {
     outbox: true,
     audit: true,
     methods: ["list", "detail", "create", "transition", "batch-transition", "import"],
-    import: { lookupBy: "title" },
     relations: {
       many: [{
         name: "items", table: comments, foreignKey: "postId", referenceKey: "id",
@@ -395,7 +394,7 @@ describe("transactionalAfterTransition (posting seam)", () => {
   it("dry-run never calls the hook (import preview; no transition dry-run surface exists)", async () => {
     let hookCalls = 0;
     const { resource } = await setup({
-      plugins: [createImportPlugin()],
+      plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "title" }] })] })],
       hooks: {
         transactionalAfterTransition: async () => { hookCalls++; },
       },

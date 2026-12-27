@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts, users } from "../fixtures/db.js";
 
-import { createImportPlugin } from "../../../import/src/index.js";
+import { createImportPlugin, defineImport } from "../../../import/src/index.js";
 describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
   describe("Method-Level RBAC", () => {
     it("restricts all endpoints when config.roles is an array", async () => {
@@ -512,7 +512,7 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
       const { adapter } = await createTestDb();
 
       const currentRole = "viewer";
-      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ plugins: [createImportPlugin()],
+      const app = createApp<{ Bindings: Record<string, unknown> }, { role: string }>({ plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "title", }] })] })],
         adapter,
         getContext: () => ({ role: currentRole }),
       });
@@ -527,9 +527,6 @@ describe("RBAC and FLAC (Role-Based & Field-Level Access Control)", () => {
         fieldViolationStrategy: "reject",
         fields: {
           status: { write: ["admin"] },
-        },
-        import: {
-          lookupBy: "title",
         },
       });
 

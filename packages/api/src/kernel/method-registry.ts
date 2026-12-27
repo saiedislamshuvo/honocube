@@ -37,7 +37,7 @@ export interface ResourceMethodDefinition {
   /** For `alias` entries: the method whose enablement mounts this route. */
   aliasOf?: string;
   /** Config key that must also be present for the route to mount. */
-  requiresConfig?: "import" | "workflow" | "softDelete";
+  requiresConfig?: "workflow" | "softDelete";
   /** Short human summary used by OpenAPI generation. */
   summary: string;
 }
@@ -57,7 +57,7 @@ export const RESOURCE_METHOD_REGISTRY = [
   { name: "batch-delete", httpMethod: "POST", path: "/batch-delete", gating: "opt-in", summary: "Batch delete records" },
   { name: "batch-transition", httpMethod: "POST", path: "/batch-transition", gating: "opt-in", requiresConfig: "workflow", summary: "Batch workflow transition" },
   { name: "aggregate", httpMethod: "GET", path: "/aggregate", gating: "opt-in", summary: "Query aggregations" },
-  { name: "import", httpMethod: "POST", path: "/import", gating: "opt-in", requiresConfig: "import", summary: "Import rows (dryRun for preview)" },
+  { name: "import", httpMethod: "POST", path: "/import", gating: "opt-in", summary: "Import rows (defineImport sheet; dryRun for preview)" },
   { name: "restore", httpMethod: "POST", path: "/:id/restore", gating: "opt-in", requiresConfig: "softDelete", summary: "Restore soft-deleted record" },
   // Opt-in only: hierarchy/master-data config alone never mounts this
   // cross-tenant write surface; selecting it without a subsidiary
@@ -134,7 +134,6 @@ export function enabledOperations(
     if (def.gating === "conditional") return false;
     const owner = def.gating === "alias" ? def.aliasOf! : def.name;
     if (!methods.has(owner as ResourceMethodName)) return false;
-    if (def.requiresConfig === "import" && !config?.import) return false;
     if (def.requiresConfig === "workflow" && !config?.workflow) return false;
     if (def.requiresConfig === "softDelete" && !config?.softDelete) return false;
     // Explicit aggregate disable wins over method selection.

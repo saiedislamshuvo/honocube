@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts, users } from "../fixtures/db.js";
-import { createImportPlugin } from "../../../import/src/index.js";
+import { createImportPlugin, defineImport } from "../../../import/src/index.js";
 
 const json = (body: any) => ({
   method: "POST",
@@ -247,7 +247,7 @@ describe("P0.3 stretch H10: import result projection + collapsed errors", () => 
     const events: any[] = [];
     const app = createApp({
       adapter,
-      plugins: [createImportPlugin()],
+      plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug" }] })] })],
       onEvent: (e: any) => { events.push(e); },
       getContext: () => ({ role: "user", tenantId: "org-a" }),
       tenancy: { field: "tenantId", resolve: (_c: any, ctx: any) => ctx.tenantId },
@@ -256,7 +256,6 @@ describe("P0.3 stretch H10: import result projection + collapsed errors", () => 
     const resource = app.defineResource({
       public: true, name: "posts", table: posts,
       methods: ["import"],
-      import: { lookupBy: "slug" },
       hidden: ["content"],
       fields: { price: { read: ["admin"] } },
       softDelete: "deletedAt",
@@ -316,11 +315,10 @@ describe("P0.3 stretch H10: import result projection + collapsed errors", () => 
 
   it("FK resolution error does not echo the probed value", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter, plugins: [createImportPlugin()] } as any);
+    const app = createApp({ adapter, plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug" }] })] })] } as any);
     const resource = app.defineResource({
       public: true, name: "posts", table: posts,
       methods: ["import"],
-      import: { lookupBy: "slug" },
       relations: { one: [{ name: "author", table: users, foreignKey: "authorId", referenceKey: "id" }] },
       validator: z.object({ title: z.string(), slug: z.string(), authorId: z.number().optional() }),
     } as any);

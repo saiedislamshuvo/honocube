@@ -19,6 +19,7 @@ import type { AuditEntry } from "./audit.js";
 import type { OutboxRecord } from "./outbox.js";
 import type { RealtimeEvent } from "./realtime.js";
 import type { RuntimeKind, RuntimeStateConfig } from "./memory-store.js";
+import type { ImportReport, ImportSheetConfig } from "./import.js";
 
 /** The plugin API version this release of the kernel speaks. */
 export const PLUGIN_API_VERSION = 1 as const;
@@ -126,6 +127,22 @@ export interface PluginResourceInfo<AppContext = unknown> {
    * plugins may ignore it. No table/policy internals are exposed.
    */
   metadata?: boolean;
+  /** Field names of the resource (names only), for template generation. */
+  fields?: string[];
+  /**
+   * Kernel seam: import rows into this resource through the shared
+   * write pipeline, using the sheet config from a `defineImport`
+   * descriptor. The import plugin orchestrates sheets/transforms and
+   * calls this per sheet — never HTTP self-calls. Authorization,
+   * tenancy, FLAC, workflow, audit/outbox all run exactly as the
+   * resource's own import route.
+   */
+  importRows?: (
+    c: PluginRequestContext<AppContext>,
+    sheet: ImportSheetConfig,
+    rows: Record<string, unknown>[],
+    options?: { dryRun?: boolean; mode?: string }
+  ) => Promise<ImportReport>;
 }
 
 /**

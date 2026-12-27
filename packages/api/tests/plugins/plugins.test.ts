@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 
-import { createImportPlugin } from "../../../import/src/index.js";
+import { createImportPlugin, defineImport } from "../../../import/src/index.js";
 describe("Enterprise & Core Plugins", () => {
   it("enforces optimistic concurrency control (OCC)", async () => {
     const { adapter } = await createTestDb();
@@ -148,15 +148,12 @@ describe("Enterprise & Core Plugins", () => {
 
   it("handles data import with row chunk limits and updates existing records", async () => {
     const { adapter } = await createTestDb();
-    const { defineResource } = createApp({ plugins: [createImportPlugin()], adapter });
+    const { defineResource } = createApp({ plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug",
+        maxRowsPerRequest: 5, }] })] })], adapter });
 
     const postsResource = defineResource({ public: true, name: "posts",
       table: posts,
       methods: ["list", "detail", "create", "update", "delete", "import"],
-      import: {
-        lookupBy: "slug",
-        maxRowsPerRequest: 5,
-      },
       validator: z.object({
         title: z.string(),
         slug: z.string(),

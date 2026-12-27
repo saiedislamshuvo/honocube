@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts } from "../fixtures/db.js";
 
-import { createImportPlugin } from "../../../import/src/index.js";
+import { createImportPlugin, defineImport } from "../../../import/src/index.js";
 describe("Batch and Import Lifecycle Hooks", () => {
   it("triggers beforeBatchUpdate and afterBatchUpdate and can filter IDs", async () => {
     const { adapter } = await createTestDb();
@@ -59,13 +59,12 @@ describe("Batch and Import Lifecycle Hooks", () => {
 
   it("triggers beforeImport and afterImport with stats", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ plugins: [createImportPlugin()], adapter });
+    const app = createApp({ plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug", maxRowsPerRequest: 10 }] })] })], adapter });
     let afterImportResults: any;
 
     const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       methods: ["list", "detail", "create", "update", "delete", "import"],
-      import: { lookupBy: "slug", maxRowsPerRequest: 10 },
       validator: z.object({ title: z.string(), slug: z.string() }),
       hooks: {
         beforeImport: (rows) => {
@@ -95,12 +94,11 @@ describe("Batch and Import Lifecycle Hooks", () => {
 
   it("enforces import payload validation, max row limits, and empty payload handling", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ plugins: [createImportPlugin()], adapter });
+    const app = createApp({ plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug", maxRowsPerRequest: 2 }] })] })], adapter });
 
     const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       methods: ["import"],
-      import: { lookupBy: "slug", maxRowsPerRequest: 2 },
       validator: z.object({ title: z.string(), slug: z.string() }),
     });
 
@@ -142,7 +140,7 @@ describe("Batch and Import Lifecycle Hooks", () => {
   it("handles scope and soft-delete collisions, validation errors, and unchanged rows during import", async () => {
     const { adapter } = await createTestDb();
     const tenant = "tenant-A";
-    const app = createApp<{ Bindings: Record<string, unknown> }, { tenantId: string }>({ plugins: [createImportPlugin()],
+    const app = createApp<{ Bindings: Record<string, unknown> }, { tenantId: string }>({ plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug", maxRowsPerRequest: 10 }] })] })],
       adapter,
       getContext: () => ({ tenantId: tenant }),
     });
@@ -163,7 +161,6 @@ describe("Batch and Import Lifecycle Hooks", () => {
       methods: ["import"],
       softDelete: "deletedAt",
       scope: (cols, { eq }, ctx) => eq(cols.tenantId, ctx.tenantId),
-      import: { lookupBy: "slug", maxRowsPerRequest: 10 },
       validator: z.object({
         title: z.string().min(3),
         slug: z.string(),
@@ -206,7 +203,12 @@ describe("Batch and Import Lifecycle Hooks", () => {
 
   it("handles composite and alternative lookupBy keys, OCC, and relations in import", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ plugins: [createImportPlugin()], adapter }); // default batch strategy
+    const app = createApp({ plugins: [createImportPlugin({ imports: [
+      defineImport({ name: "posts-import", sheets: [{ resource: "posts",
+        // Compound lookup key: [tenantId, slug]
+        lookupBy: ["tenantId", "slug"], maxRowsPerRequest: 10 }] }),
+      defineImport({ name: "posts_alt-import", sheets: [{ resource: "posts_alt", lookupBy: [["slug"], ["title"]] }] }),
+    ] })], adapter }); // default batch strategy
 
     const { comments, postTags, tags } = await import("../fixtures/db.js");
     const tag1: any = await adapter.insert(tags, { name: "ImportTag" });
@@ -218,11 +220,6 @@ describe("Batch and Import Lifecycle Hooks", () => {
       table: posts,
       methods: ["import"],
       versionControl: { field: "version" },
-      import: {
-        // Compound lookup key: [tenantId, slug]
-        lookupBy: ["tenantId", "slug"],
-        maxRowsPerRequest: 10,
-      },
       relations: {
         many: [
           {
@@ -292,9 +289,6 @@ describe("Batch and Import Lifecycle Hooks", () => {
     const altLookupResource = app.defineResource({ public: true, name: "posts_alt",
       table: posts,
       methods: ["import"],
-      import: {
-        lookupBy: [["slug"], ["title"]],
-      },
       validator: z.object({ title: z.string(), slug: z.string(), tenantId: z.string() }),
     });
 

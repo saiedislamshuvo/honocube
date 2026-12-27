@@ -60,9 +60,10 @@ export function defineResourceRouter<
     resourceConfig: symbol;
     realtimePolicy: symbol;
     recordAuthorizer: symbol;
+    importService: symbol;
   }
 ): ResourceApp<Env, TSelect, TInsert> {
-  const { resourceConfig: RESOURCE_CONFIG, realtimePolicy: REALTIME_POLICY, recordAuthorizer: RECORD_AUTHORIZER } = symbols;
+  const { resourceConfig: RESOURCE_CONFIG, realtimePolicy: REALTIME_POLICY, recordAuthorizer: RECORD_AUTHORIZER, importService: IMPORT_SERVICE } = symbols;
   const app = new Hono<{ Bindings: Env }>();
 
   // Fail-fast defaults (P0.6) for standalone defineResource callers who
@@ -678,11 +679,12 @@ export function defineResourceRouter<
   }
 
   // Import Engine
-  mountImportRoutes(app, {
+  const { importRows } = mountImportRoutes(app, {
     config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess,
     resolveTenancyContext, buildConstraintConditions, writePipeline,
     emitEvent, invalidateCache, versionControl, methods, finalize,
   });
+  (app as any)[IMPORT_SERVICE] = importRows;
   // Custom Actions
   mountCustomActions(app, { config, globalConfig, getAdapter, getContext, checkRateLimit, checkAccess });
 

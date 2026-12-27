@@ -3,11 +3,11 @@ import { z } from "zod";
 import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts, users } from "../fixtures/db.js";
 
-import { createImportPlugin } from "../../../import/src/index.js";
+import { createImportPlugin, defineImport } from "../../../import/src/index.js";
 describe("Declarative Import Engine: Foreign Key Resolution", () => {
   it("resolves foreign keys in POST /import (dryRun and execute) via relations.one", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ plugins: [createImportPlugin()], adapter });
+    const app = createApp({ plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug", }] })] })], adapter });
 
     // Seed users
     const alice: any = await adapter.insert(users, { name: "Alice Smith", email: "alice@example.com" });
@@ -16,9 +16,6 @@ describe("Declarative Import Engine: Foreign Key Resolution", () => {
     const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       methods: ["list", "create", "import"],
-      import: {
-        lookupBy: "slug",
-      },
       relations: {
         one: [
           { name: "author", table: users, foreignKey: "authorId", referenceKey: "id" },
@@ -75,18 +72,9 @@ describe("Declarative Import Engine: Foreign Key Resolution", () => {
     expect(savedInDb.authorId).toBe(alice.id);
   });
 
-  it("supports explicit foreign key resolution rules via config.import.foreignKeys", async () => {
+  it("supports explicit foreign key resolution rules via defineImport sheet foreignKeys", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ plugins: [createImportPlugin()], adapter });
-
-    // Seed user with email or name
-    const charlie: any = await adapter.insert(users, { name: "Charlie Brown", email: "charlie@example.com" });
-
-    const postsResource = app.defineResource({ public: true, name: "posts",
-      table: posts,
-      methods: ["import"],
-      import: {
-        lookupBy: "slug",
+    const app = createApp({ plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug",
         foreignKeys: {
           authorName: {
             table: users,
@@ -94,8 +82,14 @@ describe("Declarative Import Engine: Foreign Key Resolution", () => {
             referenceKey: "id",
             targetField: "authorId",
           },
-        },
-      },
+        }, }] })] })], adapter });
+
+    // Seed user with email or name
+    const charlie: any = await adapter.insert(users, { name: "Charlie Brown", email: "charlie@example.com" });
+
+    const postsResource = app.defineResource({ public: true, name: "posts",
+      table: posts,
+      methods: ["import"],
       validator: z.object({
         title: z.string(),
         slug: z.string(),

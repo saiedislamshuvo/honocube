@@ -259,6 +259,7 @@ describe("perf paved road A: capability memoisation", () => {
     const seen: any[] = [];
     const importPlugin = {
       name: "fake-import", apiVersion: 1, register() {},
+      importSheetFor: () => ({ resource: "posts", lookupBy: "title" }),
       importExecutor: async (ctx: any) => {
         seen.push(await ctx.getContext(ctx.c), await ctx.getContext(ctx.c), await ctx.getContext(ctx.c));
         return ctx.c.json({ success: true });
@@ -270,7 +271,7 @@ describe("perf paved road A: capability memoisation", () => {
       plugins: [importPlugin],
     } as any);
     const resource = app.defineResource({ public: true, name: "posts", table: posts, validator,
-      methods: ["list", "import"], import: { lookupBy: "title" },
+      methods: ["list", "import"],
       actions: [{ path: "/actions/who", method: "get", public: true,
         handler: (_c: any, appContext: any) => { seen.push(appContext); return { ok: true }; } }],
     } as any);
