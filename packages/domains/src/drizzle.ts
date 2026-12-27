@@ -43,12 +43,13 @@ import { normalizeDomain, normalizeHost } from "./normalize.js";
 export type TenantDomainField =
   | "id" | "domain" | "tenantId" | "type" | "status" | "isPrimary"
   | "verificationToken" | "dnsRecords" | "sslStatus" | "verifiedAt"
-  | "createdAt" | "updatedAt" | "error";
+  | "createdAt" | "updatedAt" | "error"
+  | "hostProvider" | "hostId" | "hostStatus";
 
 export const TENANT_DOMAIN_FIELDS: readonly TenantDomainField[] = [
   "id", "domain", "tenantId", "type", "status", "isPrimary",
   "verificationToken", "dnsRecords", "sslStatus", "verifiedAt",
-  "createdAt", "updatedAt", "error",
+  "createdAt", "updatedAt", "error", "hostProvider", "hostId", "hostStatus",
 ];
 
 export type DrizzleTenantDomainStoreOptions<TDb = any, TTable = any> =
@@ -72,6 +73,9 @@ export function createDrizzleTenantDomainStore<TDb = any, TTable = any>(
   const mapper = createColumnMapper<TenantDomainField>({
     table,
     fields: TENANT_DOMAIN_FIELDS,
+    // Host columns postdate the first gist: legacy tables without
+    // them keep working (host fields simply do not persist).
+    optionalFields: ["hostProvider", "hostId", "hostStatus"],
     columns: options.columns,
     transforms: options.transforms,
     owner: "tenant domain store",
@@ -93,6 +97,9 @@ export function createDrizzleTenantDomainStore<TDb = any, TTable = any>(
       createdAt: shapeTimestampForColumn(col("createdAt"), mapping.createdAt),
       updatedAt: shapeTimestampForColumn(col("updatedAt"), mapping.updatedAt),
       error: mapping.error ?? null,
+      hostProvider: mapping.hostProvider ?? null,
+      hostId: mapping.hostId ?? null,
+      hostStatus: mapping.hostStatus ?? null,
     });
   const fromRow = (row: any): DomainMapping => {
     const r = mapper.fromDbRow(row);
@@ -110,6 +117,9 @@ export function createDrizzleTenantDomainStore<TDb = any, TTable = any>(
       createdAt: parseTimestampColumn(r.createdAt) as string,
       updatedAt: parseTimestampColumn(r.updatedAt) as string,
       error: (r.error as string | null) ?? undefined,
+      hostProvider: (r.hostProvider as string | null) ?? undefined,
+      hostId: (r.hostId as string | null) ?? undefined,
+      hostStatus: (r.hostStatus as DomainMapping["hostStatus"] | null) ?? undefined,
     };
   };
   const store: TenantDomainStore = {

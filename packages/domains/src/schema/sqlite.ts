@@ -19,6 +19,9 @@ export function declareTenantDomainTable(name = "tenant_domains") {
     verifiedAt: text("verified_at"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
+    hostProvider: text("host_provider"),
+    hostId: text("host_id"),
+    hostStatus: text("host_status"),
     error: text("error"),
   }, (table) => [
     // Race-safe uniqueness of the normalized domain across all tenants

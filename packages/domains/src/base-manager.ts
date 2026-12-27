@@ -393,6 +393,23 @@ export function createDomainManager(options: DomainManagerOptions = {}): DomainM
     return { tenantId: null, type: "custom_domain", domain: cleanHost };
   };
 
+  const updateDomain = (mapping: DomainMapping): DomainMapping | undefined => {
+    const existing = domains.get(mapping.id);
+    if (!existing || existing.id !== mapping.id) return undefined;
+    if (existing.domain !== normalizeDomain(mapping.domain)) return undefined;
+    if (String(existing.tenantId) !== String(mapping.tenantId)) return undefined;
+    const updated = { ...mapping, domain: existing.domain, tenantId: existing.tenantId, updatedAt: new Date().toISOString() };
+    indexMapping(updated);
+    return updated;
+  };
+
+  const approveHost = (rawHost: string): boolean => {
+    const host = normalizeHost(rawHost ?? "");
+    if (!host) return false;
+    const mapping = domains.get(host);
+    return Boolean(mapping && mapping.domain === host && mapping.status !== "failed");
+  };
+
   const clear = () => {
     domains.clear();
   };
@@ -404,6 +421,8 @@ export function createDomainManager(options: DomainManagerOptions = {}): DomainM
     verifyDomain,
     removeDomain,
     setPrimaryDomain,
+    updateDomain,
+    approveHost,
     resolveTenantFromHost,
     extractSubdomain,
     isReservedSubdomain,

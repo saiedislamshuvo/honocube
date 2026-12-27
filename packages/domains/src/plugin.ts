@@ -1,4 +1,4 @@
-import type { Plugin, PluginContext, DomainManager, DomainMapping, PluginAuthorizeContext, RuntimeKind, RuntimeStateConfig } from "@honocube/contracts";
+import type { Plugin, PluginContext, DomainManager, DomainMapping, DomainHostAdapter, DomainHostResult, PluginAuthorizeContext, RuntimeKind, RuntimeStateConfig } from "@honocube/contracts";
 import { guardPluginApp, DomainError, requireTenant, assertStoreChoice } from "@honocube/contracts";
 import { createDomainManager } from "./base-manager.js";
 import { createPersistentDomainManager } from "./manager.js";
@@ -22,6 +22,21 @@ export type DomainsPluginOptions = Omit<PersistentDomainManagerOptions, "store">
   /** Declared deployment shape (P0.6); app-level runtime via PluginContext takes precedence. */
   runtime?: RuntimeKind;
   state?: RuntimeStateConfig;
+  /**
+   * Host provisioning adapter (Cloudflare for SaaS, generic VPS, or
+   * your own). Custom-domain add/verify/status/remove run through it;
+   * subdomains are system-managed and skip it. Without an adapter the
+   * previous DNS-provider behaviour is unchanged.
+   */
+  hostAdapter?: DomainHostAdapter;
+  /**
+   * Enables `GET /domains/host-check?domain=…` for reverse proxies
+   * (Caddy on-demand TLS ask, Nginx auth_request). The caller must
+   * present this secret as `x-host-check-secret` header or `secret`
+   * query parameter; without it the route answers 404. The answer is
+   * only `{ approved }` — never tenant identity.
+   */
+  hostCheckSecret?: string;
 };
 
 /**
@@ -56,7 +71,7 @@ export function createDomainsPlugin(options: DomainsPluginOptions): Plugin {
         `createDomainManager() as an explicit in-memory dev/test choice.`
     );
   }
-  const { manager: provided, authorize, public: publicAccess, runtime, state, ...config } = options;
+  const { manager: provided, authorize, public: publicAccess, runtime, state, hostAdapter, hostCheckSecret, ...config } = options;
   // Placeholder until ensureManager() hydrates the persistent manager
   // from the provided store on first route use.
   let manager: PersistentDomainManager | DomainManager = provided ??
@@ -79,7 +94,41 @@ export function createDomainsPlugin(options: DomainsPluginOptions): Plugin {
     return pending;
   };
 
-  const authorization = { authorize, public: publicAccess, message: "Unauthorized to manage custom domains." };
+  const hostCheckAuthorized = (c: any) => {
+    if (!hostCheckSecret) return false;
+    const presented = c.req.header("x-host-check-secret") || c.req.query("secret") || "";
+    if (presented.length !== hostCheckSecret.length) return false;
+    let diff = 0;
+    for (let i = 0; i < presented.length; i++) diff |= presented.charCodeAt(i) ^ hostCheckSecret.charCodeAt(i);
+    return diff === 0;
+  };
+  const authorization = {
+    authorize: async (c: any, appContext: any, context: PluginAuthorizeContext) => {
+      // Reverse proxies cannot carry tenant auth; the shared secret is
+      // the credential, and only for the approval route.
+      if (context.path.endsWith("/domains/host-check")) return hostCheckAuthorized(c);
+      return authorize ? authorize(c, appContext, context) : publicAccess === true;
+    },
+    public: false,
+    message: "Unauthorized to manage custom domains.",
+  };
+
+  const applyHostResult = async (mapping: DomainMapping, result: DomainHostResult): Promise<DomainMapping> => {
+    const now = new Date().toISOString();
+    const updated: DomainMapping = {
+      ...mapping,
+      hostProvider: hostAdapter?.name,
+      hostId: result.providerId ?? mapping.hostId,
+      hostStatus: result.status,
+      dnsRecords: result.dnsRecords ?? mapping.dnsRecords,
+      sslStatus: result.sslStatus ?? mapping.sslStatus,
+      status: result.status === "active" ? "active" : result.status === "failed" ? "failed" : "pending",
+      verifiedAt: result.status === "active" ? mapping.verifiedAt || now : mapping.verifiedAt,
+      error: result.error,
+      updatedAt: now,
+    };
+    return (await manager.updateDomain(updated)) ?? updated;
+  };
 
   return {
     name: "domains",
@@ -90,6 +139,14 @@ export function createDomainsPlugin(options: DomainsPluginOptions): Plugin {
     register(ctx: PluginContext) {
       assertManager(ctx.runtime ?? runtime, ctx.state ?? state);
       const api = guardPluginApp(ctx.app, authorization, "domains");
+      api.get("/domains/host-check", async (c: any) => {
+        if (!hostCheckSecret || !hostCheckAuthorized(c)) return c.json({ error: "Not found" }, 404);
+        const resolvedManager = await ensureManager();
+        if (resolvedManager) manager = resolvedManager;
+        const domain = c.req.query("domain") || c.req.query("host") || "";
+        const approved = manager.approveHost(domain);
+        return c.json({ approved }, approved ? 200 : 404);
+      });
       api.get("/domains/resolve", async (c: any) => {
         const resolvedManager = await ensureManager();
         if (resolvedManager) manager = resolvedManager;
@@ -124,11 +181,24 @@ export function createDomainsPlugin(options: DomainsPluginOptions): Plugin {
         try {
           // Only domain/isPrimary are read from the client. `type` and
           // `status` are derived server-side; a supplied value is ignored.
-          const mapping = await manager.registerDomain({
+          let mapping = await manager.registerDomain({
             domain: body.domain,
             isPrimary: body.isPrimary === true,
             tenantId,
           });
+          if (hostAdapter && mapping.type === "custom_domain") {
+            try {
+              mapping = await applyHostResult(mapping, await hostAdapter.add(mapping));
+            } catch (error: any) {
+              // Mapping stays (tenant can retry verify/remove); the
+              // failure is visible on it instead of a lost registration.
+              mapping = await applyHostResult(mapping, {
+                status: "failed",
+                sslStatus: "failed",
+                error: error?.message || "Host provisioning failed.",
+              });
+            }
+          }
           return c.json({ data: serializeMapping(mapping, true) }, 201);
         } catch (error: any) {
           return errorResponse(c, error, "Failed to register domain.");
@@ -140,10 +210,33 @@ export function createDomainsPlugin(options: DomainsPluginOptions): Plugin {
         const tenant = requireTenant(c);
         if (!tenant.ok) return tenant.response;
         try {
+          const existing = manager.getDomain(c.req.param("id"));
+          if (hostAdapter && existing && existing.type === "custom_domain" && String(existing.tenantId) === String(tenant.tenantId)) {
+            const mapping = await applyHostResult(existing, await hostAdapter.verify(existing));
+            return c.json({ verified: mapping.status === "active", data: serializeMapping(mapping), error: mapping.error });
+          }
           const result = await manager.verifyDomain(c.req.param("id"), tenant.tenantId);
           return c.json({ verified: result.verified, data: serializeMapping(result.mapping), error: result.error });
         } catch (error: any) {
           return errorResponse(c, error, "Verification failed.");
+        }
+      });
+      api.get("/domains/:id/status", async (c: any) => {
+        const resolvedManager = await ensureManager();
+        if (resolvedManager) manager = resolvedManager;
+        const tenant = requireTenant(c);
+        if (!tenant.ok) return tenant.response;
+        const existing = manager.getDomain(c.req.param("id"));
+        if (!existing || String(existing.tenantId) !== String(tenant.tenantId)) {
+          return c.json({ error: "Domain not found" }, 404);
+        }
+        try {
+          const mapping = hostAdapter && existing.type === "custom_domain"
+            ? await applyHostResult(existing, await hostAdapter.status(existing))
+            : existing;
+          return c.json({ data: serializeMapping(mapping) });
+        } catch (error: any) {
+          return errorResponse(c, error, "Status check failed.");
         }
       });
       api.post("/domains/:id/primary", async (c: any) => {
@@ -161,6 +254,18 @@ export function createDomainsPlugin(options: DomainsPluginOptions): Plugin {
         if (resolvedManager) manager = resolvedManager;
         const tenant = requireTenant(c);
         if (!tenant.ok) return tenant.response;
+        const existing = manager.getDomain(c.req.param("id"));
+        if (!existing || String(existing.tenantId) !== String(tenant.tenantId)) {
+          return c.json({ error: "Domain not found" }, 404);
+        }
+        if (hostAdapter && existing.type === "custom_domain") {
+          try {
+            await hostAdapter.remove(existing);
+          } catch (error: any) {
+            // Keep the mapping when the host still serves the domain.
+            return c.json({ error: error?.message || "Host removal failed." }, 502);
+          }
+        }
         const removed = await manager.removeDomain(c.req.param("id"), tenant.tenantId);
         if (!removed) return c.json({ error: "Domain not found" }, 404);
         return c.json({ success: true });

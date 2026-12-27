@@ -14,6 +14,9 @@ CREATE TABLE "tenant_domains" (
   "verified_at" timestamptz NULL,
   "created_at" timestamptz NOT NULL,
   "updated_at" timestamptz NOT NULL,
+  "host_provider" text NULL,
+  "host_id" text NULL,
+  "host_status" text NULL,
   "error" text NULL
 );
 CREATE UNIQUE INDEX "tenant_domains_domain_unique" ON "tenant_domains" ("domain");

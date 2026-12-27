@@ -26,6 +26,12 @@ export interface DomainMapping {
   dnsRecords: DnsRecordInstruction[];
   sslStatus: SslStatus;
   verifiedAt?: string;
+  /** Host adapter that provisioned routing/SSL (e.g. "cloudflare", "vps"). */
+  hostProvider?: string;
+  /** Provider-side id (e.g. Cloudflare custom hostname id). Never a secret. */
+  hostId?: string;
+  /** Last host-adapter status, mirrored for UI/API display. */
+  hostStatus?: DomainHostStatus;
   createdAt: string;
   updatedAt: string;
   error?: string;
@@ -36,6 +42,34 @@ export interface DomainMapping {
  * simulates verification — without a provider, `verifyDomain` refuses
  * honestly (RFC 0003 Phase 1.8).
  */
+export type DomainHostStatus = "pending" | "active" | "failed";
+
+/** Result every host adapter returns; Honocube mirrors it onto the mapping. */
+export interface DomainHostResult {
+  status: DomainHostStatus;
+  providerId?: string;
+  sslStatus?: SslStatus;
+  dnsRecords?: DnsRecordInstruction[];
+  error?: string;
+}
+
+/**
+ * Host adapter contract — one shape for Cloudflare for SaaS, a generic
+ * VPS reverse proxy (Nginx/Dokploy-Traefik/Caddy), or a developer's own
+ * host. Honocube owns the tenant mapping and approval; the adapter owns
+ * routing/SSL provisioning on that host. `add`/`verify`/`status` must
+ * be idempotent for the same mapping; `remove` must tolerate an
+ * already-removed host. Adapters never decide tenant membership.
+ */
+export interface DomainHostAdapter {
+  /** Stable provider name stored on the mapping, e.g. "cloudflare". */
+  name: string;
+  add(mapping: DomainMapping): Promise<DomainHostResult>;
+  remove(mapping: DomainMapping): Promise<void>;
+  verify(mapping: DomainMapping): Promise<DomainHostResult>;
+  status(mapping: DomainMapping): Promise<DomainHostResult>;
+}
+
 export type DnsProviderPort = (
   domain: string,
   token: string,
@@ -110,6 +144,19 @@ export interface DomainManager {
   /** Removes a domain. When `tenantId` is given, other tenants' mappings are untouched. */
   removeDomain: (domainOrId: string, tenantId?: string | number) => boolean;
   setPrimaryDomain: (tenantId: string | number, domainOrId: string) => DomainMapping | undefined;
+  /**
+   * Persists host-adapter fields/status onto an existing mapping.
+   * Domain and tenant identity are immutable: a mismatched update is
+   * refused (undefined), never re-homed to another tenant.
+   */
+  updateDomain: (mapping: DomainMapping) => DomainMapping | undefined;
+  /**
+   * Reverse-proxy approval (Caddy on-demand TLS ask / Nginx
+   * auth_request): true only for a registered domain that is pending,
+   * verified or active. Unknown/failed hosts are refused, so a proxy
+   * never mints certificates for arbitrary names. Reveals no tenant.
+   */
+  approveHost: (host: string) => boolean;
   resolveTenantFromHost: (host: string) => Promise<DomainResolution>;
   extractSubdomain: (host: string) => string | null;
   isReservedSubdomain: (subdomain: string) => boolean;
