@@ -132,8 +132,9 @@ metadata, email, media, domains) ship these indexes in their
 schema factories (`declare*Table`), the checked-in
 `schema/<dialect>.sql`, and the [feature-tables gists](./feature-tables.md) — for example
 `webhook_outbox_status_retry_idx (status, next_retry_at)` for the
-due-work poll and `notifications_tenant_read_created_idx
-(tenant_id, read, created_at)` for the inbox list and unread count.
+due-work poll and `notifications_tenant_recipient_read_created_idx
+(tenant_id, recipient_id, read, created_at)` for the per-user inbox
+list and unread count.
 If you created plugin tables before these indexes existed, add them
 with your migration tool; existing tables are not altered for you.
 

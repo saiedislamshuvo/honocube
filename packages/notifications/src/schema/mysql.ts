@@ -20,6 +20,8 @@ import {
 export function declareNotificationTable(name = "notifications") {
   return mysqlTable(name, {
     id: varchar("id", { length: 64 }).primaryKey(),
+    // Inbox owner — required; notifications are per-user.
+    recipientId: varchar("recipient_id", { length: 191 }).notNull(),
     ruleId: varchar("rule_id", { length: 64 }),
     title: text("title").notNull(),
     body: mediumtext("body").notNull(),
@@ -33,7 +35,7 @@ export function declareNotificationTable(name = "notifications") {
     tenantId: varchar("tenant_id", { length: 64 }),
   }, (table) => [
     // Inbox list / unread count / mark-all-read (perf B).
-    index(`${name}_tenant_read_created_idx`).on(table.tenantId, table.read, table.createdAt),
+    index(`${name}_tenant_recipient_read_created_idx`).on(table.tenantId, table.recipientId, table.read, table.createdAt),
   ]);
 }
 
@@ -46,6 +48,7 @@ export function declareNotificationRuleTable(name = "notification_rules") {
     resource: varchar("resource", { length: 191 }).notNull(),
     event: varchar("event", { length: 64 }),
     conditions: json("conditions"),
+    audience: json("audience").notNull(), // user | role | all
     matchAll: boolean("match_all"),
     template: json("template").notNull(),
     channels: json("channels").notNull(),

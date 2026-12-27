@@ -1,15 +1,19 @@
 /**
  * createNotificationsPlugin — event-driven notifications (RFC 0003 Phase 3.4).
  *
- * Mounts `/notifications*` and `/notification-rules*` admin routes and
- * dispatches rule matches from the app's event bus. Channel senders
- * (email/slack/telegram/sms) are adapters — `in_app` works out of the box.
+ * Mounts `/notifications*` (the caller's own per-user inbox) and
+ * `/notification-rules*` admin routes, and dispatches rule matches
+ * from the app's event bus to each recipient. Channels are `in_app`
+ * and `email` only; email rendering/sending is `@honocube/email`'s
+ * channel helper.
  */
 
 import type {
   Plugin,
   PluginContext,
   NotificationRule,
+  NotificationEmailHandler,
+  NotificationRecipientResolver,
   InAppNotification,
   PluginAuthorizeContext,
   PluginTenancyOptions,
@@ -19,6 +23,8 @@ import type {
 import {
   guardPluginApp,
   requireTenant,
+  resolvePluginUserId,
+  validateNotificationRule,
   tenantScopeMatches,
   isPluginTenantConflictError,
   singleTenantScope,
@@ -27,7 +33,6 @@ import {
 import {
   createNotificationEngine,
   type NotificationStore,
-  type ChannelHandler,
   type NotificationEngine,
 } from "./engine.js";
 import type { NotificationRuleStore } from "./rule-store.js";
@@ -43,8 +48,18 @@ export interface NotificationsPluginOptions {
   store: NotificationStore;
   ruleStore: NotificationRuleStore;
   initialRules?: NotificationRule[];
-  /** Channel adapters — keyed by channel type ("email", "slack", …). */
-  channelSenders?: Record<string, ChannelHandler>;
+  /**
+   * Required: expands each rule audience (user/role/all) to recipients
+   * from your user table/auth system. Notifications are per-user;
+   * Honocube owns no user table.
+   */
+  resolveRecipients: NotificationRecipientResolver;
+  /**
+   * Email channel handler from `@honocube/email`
+   * (`createNotificationEmailChannel(...)`). Needed only when a rule
+   * uses the email channel.
+   */
+  emailChannel?: NotificationEmailHandler;
   /** Guards every /notifications and /notification-rules route. */
   authorize?: (c: any, appContext: any, context: PluginAuthorizeContext) => boolean | Promise<boolean>;
   /** Tenant isolation (C4); default multi, `{mode:"single"}` opts out. */
@@ -69,6 +84,17 @@ export function createNotificationsPlugin(
         `or createMemoryNotificationStore() / createMemoryNotificationRuleStore() ` +
         `as an explicit dev/test choice.`
     );
+  }
+  if (typeof options?.resolveRecipients !== "function") {
+    throw new Error(
+      `createNotificationsPlugin: resolveRecipients is required — notifications ` +
+        `are per-user and Honocube owns no user table, so your resolver ` +
+        `expands each rule audience (user/role/all) to recipients.`
+    );
+  }
+  for (const rule of options.initialRules ?? []) {
+    const invalid = validateNotificationRule(rule);
+    if (invalid) throw new Error(`createNotificationsPlugin: initial rule "${rule?.id}": ${invalid}`);
   }
   if (options.tenancy?.mode !== "single") {
     for (const rule of options.initialRules ?? []) {
@@ -117,7 +143,8 @@ export function createNotificationsPlugin(
         store: options.store,
         ruleStore: options.ruleStore,
         initialRules,
-        channelHandlers: options.channelSenders,
+        resolveRecipients: options.resolveRecipients,
+        emailChannel: options.emailChannel,
         maxHistorySize: options.maxHistorySize,
         tenancy: options.tenancy,
         runtime: ctx.runtime ?? options.runtime,
@@ -127,48 +154,78 @@ export function createNotificationsPlugin(
 
       const api = guardPluginApp(ctx.app, authorization, "notifications");
 
-      // Every route: requireTenant first (403 unresolved), then scoped
-      // store/engine ops; another tenant's object is 404, id reuse 409,
-      // mark-all-read touches only the caller's tenant (C4).
+      // Inbox routes: requireTenant first (403 unresolved in multi
+      // mode), then the caller's own user id from request context
+      // (403 when unresolved — per-user inbox, fail-closed in single
+      // mode too). Query/body never name the inbox owner, so another
+      // user's notification is a 404, never readable/markable/deletable.
+      const requireInbox = (c: any) => {
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant;
+        const recipientId = resolvePluginUserId(c);
+        if (!recipientId) {
+          return {
+            ok: false as const,
+            response: c.json(
+              {
+                error:
+                  "user must be resolved from request context; the notification inbox is per-user and never falls back to a shared inbox.",
+                code: "USER_REQUIRED",
+              },
+              403
+            ),
+          };
+        }
+        return { ok: true as const, scope: tenant.scope, tenantId: tenant.tenantId, recipientId };
+      };
 
       api.get("/notifications", async (c: any) => {
-        const tenant = requireTenant(c, options.tenancy);
-        if (!tenant.ok) return tenant.response;
+        const inbox = requireInbox(c);
+        if (!inbox.ok) return inbox.response;
         const readParam = c.req.query("read");
         const read = readParam !== undefined ? readParam === "true" : undefined;
         const limit = c.req.query("limit") ? Number(c.req.query("limit")) : 50;
-        const items = (await engine!.store.list(tenant.scope, { read, limit })).filter((n) =>
-          tenantScopeMatches(tenant.scope, n.tenantId)
+        const items = (await engine!.store.list(inbox.scope, inbox.recipientId, { read, limit })).filter(
+          (n) => n.recipientId === inbox.recipientId && tenantScopeMatches(inbox.scope, n.tenantId)
         );
         // count(*) when the store supports it (perf B); custom stores
         // without count fall back to the scoped list length.
         const unreadCount = engine!.store.count
-          ? await engine!.store.count(tenant.scope, { read: false })
-          : (await engine!.store.list(tenant.scope, { read: false })).filter(
-              (n) => tenantScopeMatches(tenant.scope, n.tenantId)
+          ? await engine!.store.count(inbox.scope, inbox.recipientId, { read: false })
+          : (await engine!.store.list(inbox.scope, inbox.recipientId, { read: false })).filter(
+              (n) => n.recipientId === inbox.recipientId && tenantScopeMatches(inbox.scope, n.tenantId)
             ).length;
         return c.json({ data: items, total: items.length, unreadCount });
       });
 
-      api.post("/notifications/mark-all-read", async (c: any) => {
-        const tenant = requireTenant(c, options.tenancy);
-        if (!tenant.ok) return tenant.response;
+      api.post("/notifications/:id/read", async (c: any) => {
+        const inbox = requireInbox(c);
+        if (!inbox.ok) return inbox.response;
         await c.req.json().catch(() => ({}));
-        const count = await engine!.store.markAllAsRead(tenant.scope);
+        const updated = await engine!.store.markAsRead(c.req.param("id"), inbox.scope, inbox.recipientId);
+        if (!updated) return c.json({ error: "Notification not found" }, 404);
+        return c.json({ success: true });
+      });
+
+      api.post("/notifications/mark-all-read", async (c: any) => {
+        const inbox = requireInbox(c);
+        if (!inbox.ok) return inbox.response;
+        await c.req.json().catch(() => ({}));
+        const count = await engine!.store.markAllAsRead(inbox.scope, inbox.recipientId);
         return c.json({ success: true, updated: count });
       });
 
       api.delete("/notifications/:id", async (c: any) => {
-        const tenant = requireTenant(c, options.tenancy);
-        if (!tenant.ok) return tenant.response;
-        const existing = await engine!.store.get(c.req.param("id"), tenant.scope);
-        if (!existing || !tenantScopeMatches(tenant.scope, existing.tenantId)) {
-          return c.json({ error: "Notification not found" }, 404);
-        }
-        const removed = await engine!.store.delete(c.req.param("id"), tenant.scope);
+        const inbox = requireInbox(c);
+        if (!inbox.ok) return inbox.response;
+        const removed = await engine!.store.delete(c.req.param("id"), inbox.scope, inbox.recipientId);
         if (!removed) return c.json({ error: "Notification not found" }, 404);
         return c.json({ success: removed });
       });
+
+      // Rule routes are admin (authorize hook): requireTenant first,
+      // another tenant's rule is 404, id reuse 409, and an invalid
+      // audience/channel (slack/sms/…) is a loud 400.
 
       api.get("/notification-rules", async (c: any) => {
         const tenant = requireTenant(c, options.tenancy);
@@ -182,6 +239,8 @@ export function createNotificationsPlugin(
         if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
         const { tenantId: _bodyTenant, ...rest } = body ?? {};
+        const invalid = validateNotificationRule({ enabled: true, ...rest });
+        if (invalid) return c.json({ error: invalid, code: "NOTIFICATION_RULE_INVALID" }, 400);
         if (rest.id && (await engine!.getRule(rest.id, tenant.scope))) {
           return c.json({ error: "Notification rule id already exists", code: "TENANT_ID_CONFLICT" }, 409);
         }
@@ -203,9 +262,16 @@ export function createNotificationsPlugin(
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
         const { tenantId: _bodyTenant, ...rest } = (await c.req.json()) ?? {};
-        const updated = await engine!.updateRule(c.req.param("id"), rest, tenant.scope);
-        if (!updated) return c.json({ error: "Rule not found" }, 404);
-        return c.json({ data: updated });
+        try {
+          const updated = await engine!.updateRule(c.req.param("id"), rest, tenant.scope);
+          if (!updated) return c.json({ error: "Rule not found" }, 404);
+          return c.json({ data: updated });
+        } catch (error: any) {
+          if (isPluginTenantConflictError(error)) {
+            return c.json({ error: error.message, code: error.code }, 409);
+          }
+          return c.json({ error: error?.message ?? String(error), code: "NOTIFICATION_RULE_INVALID" }, 400);
+        }
       });
 
       api.delete("/notification-rules/:id", async (c: any) => {
@@ -220,6 +286,8 @@ export function createNotificationsPlugin(
         const tenant = requireTenant(c, options.tenancy);
         if (!tenant.ok) return tenant.response;
         const body = await c.req.json();
+        const invalid = validateNotificationRule(body.rule);
+        if (invalid) return c.json({ error: invalid, code: "NOTIFICATION_RULE_INVALID" }, 400);
         return c.json(
           engine!.testRule({ ...body.rule, tenantId: tenant.tenantId }, body.mockEvent || {})
         );
@@ -230,6 +298,6 @@ export function createNotificationsPlugin(
 
 export { createMemoryNotificationRuleStore } from "./rule-store.js";
 export type { NotificationRuleStore } from "./rule-store.js";
-export type { NotificationStore, ChannelHandler, NotificationEngine } from "./engine.js";
+export type { NotificationStore, NotificationEngine, NotifyInput } from "./engine.js";
 export { createNotificationEngine, createNotificationStore, createMemoryNotificationStore } from "./engine.js";
 export type { InAppNotification };

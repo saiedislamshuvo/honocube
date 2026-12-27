@@ -102,6 +102,7 @@ afterAll(async () => {
 const CREATED = 1766570400000;
 const notification = {
   id: "n1",
+  recipientId: "user-a",
   ruleId: "r1",
   title: "Big order",
   body: "Total 500",
@@ -121,6 +122,7 @@ const rule = {
   event: "create",
   conditions: [{ field: "total", operator: "greater_than" as const, value: 100 }],
   matchAll: true,
+  audience: { type: "role" as const, role: "admin" },
   template: { title: "Big order", body: "Total {{total}}", severity: "warning" as const },
   channels: [{ type: "in_app" as const }],
   tenantId: "tenant-a",
@@ -148,21 +150,22 @@ for (const dialect of ["sqlite", "postgresql", "d1"] as const) {
 
       await store.add(notification);
       await store.add({ ...notification, id: "n2", tenantId: "tenant-b", createdAt: CREATED + 1000 });
-      const mine = await store.get("n1", tenantScope("tenant-a"));
+      const mine = await store.get("n1", tenantScope("tenant-a"), "user-a");
       expect(mine?.data).toEqual({ total: 500 });
       expect(mine?.createdAt).toBe(CREATED);
       expect(mine?.read).toBe(false);
-      expect(await store.get("n1", tenantScope("tenant-b"))).toBeUndefined();
-      expect(await store.count!(tenantScope("tenant-a"), { read: false })).toBe(1);
-      expect(await store.markAllAsRead(tenantScope("tenant-a"))).toBe(1);
-      expect((await store.get("n1", tenantScope("tenant-a")))?.read).toBe(true);
-      expect((await store.list(tenantScope("tenant-b")))[0]?.read).toBe(false);
+      expect(await store.get("n1", tenantScope("tenant-b"), "user-a")).toBeUndefined();
+      expect(await store.count!(tenantScope("tenant-a"), "user-a", { read: false })).toBe(1);
+      expect(await store.markAllAsRead(tenantScope("tenant-a"), "user-a")).toBe(1);
+      expect((await store.get("n1", tenantScope("tenant-a"), "user-a"))?.read).toBe(true);
+      expect((await store.list(tenantScope("tenant-b"), "user-a"))[0]?.read).toBe(false);
 
       await ruleStore.add(rule, tenantScope("tenant-a"));
       const got = await ruleStore.get("r1", tenantScope("tenant-a"));
       expect(got?.conditions).toEqual(rule.conditions);
       expect(got?.template).toEqual(rule.template);
       expect(got?.channels).toEqual(rule.channels);
+      expect(got?.audience).toEqual(rule.audience);
       expect(got?.matchAll).toBe(true);
       expect(got?.enabled).toBe(true);
       expect(await ruleStore.list(tenantScope("tenant-a"), "orders")).toHaveLength(1);
@@ -176,12 +179,13 @@ describe("notifications adapters — renamed columns via mapping (sqlite live)",
     const harness = await setupDialect("sqlite");
     harnesses.push(harness!);
     await harness!.execSql(`CREATE TABLE legacy_notifications (
-      id TEXT PRIMARY KEY, rule_id TEXT, title TEXT NOT NULL, body TEXT NOT NULL,
+      id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, rule_id TEXT, title TEXT NOT NULL, body TEXT NOT NULL,
       severity TEXT NOT NULL DEFAULT 'info', resource TEXT, record_id TEXT,
       payload TEXT, is_read INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL, org_id TEXT
     )`);
     const table = sqliteTable("legacy_notifications", {
       id: text("id").primaryKey(),
+      ownerId: text("owner_id").notNull(),
       ruleId: text("rule_id"),
       title: text("title").notNull(),
       body: text("body").notNull(),
@@ -196,16 +200,16 @@ describe("notifications adapters — renamed columns via mapping (sqlite live)",
     const store = createDrizzleNotificationStore({
       db: harness!.db,
       table,
-      columns: { data: "payload", read: "isRead", createdAt: "ts", tenantId: "orgId" },
+      columns: { recipientId: "ownerId", data: "payload", read: "isRead", createdAt: "ts", tenantId: "orgId" },
     });
     await store.add(notification);
-    const mine = await store.get("n1", tenantScope("tenant-a"));
+    const mine = await store.get("n1", tenantScope("tenant-a"), "user-a");
     expect(mine?.data).toEqual({ total: 500 });
     expect(mine?.createdAt).toBe(CREATED);
     // Plain-integer read column: boolean shaped to 0/1.
-    expect(await store.count!(tenantScope("tenant-a"), { read: false })).toBe(1);
-    expect(await store.markAsRead("n1", tenantScope("tenant-a"))).toBe(true);
-    expect((await store.get("n1", tenantScope("tenant-a")))?.read).toBe(true);
+    expect(await store.count!(tenantScope("tenant-a"), "user-a", { read: false })).toBe(1);
+    expect(await store.markAsRead("n1", tenantScope("tenant-a"), "user-a")).toBe(true);
+    expect((await store.get("n1", tenantScope("tenant-a"), "user-a"))?.read).toBe(true);
   });
 });
 
@@ -221,12 +225,12 @@ describe("notifications adapters — mysql (SIMULATED, SQL-generation only)", ()
       if (method === "all" && sqlText.includes("notification_rules")) {
         return { rows: [[
           "r1", "High value", null, 1, "orders", "create",
-          rule.conditions, 1, rule.template, rule.channels, "tenant-a",
+          rule.conditions, rule.audience, 1, rule.template, rule.channels, "tenant-a",
         ]] };
       }
       if (method === "all") {
         return { rows: [[
-          "n1", "r1", "Big order", "Total 500", "warning", "orders", "9",
+          "n1", "user-a", "r1", "Big order", "Total 500", "warning", "orders", "9",
           { total: 500 }, 0, CREATED, "tenant-a",
         ]] };
       }
@@ -239,7 +243,7 @@ describe("notifications adapters — mysql (SIMULATED, SQL-generation only)", ()
     expect(insert.params).toContain(JSON.stringify({ total: 500 }));
     expect(insert.params).not.toContain(JSON.stringify(JSON.stringify({ total: 500 })));
     expect(insert.params).toContain(CREATED);
-    const mine = await store.get("n1", tenantScope("tenant-a"));
+    const mine = await store.get("n1", tenantScope("tenant-a"), "user-a");
     expect(mine?.data).toEqual({ total: 500 });
     expect(mine?.createdAt).toBe(CREATED);
     expect(mine?.read).toBe(false);
@@ -261,6 +265,6 @@ describe("notifications adapters — mysql (SIMULATED, SQL-generation only)", ()
     };
     const db = { update: () => chain };
     const store = createDrizzleNotificationStore({ db, table: mysqlNotifications() });
-    expect(await store.markAllAsRead(tenantScope("tenant-a"))).toBe(2);
+    expect(await store.markAllAsRead(tenantScope("tenant-a"), "user-a")).toBe(2);
   });
 });

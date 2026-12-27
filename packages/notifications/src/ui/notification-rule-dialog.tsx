@@ -18,7 +18,7 @@ import {
   DialogFooter,
   Badge,
 } from "@honocube/ui";
-import { evaluateRule, renderNotification, type NotificationRule, type NotificationCondition, type NotificationChannelConfig, type NotificationChannelType, type NotificationSeverity, type ConditionOperator } from "@honocube/core";
+import { evaluateRule, renderNotification, type NotificationRule, type NotificationCondition, type NotificationChannelConfig, type NotificationChannelType, type NotificationAudience, type NotificationSeverity, type ConditionOperator } from "@honocube/core";
 import type { NotificationRuleDialogProps } from "./types.js";
 
 export function NotificationRuleDialog({
@@ -46,8 +46,26 @@ export function NotificationRuleDialog({
     initialRule?.template?.severity || "info"
   );
   const [channels, setChannels] = useState<NotificationChannelConfig[]>(
-    initialRule?.channels || [{ type: "in_app" }]
+    (initialRule?.channels || [{ type: "in_app" }]).filter(
+      (c) => c.type === "in_app" || c.type === "email"
+    )
   );
+  const [audienceType, setAudienceType] = useState<NotificationAudience["type"]>(
+    initialRule?.audience?.type || "role"
+  );
+  const [audienceValue, setAudienceValue] = useState<string>(
+    initialRule?.audience?.type === "user"
+      ? initialRule.audience.userId
+      : initialRule?.audience?.type === "role"
+        ? initialRule.audience.role
+        : "admin"
+  );
+  const audience: NotificationAudience =
+    audienceType === "all"
+      ? { type: "all" }
+      : audienceType === "user"
+        ? { type: "user", userId: audienceValue.trim() }
+        : { type: "role", role: audienceValue.trim() };
 
   // Test evaluator preview state
   const [testPayload, setTestPayload] = useState<string>('{\n  "id": "1001",\n  "total": 1500,\n  "status": "pending"\n}');
@@ -84,13 +102,17 @@ export function NotificationRuleDialog({
     if (exists) {
       setChannels((prev) => prev.filter((c) => c.type !== type));
     } else {
-      setChannels((prev) => [...prev, { type, target: "" }]);
+      setChannels((prev) => [...prev, { type }]);
     }
   };
 
-  const updateChannelTarget = (type: NotificationChannelType, target: string) => {
+  const updateEmailTemplateId = (emailTemplateId: string) => {
     setChannels((prev) =>
-      prev.map((c) => (c.type === type ? { ...c, target } : c))
+      prev.map((c) =>
+        c.type === "email"
+          ? { ...c, emailTemplateId: emailTemplateId.trim() || undefined }
+          : c
+      )
     );
   };
 
@@ -110,6 +132,7 @@ export function NotificationRuleDialog({
           body: bodyTemplate,
           severity,
         },
+        audience,
         channels,
       };
 
@@ -150,6 +173,7 @@ export function NotificationRuleDialog({
         body: bodyTemplate,
         severity,
       },
+      audience,
       channels: channels.length > 0 ? channels : [{ type: "in_app" }],
     };
 
@@ -180,7 +204,7 @@ export function NotificationRuleDialog({
                 {initialRule?.id ? "Edit Notification Rule" : "Create Notification Rule"}
               </DialogTitle>
               <DialogDescription className="text-xs text-muted-foreground mt-0.5">
-                Define automated triggers, message templates, and multi-channel delivery rules.
+                Define triggers, who gets alerted, and in-app/email delivery.
               </DialogDescription>
             </div>
           </div>
@@ -357,11 +381,38 @@ export function NotificationRuleDialog({
             </div>
           </div>
 
+          {/* Audience — notifications are per-user */}
+          <div>
+            <span className="font-semibold text-foreground block mb-1.5">Audience</span>
+            <div className="grid grid-cols-3 gap-2">
+              <select
+                value={audienceType}
+                onChange={(e) => setAudienceType(e.target.value as NotificationAudience["type"])}
+                className="w-full h-8 rounded-md border border-input bg-background px-2 text-xs"
+                data-testid="rule-audience-type"
+              >
+                <option value="role">Role</option>
+                <option value="user">One user</option>
+                <option value="all">Everyone</option>
+              </select>
+              {audienceType !== "all" && (
+                <input
+                  type="text"
+                  placeholder={audienceType === "user" ? "User id" : "Role name"}
+                  value={audienceValue}
+                  onChange={(e) => setAudienceValue(e.target.value)}
+                  className="col-span-2 w-full h-8 rounded-md border border-input bg-background px-2 text-xs"
+                  data-testid="rule-audience-value"
+                />
+              )}
+            </div>
+          </div>
+
           {/* Delivery Channels */}
           <div>
             <span className="font-semibold text-foreground block mb-1.5">Delivery Channels</span>
             <div className="grid grid-cols-3 gap-2">
-              {(["in_app", "email", "slack", "webhook", "telegram", "sms"] as NotificationChannelType[]).map(
+              {(["in_app", "email"] as NotificationChannelType[]).map(
                 (ch) => {
                   const active = channels.some((c) => c.type === ch);
                   const channelConfig = channels.find((c) => c.type === ch);
@@ -390,12 +441,12 @@ export function NotificationRuleDialog({
                           </Badge>
                         )}
                       </div>
-                      {active && ch !== "in_app" && (
+                      {active && ch === "email" && (
                         <input
                           type="text"
-                          placeholder={ch === "email" ? "user@example.com" : ch === "slack" ? "#channel or webhook" : "Target URL / number"}
-                          value={channelConfig?.target || ""}
-                          onChange={(e) => updateChannelTarget(ch, e.target.value)}
+                          placeholder="Email template id (optional)"
+                          value={channelConfig?.emailTemplateId || ""}
+                          onChange={(e) => updateEmailTemplateId(e.target.value)}
                           className="w-full h-6 mt-1.5 rounded border border-input bg-background px-1.5 text-[10px]"
                         />
                       )}

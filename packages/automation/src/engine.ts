@@ -116,7 +116,10 @@ export function createAutomationEngine(
     return { field: action.target, value: finalValue };
   });
 
-  // 2. Default Handler: send_notification
+  // 2. Default Handler: send_notification — per-user through the
+  // notifications engine (audience from action options, else the
+  // action target names a role, e.g. "admin"). Notifications decide
+  // recipients/channels; there is no tenant-wide inbox row to write.
   actionHandlers.set("send_notification", async (action, { record, event }) => {
     const titleTemplate = action.options?.title || "Workflow Alert: {{id}}";
     const bodyTemplate = typeof action.value === "string" ? action.value : action.options?.body || "Automated action executed for {{id}}.";
@@ -124,35 +127,47 @@ export function createAutomationEngine(
 
     const title = interpolateTemplate(titleTemplate, record);
     const body = interpolateTemplate(bodyTemplate, record);
+    const audience =
+      action.options?.audience ??
+      (action.options?.recipientId
+        ? { type: "user", userId: String(action.options.recipientId) }
+        : action.target
+          ? { type: "role", role: String(action.target) }
+          : undefined);
 
-    if (!notificationEngine?.store && !eventBus) {
-      return { sent: false, reason: "No notification store or event transport configured" };
+    if (!notificationEngine?.notify) {
+      return {
+        sent: false,
+        reason:
+          "No notification engine configured (pass notificationEngine from @honocube/notifications; send_notification is per-user)",
+      };
     }
-
-    if (notificationEngine && notificationEngine.store) {
-      await notificationEngine.store.add({
-        id: `notif_auto_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        title,
-        body,
-        severity,
-        resource: event.resource,
-        recordId: record?.id,
-        read: false,
-        createdAt: Date.now(),
-        tenantId: event.tenantId,
-      });
+    if (!audience) {
+      return {
+        sent: false,
+        reason: "send_notification needs an audience (options.audience, options.recipientId, or target = role)",
+      };
     }
-
-    if (eventBus) {
-      eventBus.publish({
-        type: "notification:received",
-        resource: "notifications",
-        data: { title, body, severity, recordId: record?.id },
-        tenantId: event.tenantId,
-      });
-    }
-
-    return { sent: true, title, body, severity };
+    const dispatched = await notificationEngine.notify({
+      audience,
+      title,
+      body,
+      severity,
+      channels: action.options?.channels,
+      resource: event.resource,
+      recordId: record?.id,
+      data: record,
+      tenantId: event.tenantId,
+    });
+    const failed = dispatched.filter((d: any) => d.error);
+    return {
+      sent: failed.length === 0,
+      recipients: dispatched.length,
+      ...(failed.length ? { errors: failed.map((d: any) => d.error) } : {}),
+      title,
+      body,
+      severity,
+    };
   });
 
   // 3. Default Handler: webhook_post — through the shared outbound

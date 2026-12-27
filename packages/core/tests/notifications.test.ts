@@ -104,10 +104,8 @@ describe("Event-Driven Notification Rules Engine Core (Issue #140)", () => {
         body: "Received order for ${{total}}",
         severity: "warning",
       },
-      channels: [
-        { type: "in_app" },
-        { type: "email", target: "finance@example.com" },
-      ],
+      audience: { type: "role", role: "finance" },
+      channels: [{ type: "in_app" }, { type: "email" }],
     };
 
     it("returns true when event matches resource, action, and all conditions", () => {
@@ -161,6 +159,7 @@ describe("Event-Driven Notification Rules Engine Core (Issue #140)", () => {
           body: "Item {{name}} has dropped to {{quantity}} units (Threshold: {{threshold}}).",
           severity: "error",
         },
+        audience: { type: "all" },
         channels: [{ type: "in_app" }],
       };
 

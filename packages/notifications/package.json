@@ -1,7 +1,7 @@
 {
   "name": "@honocube/notifications",
   "version": "0.1.0",
-  "description": "Event-driven notification rules and multi-channel dispatch for HonoCube.",
+  "description": "Per-user notification rules and in-app/email dispatch for HonoCube.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",

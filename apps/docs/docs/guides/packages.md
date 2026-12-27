@@ -26,7 +26,7 @@ the workspace packages; expect breaking changes before release.
 | **Plugin packages** | `@honocube/audit` | Activity log (`AuditLogStore`) |
 | | `@honocube/webhooks` | Outbox + delivery pipeline + endpoint registry |
 | | `@honocube/metadata` | Per-resource metadata (`metadata: true`): typed definitions + per-record values in `<resource>_metadatas` tables |
-| | `@honocube/notifications` | Rules engine + channel adapters (`ChannelSender`) |
+| | `@honocube/notifications` | Per-user rules + in-app inbox, email via `@honocube/email` |
 | | `@honocube/automation` | Workflow automation (rules/runs ports, real actions) |
 | | `@honocube/media` | Media metadata + bulk ZIP ingest (fflate) |
 | | `@honocube/import` | CSV/TSV parser, FK-resolution executor |

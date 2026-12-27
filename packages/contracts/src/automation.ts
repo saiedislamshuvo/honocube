@@ -83,6 +83,7 @@ export type ActionHandler = (
 
 export interface AutomationEngineOptions {
   eventBus?: any;
+  /** `@honocube/notifications` engine; send_notification dispatches per-user through its notify(). */
   notificationEngine?: any;
   initialRules?: AutomationRule[];
   actionHandlers?: Record<string, ActionHandler>;

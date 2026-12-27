@@ -48,7 +48,7 @@ describe("Optional-package schema exports and metadata (issue #336)", () => {
     // Indexes the plugin list/dispatch predicates rely on. Currency
     // needs none: code and (from_code,to_code) are primary keys.
     const expected: Record<string, string[]> = {
-      notifications: ["notifications_tenant_read_created_idx", "notification_rules_resource_enabled_idx"],
+      notifications: ["notifications_tenant_recipient_read_created_idx", "notification_rules_resource_enabled_idx"],
       automation: ["automation_rules_resource_enabled_idx", "automation_runs_tenant_timestamp_idx"],
       media: ["media_assets_tenant_collection_record_idx", "media_assets_record_idx"],
       audit: ["audit_logs_tenant_record_timestamp_idx", "audit_logs_record_idx", "audit_logs_timestamp_idx"],

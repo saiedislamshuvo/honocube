@@ -78,6 +78,29 @@ rather than silently sending inline. The rendered content travels
 through your queue, and delivery is at-least-once — a retry after a
 lost ack can send twice.
 
+## Notification email channel
+
+`@honocube/notifications` decides who gets alerted; this package
+renders and sends the email. Connect them with
+`createNotificationEmailChannel` and pass it as the notifications
+plugin's `emailChannel`:
+
+```typescript
+import { createNotificationEmailChannel } from "@honocube/email";
+
+const emailChannel = createNotificationEmailChannel({
+  store,   // for rules naming an emailTemplateId (tenant-scoped)
+  sender,  // your EmailPort adapter — or pass `jobs` to enqueue
+});
+```
+
+A rule channel `{ type: "email", emailTemplateId: "order-alert" }`
+renders that template with the event data plus `title`/`body`/
+`severity` tokens; without a template id, the notification title
+and body are sent as-is. A recipient without an email address, or
+another tenant's template, fails loud on that dispatch — nothing
+is silently dropped or sent.
+
 Docs: [honocube.com](https://honocube.com) ·
 [`apps/docs`](https://github.com/saiedislamshuvo/honocube/tree/main/apps/docs)
 

@@ -11,6 +11,7 @@ describe("Notification Bell & Rule Builder UI (Issue #140)", () => {
   const mockNotifications: InAppNotification[] = [
     {
       id: "notif-1",
+      recipientId: "user-1",
       title: "High Value Order #ORD-101",
       body: "Order for $2,500 received from Acme Corp.",
       severity: "warning",
@@ -19,6 +20,7 @@ describe("Notification Bell & Rule Builder UI (Issue #140)", () => {
     },
     {
       id: "notif-2",
+      recipientId: "user-1",
       title: "System Update",
       body: "Database backup completed successfully.",
       severity: "info",

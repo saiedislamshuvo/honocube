@@ -20,7 +20,11 @@ export function createNotificationsClient(client: ApiClient) {
       const unreadCount = (res as { unreadCount?: number }).unreadCount ?? (res.data ?? []).filter((n) => !n.read).length;
       return { notifications: res.data ?? [], unreadCount };
     },
-    /** POST /notifications/mark-all-read — matches NotificationBell `onMarkAllAsRead`. No single mark-read route exists, so no markAsRead here. */
+    /** POST /notifications/:id/read — own inbox only; matches NotificationBell `onMarkAsRead`. */
+    async markAsRead(id: string): Promise<void> {
+      await client.post(`/notifications/${encodeURIComponent(id)}/read`, {});
+    },
+    /** POST /notifications/mark-all-read — own inbox only; matches NotificationBell `onMarkAllAsRead`. */
     async markAllAsRead(): Promise<void> {
       await client.post("/notifications/mark-all-read", {});
     },
