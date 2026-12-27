@@ -5,6 +5,14 @@ import { createTestDb, posts } from "../fixtures/db.js";
 
 // P0.2 foundation: WriteResult + capabilities + predicate composition.
 // MySQL/PG are mocked-packet verified only (no live server in this suite).
+// Packets use the real mysql2 ResultSetHeader shape (incl.
+// changedRows) — a header key missing from the packet vocabulary
+// once made live MySQL generated-id inserts throw.
+const header = (affectedRows: number, insertId: number) => ({
+  fieldCount: 0, affectedRows, insertId, info: "",
+  serverStatus: 2, warningStatus: 0, changedRows: affectedRows,
+});
+
 function mockMysqlDb(packet: any, rows: any[] = [{ id: 7, title: "x" }]) {
   const calls: any[] = [];
   const queryObj: any = {
@@ -25,7 +33,7 @@ describe("WriteResult / MySQL packet normalization", () => {
     // No row matches the composed predicate on re-read: a real CAS
     // miss. (A matched-but-unchanged row re-reads successfully and
     // reports matched instead \u2014 see dialect-correctness.test.ts.)
-    const db = mockMysqlDb({ affectedRows: 0, insertId: 0 }, []);
+    const db = mockMysqlDb(header(0, 0), []);
     const adapter: any = createDrizzleAdapter(db as any, { dialect: "mysql" });
     const result = await adapter.updateResult(posts, 7, { title: "y" });
     expect(result.affectedRows).toBe(0);
@@ -35,7 +43,7 @@ describe("WriteResult / MySQL packet normalization", () => {
   });
 
   it("affectedRows=1 update re-selects by id only", async () => {
-    const db = mockMysqlDb({ affectedRows: 1, insertId: 0 });
+    const db = mockMysqlDb(header(1, 0));
     const adapter: any = createDrizzleAdapter(db as any, { dialect: "mysql" });
     const result = await adapter.updateResult(posts, 7, { title: "y" });
     expect(result.affectedRows).toBe(1);
@@ -43,7 +51,7 @@ describe("WriteResult / MySQL packet normalization", () => {
   });
 
   it("delete reports affectedRows from the packet", async () => {
-    const db = mockMysqlDb({ affectedRows: 0, insertId: 0 });
+    const db = mockMysqlDb(header(0, 0));
     const adapter: any = createDrizzleAdapter(db as any, { dialect: "mysql" });
     const result = await adapter.deleteResult(posts, 7);
     expect(result.affectedRows).toBe(0);
@@ -51,15 +59,23 @@ describe("WriteResult / MySQL packet normalization", () => {
   });
 
   it("insert with client id re-selects by that id (UUID ids work)", async () => {
-    const db = mockMysqlDb({ affectedRows: 1, insertId: 0 }, [{ id: "uuid-1", title: "x" }]);
+    const db = mockMysqlDb(header(1, 0), [{ id: "uuid-1", title: "x" }]);
     const adapter: any = createDrizzleAdapter(db as any, { dialect: "mysql" });
     const result = await adapter.insertResult(posts, { id: "uuid-1", title: "x" });
     expect(result.record.id).toBe("uuid-1");
     expect(result.affectedRows).toBe(1);
   });
 
+  it("insert with generated id re-selects by insertId (real header shape)", async () => {
+    const db = mockMysqlDb(header(1, 7));
+    const adapter: any = createDrizzleAdapter(db as any, { dialect: "mysql" });
+    const result = await adapter.insertResult(posts, { title: "x" });
+    expect(result.record).toEqual({ id: 7, title: "x" });
+    expect(result.insertId).toBe(7);
+  });
+
   it("insert with unreadable generated id fails loudly, not null record", async () => {
-    const db = mockMysqlDb({ affectedRows: 1, insertId: 0 });
+    const db = mockMysqlDb(header(1, 0));
     const adapter: any = createDrizzleAdapter(db as any, { dialect: "mysql" });
     await expect(adapter.insertResult(posts, { title: "x" }))
       .rejects.toThrow(/generated id|client-generated/i);
@@ -83,7 +99,9 @@ describe("WriteResult / MySQL packet normalization", () => {
   it("normalizeWriteResult handles returning rows, packets, D1 meta, rowCount", () => {
     expect(normalizeWriteResult([{ id: 1 }])).toEqual({ record: { id: 1 }, affectedRows: 1 });
     expect(normalizeWriteResult([])).toEqual({ record: null, affectedRows: 0 });
-    expect(normalizeWriteResult([{ affectedRows: 0, insertId: 0 }, []]).affectedRows).toBe(0);
+    expect(normalizeWriteResult([header(0, 0), []]).affectedRows).toBe(0);
+    expect(normalizeWriteResult([header(1, 42), []]))
+      .toMatchObject({ affectedRows: 1, insertId: 42, record: null });
     expect(normalizeWriteResult({ meta: { changes: 1, last_row_id: 9 } }))
       .toMatchObject({ affectedRows: 1, insertId: 9 });
     expect(normalizeWriteResult({ rowCount: 0 }).affectedRows).toBe(0);
