@@ -26,6 +26,9 @@ import type {
   AuditFieldDiff,
   AuditAction,
   AuditEntry,
+  ImportMode,
+  ImportReport,
+  ImportRowError,
   OutboxEvent,
   OutboxStatus,
   OutboxRecord,
@@ -69,6 +72,11 @@ export type {
   AuditFieldDiff,
   AuditAction,
   AuditEntry,
+  ImportMode,
+  ImportReport,
+  ImportRowError,
+  ImportSheetConfig,
+  ImportDefinition,
   OutboxEvent,
   OutboxStatus,
   OutboxRecord,
@@ -925,72 +933,12 @@ export interface ResourceAggregateConfig {
 
 export type MethodRoles = Partial<Record<ResourceMethodName, string[]>>;
 
-/** How an import row is matched against existing records. */
-export type ImportMode = "upsert" | "create-only" | "update-only";
-
-export interface ImportRowError {
-  index: number;
-  field?: string;
-  code: string;
-  message: string;
-  /** Legacy alias of `message` (or validation issues) for older clients. */
-  error?: any;
-}
-
 /**
- * Partial-success import report: counts plus the row payloads behind them
- * (`creates`/`updates`/`unchangedRows`, used by preview UIs) and per-row
- * errors. A row error never rolls back its siblings.
+ * Import configuration does NOT live on the resource. Declare it with
+ * `defineImport` from `@honocube/import` and pass it to
+ * `createImportPlugin({ imports: [...] })` — the resource stays data
+ * and rules, the import descriptor owns the file shape.
  */
-export interface ImportReport {
-  created: number;
-  updated: number;
-  unchanged: number;
-  creates: any[];
-  updates: any[];
-  unchangedRows: any[];
-  errors: ImportRowError[];
-}
-
-export interface ResourceImportForeignKeyConfig<TTable = any> {
-  table?: TTable;
-  lookupField?: string;
-  referenceKey?: string;
-  targetField?: string;
-  /**
-   * Declare the FK target global (no tenant column), mirroring
-   * `OneConfig.tenancy`. Without it, under active tenancy the target
-   * must carry the tenant column and resolution is scoped to the
-   * caller's strict write tenant — another tenant's row never
-   * resolves, by name or by id. A matching `relations.one` entry with
-   * `tenancy: false` also declares the target global.
-   */
-  tenancy?: false;
-}
-
-export interface ResourceImportConfig<TTable = any> {
-  lookupBy: string | string[] | string[][];
-  /**
-   * How many rows an import request may carry. Defaults to 100.
-   *
-   * A payload over the limit is refused with a 400 — it is not truncated.
-   * A partial import that reports success is much harder to notice than a
-   * rejected request, so the caller is told to chunk the payload instead.
-   */
-  maxRowsPerRequest?: number;
-  /**
-   * Import modes clients may request. Defaults to `["upsert"]` only —
-   * `create-only` / `update-only` are available only when the server
-   * explicitly allows them here; requesting a disallowed mode answers 400.
-   */
-  modes?: ImportMode[];
-  /**
-   * Foreign key resolution mappings for resolving relation names/identifiers
-   * to primary keys in related tables during import.
-   */
-  foreignKeys?: Record<string, ResourceImportForeignKeyConfig<TTable>>;
-}
-
 
 export interface NamingSeriesConfig<AppContext = any, _TRecord = any> {
   /**
@@ -1727,7 +1675,6 @@ export interface ResourceConfig<
   virtualFields?: Record<string, ComputedFieldDefinition<TSelect, AppContext>>;
   aggregate?: boolean | ResourceAggregateConfig; 
   
-  import?: ResourceImportConfig<TTable>;
   realtime?: boolean | {
     enabled?: boolean;
     channel?: string;

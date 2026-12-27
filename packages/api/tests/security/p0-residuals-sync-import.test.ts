@@ -5,7 +5,7 @@ import { createApp } from "../../src/config/factory.js";
 import { generateOpenApiSpec } from "../../src/http/spec.js";
 import { getMethodDefinition } from "../../src/kernel/method-registry.js";
 import { createTestDb, posts, users, tags } from "../fixtures/db.js";
-import { createImportPlugin } from "../../../import/src/index.js";
+import { createImportPlugin, defineImport } from "../../../import/src/index.js";
 
 const json = (body: any) => ({
   method: "POST",
@@ -30,13 +30,14 @@ async function syncSetup(extra: any = {}, appExtra: any = {}) {
     },
     ...appExtra,
   } as any);
+  const { __sheet, __itemsSheet, ...resourceExtra } = extra;
   const resource = app.defineResource({
     public: true,
     name: "categories",
     table: posts,
     validator,
     methods: ["sync-downstream"],
-    ...extra,
+    ...resourceExtra,
   } as any);
   return { adapter, app, resource };
 }
@@ -250,7 +251,11 @@ async function importSetup(extra: any = {}, appExtra: any = {}) {
     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)`);
   const app = createApp({
     adapter,
-    plugins: [createImportPlugin()],
+    plugins: [createImportPlugin({ imports: [
+      defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug",
+        ...(extra.__sheet ?? {}) }] }),
+      ...(extra.__itemsSheet ? [defineImport({ name: "items-import", sheets: [{ resource: "items", lookupBy: "slug", ...extra.__itemsSheet }] })] : []),
+    ] })],
     tenancy: { field: "tenantId", resolve: () => "tenant-a" },
     ...appExtra,
   } as any);
@@ -259,7 +264,6 @@ async function importSetup(extra: any = {}, appExtra: any = {}) {
     name: "posts",
     table: posts,
     methods: ["import"],
-    import: { lookupBy: "slug" },
     relations: {
       one: [{ name: "author", table: users, foreignKey: "authorId", referenceKey: "id" }],
     },
@@ -386,17 +390,12 @@ describe("P0 residuals: import FK tenant scoping", () => {
     }
     // Explicit foreignKeys tenancy: false (target has no tenant column).
     {
-      const { adapter, app } = await importSetup();
+      const { adapter, app } = await importSetup({ __itemsSheet: { foreignKeys: {
+        labelName: { table: tags, lookupField: "name", targetField: "labelId", tenancy: false },
+      } } });
       const tag: any = await adapter.insert(tags, { name: "urgent" });
       const resource = app.defineResource({
         public: true, name: "items", table: items, methods: ["import"],
-        import: {
-          lookupBy: "slug",
-          foreignKeys: {
-            labelName: { table: tags, lookupField: "name",
-                         targetField: "labelId", tenancy: false },
-          },
-        },
         validator: z.object({ title: z.string(), slug: z.string(),
                               labelId: z.number().optional() }),
       } as any);
@@ -409,12 +408,9 @@ describe("P0 residuals: import FK tenant scoping", () => {
     // Explicit config without tenancy inherits global from matching relation.
     {
       const { adapter, resource } = await importSetup({
-        import: {
-          lookupBy: "slug",
-          foreignKeys: {
-            authorName: { table: users, lookupField: "name", targetField: "authorId" },
-          },
-        },
+        __sheet: { foreignKeys: {
+          authorName: { table: users, lookupField: "name", targetField: "authorId" },
+        } },
         relations: {
           one: [{ name: "author", table: users, foreignKey: "authorId",
                   referenceKey: "id", tenancy: false }],
@@ -431,16 +427,12 @@ describe("P0 residuals: import FK tenant scoping", () => {
   });
 
   it("missing tenant column on a non-global target fails closed", async () => {
-    const { adapter, app } = await importSetup();
+    const { adapter, app } = await importSetup({ __itemsSheet: { foreignKeys: {
+      labelName: { table: labels, lookupField: "name", targetField: "labelId" },
+    } } });
     await adapter.insert(labels, { name: "urgent" });
     const resource = app.defineResource({
       public: true, name: "items", table: items, methods: ["import"],
-      import: {
-        lookupBy: "slug",
-        foreignKeys: {
-          labelName: { table: labels, lookupField: "name", targetField: "labelId" },
-        },
-      },
       validator: z.object({ title: z.string(), slug: z.string(),
                             labelId: z.number().optional() }),
     } as any);

@@ -31,9 +31,10 @@ export function buildApi<
     apiConfig: symbol;
     realtimePolicy: symbol;
     recordAuthorizer: symbol;
+    importService: symbol;
   }
 ): ApiApp<Env, TResources, ExtractVersion<V>> {
-  const { resourceConfig: RESOURCE_CONFIG, apiConfig: API_CONFIG, realtimePolicy: REALTIME_POLICY, recordAuthorizer: RECORD_AUTHORIZER } = configSymbols;
+  const { resourceConfig: RESOURCE_CONFIG, apiConfig: API_CONFIG, realtimePolicy: REALTIME_POLICY, recordAuthorizer: RECORD_AUTHORIZER, importService: IMPORT_SERVICE } = configSymbols;
   const globalMiddleware = [...(globalConfig?.middleware ?? [])];
   const contextSetter = async (c: Context, next: () => Promise<void>) => {
     // One request-start snapshot, shared with resource handlers via the
@@ -225,6 +226,8 @@ export function buildApi<
         metadata:
           (resourceApp as any)[RESOURCE_CONFIG]?.metadata === true || undefined,
         authorizeRecord: (resourceApp as any)[RECORD_AUTHORIZER],
+        fields: Object.keys((resourceApp as any)[RESOURCE_CONFIG]?.table ?? {}),
+        importRows: (resourceApp as any)[IMPORT_SERVICE],
       },
     ])
   );

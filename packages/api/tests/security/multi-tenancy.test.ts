@@ -4,7 +4,7 @@ import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts, postTags, tags, users } from "../fixtures/db.js";
 
 import { sqliteTable, integer, text } from "drizzle-orm/sqlite-core";
-import { createImportPlugin } from "../../../import/src/index.js";
+import { createImportPlugin, defineImport } from "../../../import/src/index.js";
 describe("Multi-Tenancy Engine", () => {
   for (const strategy of ["batch", "transaction"] as const) {
     it(`enforces tenant ownership for pivot targets and allows global targets (${strategy})`, async () => {
@@ -634,7 +634,7 @@ describe("Multi-Tenancy Engine", () => {
 
     let activeTenant = "org_a";
 
-    const app = createApp({ plugins: [createImportPlugin()],
+    const app = createApp({ plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug", }] })] })],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -645,9 +645,6 @@ describe("Multi-Tenancy Engine", () => {
     const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       methods: ["list", "import"],
-      import: {
-        lookupBy: "slug",
-      },
       validator: z.object({
         title: z.string(),
         slug: z.string(),
@@ -698,13 +695,12 @@ describe("Multi-Tenancy Engine", () => {
     const { adapter } = await createTestDb();
     const app = createApp({
       adapter,
-      plugins: [createImportPlugin()],
+      plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug" }] })] })],
       tenancy: { field: "tenantId", resolve: () => "org_b" },
     });
     const resource = app.defineResource({ public: true, name: "posts",
       table: posts,
       methods: ["import"],
-      import: { lookupBy: "slug" },
       validator: z.object({
         title: z.string(),
         slug: z.string(),
@@ -911,7 +907,7 @@ describe("Multi-Tenancy Engine", () => {
   it("validates and auto-stamps in import dryRun mode without writing to DB", async () => {
     const { adapter } = await createTestDb();
 
-    const app = createApp({ plugins: [createImportPlugin()],
+    const app = createApp({ plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug", }] })] })],
       adapter,
       tenancy: {
         field: "tenantId",
@@ -922,9 +918,6 @@ describe("Multi-Tenancy Engine", () => {
     const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       methods: ["import"],
-      import: {
-        lookupBy: "slug",
-      },
       validator: z.object({
         title: z.string(),
         slug: z.string(),

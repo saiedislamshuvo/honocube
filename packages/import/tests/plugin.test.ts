@@ -5,7 +5,7 @@ import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { createApp, createDrizzleAdapter } from "@honocube/api";
 import {
-  createImportPlugin,
+  createImportPlugin, defineImport,
   parseCsv,
   generateCsvTemplate,
   chunkArray,
@@ -42,12 +42,11 @@ describe("createImportPlugin — executor and parser (Issue #248)", () => {
     const { adapter } = await setup();
     const app = createApp({
       adapter,
-      plugins: [createImportPlugin()],
+      plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug", maxRowsPerRequest: 10 }] })] })],
     });
     const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       methods: ["list", "create", "import"],
-      import: { lookupBy: "slug", maxRowsPerRequest: 10 },
       validator: z.object({ title: z.string(), slug: z.string().optional() }),
     });
 
@@ -75,7 +74,6 @@ describe("createImportPlugin — executor and parser (Issue #248)", () => {
     const postsResource = app.defineResource({ public: true, name: "posts",
       table: posts,
       methods: ["import"],
-      import: { lookupBy: "slug" },
       validator: z.object({ title: z.string() }),
     });
     const res = await postsResource.request("/import", {

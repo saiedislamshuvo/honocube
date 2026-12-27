@@ -16,6 +16,8 @@ export const API_CONFIG = Symbol.for("honocube.api_config");
 export const REALTIME_POLICY = Symbol.for("honocube.realtime_policy");
 /** Internal record-authorization seam symbol attached to resource apps. */
 export const RECORD_AUTHORIZER = Symbol.for("honocube.record_authorizer");
+/** Internal import service seam symbol attached to resource apps. */
+export const IMPORT_SERVICE = Symbol.for("honocube.import_service");
 
 /** Creates the resource framework with global configuration. */
 export function createApp<Env extends Record<string, unknown> = Record<string, unknown>, AppContext = any>(
@@ -26,6 +28,7 @@ export function createApp<Env extends Record<string, unknown> = Record<string, u
     apiConfig: API_CONFIG,
     realtimePolicy: REALTIME_POLICY,
     recordAuthorizer: RECORD_AUTHORIZER,
+    importService: IMPORT_SERVICE,
   });
 }
 
@@ -47,6 +50,7 @@ export function defineResource<
     resourceConfig: RESOURCE_CONFIG,
     realtimePolicy: REALTIME_POLICY,
     recordAuthorizer: RECORD_AUTHORIZER,
+    importService: IMPORT_SERVICE,
   });
 }
 
@@ -65,5 +69,6 @@ export function defineApi<
     apiConfig: API_CONFIG,
     realtimePolicy: REALTIME_POLICY,
     recordAuthorizer: RECORD_AUTHORIZER,
+    importService: IMPORT_SERVICE,
   });
 }

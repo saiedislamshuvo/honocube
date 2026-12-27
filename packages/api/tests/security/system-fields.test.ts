@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts, comments } from "../fixtures/db.js";
-import { createImportPlugin } from "../../../import/src/index.js";
+import { createImportPlugin, defineImport } from "../../../import/src/index.js";
 
 /**
  * P1: kernel-managed fields are system-only on every write surface.
@@ -128,10 +128,10 @@ describe("system-only fields (mass assignment)", () => {
 
   it("import create and update rows strip system fields", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter, plugins: [createImportPlugin()] } as any);
+    const app = createApp({ adapter, plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug" }] })] })] } as any);
     const resource = app.defineResource(config({
       methods: ["create", "update", "import"],
-      import: { lookupBy: "slug" },
+
     }) as any);
     await adapter.insert(posts, { title: "old", slug: "s1", price: 9, version: 4 });
 

@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { createApp } from "../../src/config/factory.js";
 import { createTestDb, posts, users } from "../fixtures/db.js";
-import { createImportPlugin } from "../../../import/src/index.js";
+import { createImportPlugin, defineImport } from "../../../import/src/index.js";
 import { sqliteTable, integer, text } from "drizzle-orm/sqlite-core";
 
 /**
@@ -27,7 +27,7 @@ describe("single import route (epic #384 phase 6)", () => {
     const app = createApp({
       adapter,
       plugins: [
-        createImportPlugin(),
+        createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "title" }] })] }),
         { name: "capture", apiVersion: 1, capabilities: { auditSink: true }, register() {}, auditSink: (e: any) => auditEntries.push(e) },
       ],
     } as any);
@@ -35,7 +35,6 @@ describe("single import route (epic #384 phase 6)", () => {
       public: true, name: "posts", table: posts, validator,
       methods: ["list", "create", "import"],
       namingSeries: { field: "slug", pattern: "IMP-{#####}" },
-      import: { lookupBy: "title" },
       audit: true,
       hooks: {
         beforeImport: () => { hookCalls++; },
@@ -64,11 +63,10 @@ describe("single import route (epic #384 phase 6)", () => {
 
   it("enforces server-configured modes and reports per-row mode errors", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter, plugins: [createImportPlugin()] });
+    const app = createApp({ adapter, plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug", modes: ["upsert", "create-only", "update-only"] }] })] })] });
     const resource = app.defineResource({
       public: true, name: "posts", table: posts, validator,
       methods: ["list", "create", "import"],
-      import: { lookupBy: "slug", modes: ["upsert", "create-only", "update-only"] },
     } as any);
     await resource.request("/", json({ title: "Existing", slug: "existing" }));
 
@@ -96,11 +94,10 @@ describe("single import route (epic #384 phase 6)", () => {
 
   it("rejects a mode the server did not allow (default: upsert only)", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter, plugins: [createImportPlugin()] });
+    const app = createApp({ adapter, plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug" }] })] })] });
     const resource = app.defineResource({
       public: true, name: "posts", table: posts, validator,
       methods: ["import"],
-      import: { lookupBy: "slug" },
     } as any);
 
     const res = await resource.request("/import", json({
@@ -116,11 +113,10 @@ describe("single import route (epic #384 phase 6)", () => {
 
   it("duplicate lookup keys in one payload are row errors; first row wins", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter, plugins: [createImportPlugin()] });
+    const app = createApp({ adapter, plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug" }] })] })] });
     const resource = app.defineResource({
       public: true, name: "posts", table: posts, validator,
       methods: ["list", "import"],
-      import: { lookupBy: "slug" },
     } as any);
 
     const res = await (await resource.request("/import", json({
@@ -143,7 +139,6 @@ describe("single import route (epic #384 phase 6)", () => {
     const resource = app.defineResource({
       public: true, name: "posts", table: posts, validator,
       methods: ["list", "import"],
-      import: { lookupBy: "slug" },
     } as any);
     expect(() => app.defineApi({ posts: resource })).toThrow(/no import plugin is installed/);
   });

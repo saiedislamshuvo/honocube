@@ -4,7 +4,7 @@ import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { z } from "zod";
 import { createApp, createDrizzleAdapter } from "@honocube/api";
-import { createImportPlugin } from "../src/plugin.js";
+import { createImportPlugin, defineImport } from "../src/plugin.js";
 
 const organizations = sqliteTable("organizations", { id: text("id").primaryKey(), name: text("name").notNull() });
 const items = sqliteTable("items", {
@@ -22,11 +22,10 @@ it.each([
   await client.execute("CREATE TABLE organizations (id TEXT PRIMARY KEY, name TEXT NOT NULL)");
   await client.execute("CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT, organization_id TEXT NOT NULL)");
   await db.insert(organizations).values({ id: "org-alpha", name: "Organizations First" });
-  const engineFeature = createImportPlugin();
+  const engineFeature = createImportPlugin({ imports: [defineImport({ name: "items-import", sheets: [{ resource: "items", lookupBy: "slug" }] })] });
   const app = createApp({ adapter: createDrizzleAdapter(db, { dialect: "sqlite" }), plugins: [engineFeature] });
   const resource = app.defineResource({ public: true, name: "items", table: items,
     methods: ["import"],
-    import: { lookupBy: "slug" },
     validator: z.object({ slug: z.string(), organizationId: z.string() }),
     relations: { one: [{ name: "organization", table: organizations, foreignKey: "organizationId", referenceKey: "id" }] },
   });
@@ -45,10 +44,9 @@ it("still rejects a supplied unknown foreign key", async () => {
   const db = drizzle(client);
   await client.execute("CREATE TABLE organizations (id TEXT PRIMARY KEY, name TEXT NOT NULL)");
   await client.execute("CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT, organization_id TEXT NOT NULL)");
-  const app = createApp({ adapter: createDrizzleAdapter(db, { dialect: "sqlite" }), plugins: [createImportPlugin()] });
+  const app = createApp({ adapter: createDrizzleAdapter(db, { dialect: "sqlite" }), plugins: [createImportPlugin({ imports: [defineImport({ name: "items-import", sheets: [{ resource: "items", lookupBy: "slug" }] })] })] });
   const resource = app.defineResource({ public: true, name: "items", table: items,
     methods: ["import"],
-    import: { lookupBy: "slug" },
     validator: z.object({ slug: z.string(), organizationId: z.string() }),
     relations: { one: [{ name: "organization", table: organizations, foreignKey: "organizationId", referenceKey: "id" }] },
   });

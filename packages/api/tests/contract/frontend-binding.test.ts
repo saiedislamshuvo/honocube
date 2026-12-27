@@ -8,7 +8,7 @@ import {
   createMemoryMetadataValueStore,
 } from "../../../metadata/src/store.js";
 import { createAuditPlugin, createMemoryAuditLogStore } from "../../../audit/src/index.js";
-import { createImportPlugin } from "../../../import/src/index.js";
+import { createImportPlugin, defineImport } from "../../../import/src/index.js";
 // Phase 4 binding layer driven against a real in-memory backend:
 // list/form/detail, permissions, metadata, audit, restore, search,
 // workflow allowedActions, aggregate/batch/import opt-ins.
@@ -35,7 +35,7 @@ async function boot(extra: Record<string, unknown> = {}, appExtra: Record<string
     adapter,
     audit: { mode: "sync" },
     plugins: [
-      createImportPlugin(),
+      createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "slug" }] })] }),
       createMetadataPlugin({
         public: true,
         tenancy: { mode: "single" },
@@ -79,7 +79,6 @@ async function boot(extra: Record<string, unknown> = {}, appExtra: Record<string
     search: { fields: ["title"] },
     filter: { allow: ["status", "price"] },
     aggregate: { defaultMetrics: ["count", "sum:price"] },
-    import: { lookupBy: "slug" },
     workflow: {
       field: "status",
       initial: "draft",

@@ -11,7 +11,7 @@ import {
   type ResourceMethodName,
 } from "../../src/kernel/method-registry.js";
 import { createTestDb, posts } from "../fixtures/db.js";
-import { createImportPlugin } from "../../../import/src/index.js";
+import { createImportPlugin, defineImport } from "../../../import/src/index.js";
 
 /**
  * Contract test (issue #382): mounted routes == OpenAPI paths == typed
@@ -65,7 +65,7 @@ describe("method registry contract (issue #382)", () => {
 
   it("fully-loaded resource: mounted == OpenAPI == registry", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter, plugins: [createImportPlugin()],
+    const app = createApp({ adapter, plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "title" }] })] })],
       tenancy: { field: "tenantId", resolve: () => "parent",
         hierarchy: { getSubsidiaryIds: () => ["sub-1"] } },
     } as any);
@@ -75,7 +75,6 @@ describe("method registry contract (issue #382)", () => {
       "aggregate", "import", "restore", "sync-downstream",
     ];
     const config = {
-      import: { lookupBy: "title" },
       aggregate: { enabled: true },
       workflow: { actions: { publish: { from: "draft", to: "published" } } },
       softDelete: "deletedAt",
@@ -93,7 +92,6 @@ describe("method registry contract (issue #382)", () => {
     const app = createApp({ adapter });
     const resource = app.defineResource({ public: true, name: "posts", table: posts, validator,
       aggregate: { enabled: true },
-      import: { lookupBy: "title" },
     } as any);
     const ops = mountedOps(resource);
     expect(ops).not.toContain("GET /aggregate");
@@ -169,7 +167,7 @@ describe("method registry contract (issue #382)", () => {
 
   it("removed routes answer 404 (epic #384 phase 4)", async () => {
     const { adapter } = await createTestDb();
-    const app = createApp({ adapter, plugins: [createImportPlugin()] });
+    const app = createApp({ adapter, plugins: [createImportPlugin({ imports: [defineImport({ name: "posts-import", sheets: [{ resource: "posts", lookupBy: "title" }] })] })] });
     const resource = app.defineResource({ public: true, name: "posts", table: posts, validator,
       methods: [
         "list", "detail", "create", "update", "delete",
@@ -177,7 +175,6 @@ describe("method registry contract (issue #382)", () => {
         "import",
       ],
       aggregate: { enabled: true },
-      import: { lookupBy: "title" },
     } as any);
     const api = app.defineApi({ posts: resource });
     const json = { headers: { "content-type": "application/json" } };

@@ -42,6 +42,8 @@ import {
 } from "@honocube/core";
 import {
   parseCsv,
+  parseWorkbook,
+  importErrorsCsv,
   generateCsvTemplate,
   downloadCsvFile,
   importInChunks,
@@ -78,6 +80,8 @@ export function ImportDialog<TCollection extends Collection<any>>({
   const [_file, setFile] = useState<File | null>(null);
   const [fileName, setFileName] = useState<string>("");
   const [parsed, setParsed] = useState<ParsedCsvResult | null>(null);
+  const [workbookSheets, setWorkbookSheets] = useState<Array<{ name: string; headers: string[]; rows: Record<string, unknown>[] }> | null>(null);
+  const [selectedSheet, setSelectedSheet] = useState<string>("");
   const [columnMapping, setColumnMapping] = useState<Record<string, string>>({});
   const [previewResults, setPreviewResults] = useState<{
     creates: any[];
@@ -140,12 +144,7 @@ export function ImportDialog<TCollection extends Collection<any>>({
     setFileName(selectedFile.name);
     setErrorMessage(null);
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const content = event.target?.result as string;
-      if (!content) return;
-
-      const result = parseCsv(content);
+    const applyParsed = (result: ParsedCsvResult) => {
       setParsed(result);
 
       // Intelligent Auto-Mapping
@@ -175,11 +174,56 @@ export function ImportDialog<TCollection extends Collection<any>>({
       setColumnMapping(initialMapping);
     };
 
+    if (/\.xlsx$/i.test(selectedFile.name)) {
+      // Excel workbook: parse sheets in the browser, user picks the
+      // sheet to map (multi-sheet workbook imports run through the
+      // /imports/:name routes with the whole workbook as JSON).
+      selectedFile.arrayBuffer()
+        .then(async (buf) => {
+          const sheets = await parseWorkbook(new Uint8Array(buf));
+          if (sheets.length === 0) throw new Error("No sheets in workbook.");
+          setWorkbookSheets(sheets);
+          setSelectedSheet(sheets[0]!.name);
+          const first = sheets[0]!;
+          applyParsed({
+            headers: first.headers,
+            rows: first.rows as Record<string, string>[],
+            rowsRaw: first.rows.map((r) => first.headers.map((h) => String(r[h] ?? ""))),
+            totalRows: first.rows.length,
+          });
+        })
+        .catch(() => setErrorMessage("Failed to read the selected workbook."));
+      return;
+    }
+    setWorkbookSheets(null);
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const content = event.target?.result as string;
+      if (!content) return;
+      applyParsed(parseCsv(content));
+    };
     reader.onerror = () => {
       setErrorMessage("Failed to read the selected file.");
     };
-
     reader.readAsText(selectedFile);
+  };
+
+  const handleSheetChange = (sheetNameValue: string) => {
+    const sheet = workbookSheets?.find((sh) => sh.name === sheetNameValue);
+    if (!sheet) return;
+    setSelectedSheet(sheetNameValue);
+    setParsed({
+      headers: sheet.headers,
+      rows: sheet.rows as Record<string, string>[],
+      rowsRaw: sheet.rows.map((r) => sheet.headers.map((h) => String(r[h] ?? ""))),
+      totalRows: sheet.rows.length,
+    });
+    const initialMapping: Record<string, string> = {};
+    for (const header of sheet.headers) {
+      const exact = fieldKeys.find((k) => k.toLowerCase() === header.trim().toLowerCase());
+      initialMapping[header] = exact ?? "__skip__";
+    }
+    setColumnMapping(initialMapping);
   };
 
   // 5. Build Mapped Payload
@@ -316,7 +360,7 @@ export function ImportDialog<TCollection extends Collection<any>>({
           <div className="border-2 border-dashed rounded-lg p-8 text-center">
             <UploadCloud className="h-10 w-10 text-muted-foreground mx-auto mb-2" />
             <h4 className="text-sm font-semibold">Upload CSV or Tabular File</h4>
-            <p className="text-xs text-muted-foreground mb-4">Drag and drop your .csv or .tsv file here, or click to browse.</p>
+            <p className="text-xs text-muted-foreground mb-4">Drag and drop your .csv, .tsv or .xlsx file here, or click to browse.</p>
           </div>
         </div>
       </div>
@@ -384,7 +428,7 @@ export function ImportDialog<TCollection extends Collection<any>>({
                 <UploadCloud className="h-10 w-10 text-muted-foreground mx-auto mb-2" />
                 <h4 className="text-sm font-semibold">Upload CSV or Tabular File</h4>
                 <p className="text-xs text-muted-foreground mb-4">
-                  Drag and drop your .csv or .tsv file here, or click to browse.
+                  Drag and drop your .csv, .tsv or .xlsx file here, or click to browse.
                 </p>
                 <label className="cursor-pointer">
                   <span className="inline-flex items-center justify-center rounded-md text-xs font-medium bg-primary text-primary-foreground h-8 px-4 hover:bg-primary/90">
@@ -392,7 +436,7 @@ export function ImportDialog<TCollection extends Collection<any>>({
                   </span>
                   <input
                     type="file"
-                    accept=".csv,.tsv,.txt"
+                    accept=".csv,.tsv,.txt,.xlsx"
                     onChange={handleFileChange}
                     className="sr-only"
                   />
@@ -411,6 +455,18 @@ export function ImportDialog<TCollection extends Collection<any>>({
                       </div>
                     </div>
                   </div>
+                  {workbookSheets && workbookSheets.length > 1 && (
+                    <select
+                      aria-label="Workbook sheet"
+                      value={selectedSheet}
+                      onChange={(e) => handleSheetChange(e.target.value)}
+                      className="text-xs border rounded-md h-8 px-2 bg-background"
+                    >
+                      {workbookSheets.map((sh) => (
+                        <option key={sh.name} value={sh.name}>{sh.name}</option>
+                      ))}
+                    </select>
+                  )}
                   <Badge variant="outline" className="text-xs">
                     Ready
                   </Badge>
@@ -545,6 +601,16 @@ export function ImportDialog<TCollection extends Collection<any>>({
                         {previewResults.errors.length > 5 && (
                           <div className="italic">...and {previewResults.errors.length - 5} more errors</div>
                         )}
+                        <button
+                          type="button"
+                          className="underline text-destructive"
+                          onClick={() => downloadCsvFile(
+                            `${collection.name}-import-errors.csv`,
+                            importErrorsCsv(previewResults.errors)
+                          )}
+                        >
+                          Download error rows
+                        </button>
                       </div>
                     </div>
                   )}

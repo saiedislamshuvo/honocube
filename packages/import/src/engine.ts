@@ -9,6 +9,10 @@
 export interface ImportRequest {
   c: any;
   config: any;
+  /** Sheet config from the defineImport descriptor (not the resource). */
+  sheet: any;
+  /** Pre-parsed payload from the workbook orchestration; else read from request. */
+  payload?: any;
   getAdapter: (c: any) => any;
   getContext: (c: any) => Promise<any> | any;
   checkRateLimit: (c: any, appContext: any) => Promise<void> | void;
@@ -42,7 +46,7 @@ export interface ImportRequest {
 
     export async function handleImport(req: ImportRequest): Promise<any> {
   const {
-    c, config, getAdapter, getContext, checkRateLimit,
+    c, config, sheet, payload: presetPayload, getAdapter, getContext, checkRateLimit,
     checkAccess, resolveTenancy, buildConstraintConditions, writePipeline,
     emitEvent, invalidateCache, versionControl, ApiError, projectResult,
   } = req as any;
@@ -73,14 +77,14 @@ export interface ImportRequest {
 
       // Single JSON route: POST /import { rows, dryRun?, mode? }. CSV/file
       // parsing is the client's job; the kernel accepts JSON only.
-      const payload = await c.req.json().catch(() => null);
+      const payload = presetPayload ?? await c.req.json().catch(() => null);
       if (!payload || typeof payload !== "object" || Array.isArray(payload) || !Array.isArray(payload.rows)) {
         throw new ApiError(400, "INVALID_PAYLOAD", "Import payload must be a JSON object: { rows: [...], dryRun?: boolean, mode?: 'upsert' | 'create-only' | 'update-only' }.");
       }
       let body = payload.rows;
       const dryRun = payload.dryRun === true;
       const mode = payload.mode ?? "upsert";
-      const allowedModes: string[] = config.import?.modes ?? ["upsert"];
+      const allowedModes: string[] = sheet?.modes ?? ["upsert"];
       if (!["upsert", "create-only", "update-only"].includes(mode) || !allowedModes.includes(mode)) {
         throw new ApiError(400, "IMPORT_MODE_NOT_ALLOWED",
           `Import mode '${mode}' is not allowed for '${config.name}'. Allowed modes: ${allowedModes.join(", ")}.`,
@@ -90,7 +94,7 @@ export interface ImportRequest {
       // The payload is not truncated: a partial import that looks like a
       // complete one is worse than a refused request. The caller is told
       // how many rows it sent and the limit it has to chunk them by.
-      const maxRows = config.import?.maxRowsPerRequest ?? 100;
+      const maxRows = sheet?.maxRowsPerRequest ?? 100;
       if (body.length > maxRows) {
         throw new ApiError(
           400,
@@ -106,9 +110,11 @@ export interface ImportRequest {
         created: 0,
         updated: 0,
         unchanged: 0,
+        skipped: 0,
         creates: [] as any[],
         updates: [] as any[],
         unchangedRows: [] as any[],
+        skippedRows: [] as any[],
         errors: [] as any[]
       };
       // System-projected row results for the import event (H10), filled
@@ -142,8 +148,8 @@ export interface ImportRequest {
           global: boolean;
         }
         const fkRules: FKRule[] = [];
-        if (config.import?.foreignKeys) {
-          for (const [srcKey, def] of Object.entries((config.import.foreignKeys as Record<string, any>) || {})) {
+        if (sheet?.foreignKeys) {
+          for (const [srcKey, def] of Object.entries((sheet.foreignKeys as Record<string, any>) || {})) {
             if (def.table) {
               const targetCols = adapter.getColumns(def.table as any) as Record<string, any>;
               const lookupField = def.lookupField || (targetCols.name ? "name" : (targetCols.title ? "title" : (targetCols.slug ? "slug" : "id")));
@@ -320,7 +326,7 @@ export interface ImportRequest {
         // We do a pre-check to see if ANY rows have valid lookup keys.
         // If not, we skip the DB query entirely to prevent full table scans.
         const hasValidKeys = body.some((row: any) => {
-           const lookupConfig = config.import!.lookupBy;
+           const lookupConfig = sheet.lookupBy;
            if (typeof lookupConfig === 'string') return row[lookupConfig] !== undefined;
            if (Array.isArray(lookupConfig) && typeof lookupConfig[0] === 'string') return !(lookupConfig as string[]).some(k => row[k] === undefined);
            if (Array.isArray(lookupConfig) && Array.isArray(lookupConfig[0])) return (lookupConfig as string[][]).some(keys => !keys.some(k => row[k] === undefined));
@@ -335,7 +341,7 @@ export interface ImportRequest {
         // The conditions that match the lookup keys of the payload.
         const buildLookupConditions = (cCols: any, ops: any) => {
            return body.map((row: any) => {
-              const lookupConfig = config.import!.lookupBy;
+              const lookupConfig = sheet.lookupBy;
               if (typeof lookupConfig === 'string') {
                  if (row[lookupConfig] === undefined) return null;
                  return ops.eq(cCols[lookupConfig], row[lookupConfig]);
@@ -382,7 +388,7 @@ export interface ImportRequest {
         }
 
         const matchesLookup = (er: any, row: any) => {
-           const lookupConfig = config.import!.lookupBy;
+           const lookupConfig = sheet.lookupBy;
            if (typeof lookupConfig === 'string') {
               return er[lookupConfig] === row[lookupConfig];
            } else if (Array.isArray(lookupConfig) && typeof lookupConfig[0] === 'string') {
@@ -414,7 +420,7 @@ export interface ImportRequest {
         // later rows with the same identity are row errors — silently
         // applying both would make the result order-dependent.
         const lookupKeyOf = (row: any): string | null => {
-           const lookupConfig = config.import!.lookupBy;
+           const lookupConfig = sheet.lookupBy;
            const alternatives: string[][] = typeof lookupConfig === 'string'
               ? [[lookupConfig]]
               : Array.isArray(lookupConfig) && Array.isArray(lookupConfig[0])
@@ -477,7 +483,19 @@ export interface ImportRequest {
               preErrors.set(i, { code: "IMPORT_NOT_FOUND", message: "Row matches no existing record but mode is update-only." });
               continue;
            }
+           // Conditional update: existing records not matching updateWhen
+           // are skipped (reported, not errors) — e.g. only draft work
+           // orders may be overwritten by an import.
+           if (existing && sheet?.updateWhen && !Object.entries(sheet.updateWhen).every(
+              ([k, v]) => existing[k] === v)) {
+              preErrors.set(i, { code: "IMPORT_SKIPPED", message: "Existing record does not match updateWhen; skipped." });
+              continue;
+           }
            const isUpdate = !!existing;
+           // Protected fields are never overwritten on update.
+           if (isUpdate && Array.isArray(sheet?.protect)) {
+              for (const f of sheet.protect) delete rawRow[f];
+           }
            const hasRelations = !!config.relations && [
               ...(config.relations.many || []),
               ...(config.relations.pivots || [])
@@ -496,7 +514,7 @@ export interface ImportRequest {
               data: { ...rawRow },
               relationsData: rawRow,
               predicate,
-              detectUnchanged: true,
+              detectUnchanged: sheet?.skipUnchanged !== false,
               hasRelations,
               requireVersion: Boolean(versionControl && isUpdate),
               beforeHook: isUpdate
@@ -536,7 +554,12 @@ export interface ImportRequest {
         for (let i = 0; i < body.length; i++) {
            if (preErrors.has(i)) {
               const pre = preErrors.get(i)!;
-              results.errors.push({ index: i, ...pre, error: pre.message });
+              if (pre.code === "IMPORT_SKIPPED") {
+                 results.skipped++;
+                 results.skippedRows.push({ index: i, ...pre });
+              } else {
+                 results.errors.push({ index: i, ...pre, error: pre.message });
+              }
               continue;
            }
            const outcome: any = outcomeByIndex.get(i);

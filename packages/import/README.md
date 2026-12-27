@@ -20,33 +20,74 @@ npm install @honocube/import
 
 ## Usage
 
+Import configuration does **not** live on the resource. The resource
+declares data and rules; a `defineImport` descriptor declares the
+file shape, and the plugin serves it:
+
 ```typescript
-import { createImportPlugin } from "@honocube/import";
+import { createImportPlugin, defineImport } from "@honocube/import";
+
+const workOrderImport = defineImport({
+  name: "work-orders",
+  sheets: [
+    { sheet: "Work Orders", resource: "workOrders", lookupBy: "number",
+      columns: { "WO No": "number", Customer: "customerName" },
+      updateWhen: { status: "draft" }, protect: ["createdBy"] },
+    { sheet: "Items", resource: "workOrderItems",
+      lookupBy: ["workOrderNumber", "lineNo"],
+      columns: { "WO No": "workOrderNumber", Product: "productSku", Qty: "qty",
+                 Tags: { field: "tags", split: ",", to: "itemTags",
+                         valueField: "tag", linkField: "workOrderNumber",
+                         linkFrom: "workOrderNumber" } },
+      foreign: { productSku: { resource: "products", by: "sku", create: false } },
+      dynamic: [{ pattern: "price_{currency}", to: "itemPrices",
+                  keyField: "currencyCode", valueField: "amount",
+                  linkField: "workOrderNumber", linkFrom: "workOrderNumber",
+                  keys: ["BDT", "USD"] }] },
+  ],
+});
 
 const app = createApp({
   adapter,
-  plugins: [createImportPlugin()],
-});
-
-// Then opt a resource in explicitly — config alone mounts nothing:
-const products = app.defineResource({
-  name: "products",
-  table: productsTable,
-  permissions: { import: "products:import" },
-  methods: ["list", "detail", "create", "update", "delete", "import"],
-  import: { lookupBy: "sku" },
-  validator: productValidator,
+  plugins: [createImportPlugin({ imports: [workOrderImport], authorize })],
 });
 ```
 
+One descriptor mixes, in a single import: flat fields, nested
+multi-sheet workbooks (parent sheet first, children linked by
+business key), dynamic pivot columns for any foreign table
+(`price_BDT`, `price_USD`, …), separated values in one cell
+(`split: ","`), and foreign lookups — resolve-only by default,
+`create: true` pre-creates missing foreign records. Template shape
+is developer-controlled (header aliases, order, sample, required)
+or generated from the resource fields.
+
+## Routes
+
+- `GET /imports/:name/template?format=json|csv|xlsx` — template download.
+- `POST /imports/:name/preview { sheets: { [sheet]: rows[] } }` — dry-run.
+- `POST /imports/:name/run { sheets, mode?, async? }` — import;
+  `?format=errors-csv` downloads error rows. With a jobs client
+  (`createImportPlugin({ jobs })`), `async: true` enqueues an
+  `import.run` job (register `createImportRunJob` in your runner).
+- Flat route per resource: `POST /<resource>/import { rows, dryRun?, mode? }`
+  using that resource's sheet from the descriptor.
+
 ## Notes
 
-- One route: `POST /import { rows, dryRun?, mode? }`, JSON only — CSV/TSV parsing is the client's job (helpers are exported). Rows are capped by `import.maxRowsPerRequest` (default 100); chunk larger imports.
-- `dryRun: true` is the preview: full validation, no writes/hooks/audit/naming consumption. Each row succeeds or fails independently with a per-row error report; field/tenant/workflow policy is enforced per row exactly like single creates.
-- This package owns no tables — nothing to add to your schema (table-owning plugins use the [feature-tables gists](https://honocube.com/docs/guides/feature-tables)).
-
-Docs: [honocube.com](https://honocube.com) ·
-[`apps/docs`](https://github.com/saiedislamshuvo/honocube/tree/main/apps/docs)
+- Backend accepts JSON rows only — CSV/TSV/Excel parsing is the
+  client's job (`parseCsv`, `parseWorkbook`, and the
+  `@honocube/import/ui` dialog with sheet mapping + error download).
+- Every row writes through the same kernel pipeline as batch
+  (authorize, field policy, workflow, validation, audit/outbox,
+  tenancy) — batch is the developer API for known ids, import is
+  the end-user file surface with lookup matching, mapping, dry-run
+  preview, and partial success with per-row errors.
+- `updateWhen` skips existing records that do not match (reported as
+  skipped, not errors); `protect` fields are never overwritten on
+  update; unchanged rows are skipped by default.
+- Rows are chunked by `maxRowsPerRequest` (default 100) per sheet.
+- This package owns no tables.
 
 ## License
 
