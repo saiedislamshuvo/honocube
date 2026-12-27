@@ -63,8 +63,13 @@ export interface AdapterCapabilities {
   maxParams?: number;
 }
 
+// Every key a driver write packet may carry. mysql2's
+// ResultSetHeader is fieldCount/affectedRows/insertId/info/
+// serverStatus/warningStatus/changedRows — missing `changedRows`
+// here made live MySQL inserts unreadable (the tuple was mistaken
+// for a RETURNING row and insertId was lost).
 const PACKET_KEYS = new Set([
-  "affectedRows", "insertId", "rowsAffected", "rowCount", "changes",
+  "affectedRows", "insertId", "rowsAffected", "rowCount", "changes", "changedRows",
   "fieldCount", "warningStatus", "serverStatus", "info", "command",
   "oid", "fields", "rows", "results", "success", "meta", "columns",
   "columnTypes", "lastInsertRowid",
