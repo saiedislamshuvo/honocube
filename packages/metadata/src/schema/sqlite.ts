@@ -71,3 +71,51 @@ export function declareMetadataTable(name: string) {
 
 export type MetadataDefinitionTable = ReturnType<typeof declareMetadataDefinitionTable>;
 export type MetadataTable = ReturnType<typeof declareMetadataTable>;
+
+/**
+ * Custom-object definitions table (opt-in: only when custom-object
+ * stores are passed to the plugin). One row per (tenant, name):
+ * `tenant_id ''` is a shared object (or a plain object when tenancy
+ * is not enabled); a tenant id is that tenant's own, shadowing the
+ * shared object with the same name for that tenant only. `fields`
+ * is the JSON field-definition array.
+ */
+export function declareCustomObjectTable(name = "custom_objects") {
+  return sqliteTable(name, {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().default(""),
+    name: text("name").notNull(),
+    label: text("label").notNull(),
+    pluralLabel: text("plural_label"),
+    fields: text("fields").notNull(), // JSON CustomObjectField[]
+    createdAt: integer("created_at").notNull(), // epoch milliseconds
+    updatedAt: integer("updated_at").notNull(), // epoch milliseconds
+  }, (table) => [
+    uniqueIndex(`${name}_tenant_name_unique`).on(table.tenantId, table.name),
+  ]);
+}
+
+/**
+ * Custom-object records table: one generic table for every object,
+ * one JSON values object per record. Records belong to the writing
+ * tenant (`tenant_id ''` = plain record when tenancy is not
+ * enabled); a shared object never means shared records.
+ */
+export function declareCustomRecordTable(name = "custom_records") {
+  return sqliteTable(name, {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().default(""),
+    objectName: text("object_name").notNull(),
+    values: text("values").notNull(), // JSON values object
+    createdAt: integer("created_at").notNull(), // epoch milliseconds
+    updatedAt: integer("updated_at").notNull(), // epoch milliseconds
+  }, (table) => [
+    // The access path: one tenant's records of one object.
+    index(`${name}_tenant_object_idx`).on(table.tenantId, table.objectName),
+    // Operator delete guard: any tenant's records of one object.
+    index(`${name}_object_idx`).on(table.objectName),
+  ]);
+}
+
+export type CustomObjectTable = ReturnType<typeof declareCustomObjectTable>;
+export type CustomRecordTable = ReturnType<typeof declareCustomRecordTable>;

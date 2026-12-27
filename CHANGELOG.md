@@ -162,6 +162,24 @@ cloning the monorepo and using the workspace packages.
   defer to after-commit. `metadata: true` is authoritative in both
   directions at assembly.
 
+- **Tenant-scoped definitions (shared + own overlay).** Supersedes
+  the shared-only bullet above: with tenancy enabled a definition
+  is shared (operator) or one tenant's own, shadowing the shared
+  `(resource, name)` for that tenant only; values validate against
+  the writing tenant's effective set. Single mode is unchanged
+  (plain definitions, no tenant concepts). Clean break, fresh gist.
+- **Dynamic custom objects (opt-in).** `createCustomObjectService`
+  in `@honocube/metadata` (same plugin mounts both): runtime-defined
+  objects reusing the six metadata field types/validators plus
+  validated records in developer-owned `custom_objects` /
+  `custom_records` tables (gist x3 dialects). Explicit stores only
+  — absent them, `/metadata/objects*` 404s. Tenancy mirrors
+  definitions (single: plain objects, one gate; multi: shared
+  operator + tenant-own overlay, records tenant-owned, default
+  deny). Query is equality filter + text search + sort +
+  pagination, fail-loud; object delete blocked while records
+  exist; no relation type, joins, or group-by.
+
 ### Examples and deploy guides
 
 - **Deployable API starters** in `examples/`: `api-workers`

@@ -67,3 +67,47 @@ export function declareMetadataTable(name: string) {
 
 export type MetadataDefinitionTable = ReturnType<typeof declareMetadataDefinitionTable>;
 export type MetadataTable = ReturnType<typeof declareMetadataTable>;
+
+/**
+ * Custom-object definitions table (opt-in: only when custom-object
+ * stores are passed to the plugin). One row per (tenant, name):
+ * `tenant_id ''` is a shared object (or plain, tenancy disabled);
+ * a tenant id is that tenant's own, shadowing the shared object
+ * with the same name for that tenant only.
+ */
+export function declareCustomObjectTable(name = "custom_objects") {
+  return mysqlTable(name, {
+    id: varchar("id", { length: 64 }).primaryKey(),
+    tenantId: varchar("tenant_id", { length: 64 }).notNull().default(""),
+    name: varchar("name", { length: 191 }).notNull(),
+    label: varchar("label", { length: 191 }).notNull(),
+    pluralLabel: varchar("plural_label", { length: 191 }),
+    fields: json("fields").notNull(), // JSON CustomObjectField[]
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  }, (table) => [
+    // (64 + 191) chars fits the utf8mb4 index key limit.
+    uniqueIndex(`${name}_tenant_name_unique`).on(table.tenantId, table.name),
+  ]);
+}
+
+/**
+ * Custom-object records table: one generic table for every object,
+ * one JSON values object per record, tenant-scoped.
+ */
+export function declareCustomRecordTable(name = "custom_records") {
+  return mysqlTable(name, {
+    id: varchar("id", { length: 64 }).primaryKey(),
+    tenantId: varchar("tenant_id", { length: 64 }).notNull().default(""),
+    objectName: varchar("object_name", { length: 191 }).notNull(),
+    values: json("values").notNull(),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  }, (table) => [
+    index(`${name}_tenant_object_idx`).on(table.tenantId, table.objectName),
+    index(`${name}_object_idx`).on(table.objectName),
+  ]);
+}
+
+export type CustomObjectTable = ReturnType<typeof declareCustomObjectTable>;
+export type CustomRecordTable = ReturnType<typeof declareCustomRecordTable>;

@@ -104,6 +104,18 @@ into your migration — Honocube never creates them):
   sentinel so the unique indexes cover them. Clean break
   (pre-stable): use the fresh definitions gist as-is — no legacy
   table shim, no ALTER migration.
+- Custom objects (dynamic, explicit opt-in): pass
+  `customObjects: { objects, records }` stores
+  (`createDrizzleCustomObjectStore` / `createDrizzleCustomRecordStore`,
+  tables `custom_objects` / `custom_records` from the gist) to mount
+  `/metadata/objects*` — runtime-defined objects (six metadata field
+  types, no relation yet) plus validated records with equality
+  filter + text search + sort + pagination (fail-loud query). Omit
+  the stores and the routes 404. Tenancy mirrors definitions:
+  single mode plain objects, one gate; multi mode shared (operator,
+  `?shared=1`) + tenant-own overlay, records always tenant-owned,
+  object delete blocked while records exist. Standalone:
+  `createCustomObjectService({ objects, records, tenancy })`.
 - Routes: `/metadata/definitions*`, `/metadata/validate`,
   `/metadata/:resource/:recordId` (GET/PUT/PATCH/DELETE values).
   A `metadata` object in a `metadata: true` resource's

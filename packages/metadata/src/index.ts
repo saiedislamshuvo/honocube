@@ -6,7 +6,9 @@
  * Port-first: persistence behind MetadataDefinitionStore /
  * MetadataValueStore, passed explicitly; the kernel imposes no
  * schema. (RFC 0002 §3.1.) Enable per resource with `metadata: true`
- * on the resource config.
+ * on the resource config. Dynamic custom objects
+ * (`createCustomObjectService`, same plugin) are the opt-in second
+ * half: runtime-defined objects + validated records.
  */
 
 export { createMetadataPlugin } from "./plugin.js";
@@ -22,10 +24,37 @@ export {
   createMemoryMetadataValueStore,
   MetadataDefinitionDuplicateError,
   isMetadataDefinitionDuplicateError,
+  createMemoryCustomObjectStore,
+  createMemoryCustomRecordStore,
+  CustomObjectDuplicateError,
+  isCustomObjectDuplicateError,
+  CustomRecordDuplicateError,
+  isCustomRecordDuplicateError,
 } from "./store.js";
-export type { MetadataDefinitionStore, MetadataValueStore } from "./store.js";
+export type {
+  MetadataDefinitionStore,
+  MetadataValueStore,
+  CustomObjectStore,
+  CustomRecordStore,
+} from "./store.js";
+export {
+  createCustomObjectService,
+  CustomObjectNotFoundError,
+  isCustomObjectNotFoundError,
+  CustomObjectInUseError,
+  isCustomObjectInUseError,
+} from "./custom-objects.js";
+export type {
+  CustomObjectService,
+  CustomObjectServiceOptions,
+} from "./custom-objects.js";
 
 export type {
+  CustomObjectDefinition,
+  CustomObjectField,
+  CustomRecord,
+  CustomRecordQuery,
+  CustomRecordPage,
   MetadataFieldType,
   MetadataFieldDefinition,
   MetadataValues,
@@ -43,4 +72,12 @@ export {
   validateMetadataValues,
   effectiveDefinitions,
   effectiveMetadataValues,
+  validateCustomObjectDefinition,
+  validateCustomRecordValues,
+  effectiveCustomObjects,
+  applyCustomRecordQuery,
+  CustomObjectQueryError,
+  isCustomObjectQueryError,
+  CUSTOM_OBJECT_NAME_PATTERN,
+  CUSTOM_OBJECT_RESERVED_FIELD_NAMES,
 } from "@honocube/contracts";

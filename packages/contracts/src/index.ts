@@ -15,6 +15,7 @@ export * from "./audit.js";
 export * from "./automation.js";
 export * from "./webhooks.js";
 export * from "./metadata.js";
+export * from "./custom-objects.js";
 export * from "./domains.js";
 export * from "./outbound-url.js";
 export * from "./currency.js";

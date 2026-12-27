@@ -225,3 +225,199 @@ CREATE TABLE `purchase_order_metadatas` (
 CREATE UNIQUE INDEX `purchase_order_metadatas_record_tenant_unique` ON `purchase_order_metadatas` (`record_id`, `tenant_id`);
 CREATE INDEX `purchase_order_metadatas_tenant_idx` ON `purchase_order_metadatas` (`tenant_id`);
 ```
+
+### custom_objects
+
+#### SQLite / Cloudflare D1 — `declareCustomObjectTable`
+
+```ts
+import { integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
+export const customObjects = sqliteTable("custom_objects", {
+  id: text("id").primaryKey(),
+  tenantId: text("tenant_id").notNull().default(""),
+  name: text("name").notNull(),
+  label: text("label").notNull(),
+  pluralLabel: text("plural_label"),
+  fields: text("fields").notNull(),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (t) => [
+  uniqueIndex("custom_objects_tenant_name_unique").on(t.tenantId, t.name),
+]);
+```
+
+```sql
+CREATE TABLE "custom_objects" (
+  "id" text PRIMARY KEY,
+  "tenant_id" text NOT NULL DEFAULT '',
+  "name" text NOT NULL,
+  "label" text NOT NULL,
+  "plural_label" text NULL,
+  "fields" text NOT NULL,
+  "created_at" integer NOT NULL,
+  "updated_at" integer NOT NULL
+);
+CREATE UNIQUE INDEX "custom_objects_tenant_name_unique" ON "custom_objects" ("tenant_id", "name");
+```
+
+#### PostgreSQL — `declareCustomObjectTable`
+
+```ts
+import { bigint, jsonb, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
+
+export const customObjects = pgTable("custom_objects", {
+  id: text("id").primaryKey(),
+  tenantId: text("tenant_id").notNull().default(""),
+  name: text("name").notNull(),
+  label: text("label").notNull(),
+  pluralLabel: text("plural_label"),
+  fields: jsonb("fields").notNull(),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+}, (t) => [
+  uniqueIndex("custom_objects_tenant_name_unique").on(t.tenantId, t.name),
+]);
+```
+
+```sql
+CREATE TABLE "custom_objects" (
+  "id" text PRIMARY KEY,
+  "tenant_id" text NOT NULL DEFAULT '',
+  "name" text NOT NULL,
+  "label" text NOT NULL,
+  "plural_label" text NULL,
+  "fields" jsonb NOT NULL,
+  "created_at" bigint NOT NULL,
+  "updated_at" bigint NOT NULL
+);
+CREATE UNIQUE INDEX "custom_objects_tenant_name_unique" ON "custom_objects" ("tenant_id", "name");
+```
+
+#### MySQL — `declareCustomObjectTable`
+
+```ts
+import { bigint, json, mysqlTable, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+
+export const customObjects = mysqlTable("custom_objects", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  tenantId: varchar("tenant_id", { length: 64 }).notNull().default(""),
+  name: varchar("name", { length: 191 }).notNull(),
+  label: varchar("label", { length: 191 }).notNull(),
+  pluralLabel: varchar("plural_label", { length: 191 }),
+  fields: json("fields").notNull(),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+}, (t) => [
+  uniqueIndex("custom_objects_tenant_name_unique").on(t.tenantId, t.name),
+]);
+```
+
+```sql
+CREATE TABLE `custom_objects` (
+  `id` varchar(64) PRIMARY KEY,
+  `tenant_id` varchar(64) NOT NULL DEFAULT '',
+  `name` varchar(191) NOT NULL,
+  `label` varchar(191) NOT NULL,
+  `plural_label` varchar(191) NULL,
+  `fields` json NOT NULL,
+  `created_at` bigint NOT NULL,
+  `updated_at` bigint NOT NULL
+);
+CREATE UNIQUE INDEX `custom_objects_tenant_name_unique` ON `custom_objects` (`tenant_id`, `name`);
+```
+
+### custom_records
+
+#### SQLite / Cloudflare D1 — `declareCustomRecordTable`
+
+```ts
+import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
+export const customRecords = sqliteTable("custom_records", {
+  id: text("id").primaryKey(),
+  tenantId: text("tenant_id").notNull().default(""),
+  objectName: text("object_name").notNull(),
+  values: text("values").notNull(),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (t) => [
+  index("custom_records_tenant_object_idx").on(t.tenantId, t.objectName),
+  index("custom_records_object_idx").on(t.objectName),
+]);
+```
+
+```sql
+CREATE TABLE "custom_records" (
+  "id" text PRIMARY KEY,
+  "tenant_id" text NOT NULL DEFAULT '',
+  "object_name" text NOT NULL,
+  "values" text NOT NULL,
+  "created_at" integer NOT NULL,
+  "updated_at" integer NOT NULL
+);
+CREATE INDEX "custom_records_tenant_object_idx" ON "custom_records" ("tenant_id", "object_name");
+CREATE INDEX "custom_records_object_idx" ON "custom_records" ("object_name");
+```
+
+#### PostgreSQL — `declareCustomRecordTable`
+
+```ts
+import { bigint, index, jsonb, pgTable, text } from "drizzle-orm/pg-core";
+
+export const customRecords = pgTable("custom_records", {
+  id: text("id").primaryKey(),
+  tenantId: text("tenant_id").notNull().default(""),
+  objectName: text("object_name").notNull(),
+  values: jsonb("values").notNull(),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+}, (t) => [
+  index("custom_records_tenant_object_idx").on(t.tenantId, t.objectName),
+  index("custom_records_object_idx").on(t.objectName),
+]);
+```
+
+```sql
+CREATE TABLE "custom_records" (
+  "id" text PRIMARY KEY,
+  "tenant_id" text NOT NULL DEFAULT '',
+  "object_name" text NOT NULL,
+  "values" jsonb NOT NULL,
+  "created_at" bigint NOT NULL,
+  "updated_at" bigint NOT NULL
+);
+CREATE INDEX "custom_records_tenant_object_idx" ON "custom_records" ("tenant_id", "object_name");
+CREATE INDEX "custom_records_object_idx" ON "custom_records" ("object_name");
+```
+
+#### MySQL — `declareCustomRecordTable`
+
+```ts
+import { bigint, index, json, mysqlTable, varchar } from "drizzle-orm/mysql-core";
+
+export const customRecords = mysqlTable("custom_records", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  tenantId: varchar("tenant_id", { length: 64 }).notNull().default(""),
+  objectName: varchar("object_name", { length: 191 }).notNull(),
+  values: json("values").notNull(),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+}, (t) => [
+  index("custom_records_tenant_object_idx").on(t.tenantId, t.objectName),
+  index("custom_records_object_idx").on(t.objectName),
+]);
+```
+
+```sql
+CREATE TABLE `custom_records` (
+  `id` varchar(64) PRIMARY KEY,
+  `tenant_id` varchar(64) NOT NULL DEFAULT '',
+  `object_name` varchar(191) NOT NULL,
+  `values` json NOT NULL,
+  `created_at` bigint NOT NULL,
+  `updated_at` bigint NOT NULL
+);
+CREATE INDEX `custom_records_tenant_object_idx` ON `custom_records` (`tenant_id`, `object_name`);
+CREATE INDEX `custom_records_object_idx` ON `custom_records` (`object_name`);
+```

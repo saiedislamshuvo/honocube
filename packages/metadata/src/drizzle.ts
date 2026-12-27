@@ -32,8 +32,10 @@
  * no legacy-table shim; recreate the table from the fresh gist.
  */
 
-import { eq, and, or, isNull } from "drizzle-orm";
+import { eq, and, or, isNull, sql } from "drizzle-orm";
 import type {
+  CustomObjectDefinition,
+  CustomRecord,
   MetadataFieldDefinition,
   MetadataRecord,
   MetadataValues,
@@ -49,10 +51,19 @@ import {
   shapeBooleanForColumn,
   parseBooleanColumn,
 } from "@honocube/contracts";
-import type { MetadataDefinitionStore, MetadataValueStore } from "./store.js";
+import type {
+  CustomObjectStore,
+  CustomRecordStore,
+  MetadataDefinitionStore,
+  MetadataValueStore,
+} from "./store.js";
 import {
+  CustomRecordDuplicateError,
   assertDefinitionCreateAllowed,
+  assertNoDuplicateCustomObject,
   assertNoDuplicateDefinition,
+  customRecordStampForScope,
+  customRecordVisibleTo,
   definitionStampForScope,
   definitionVisibleTo,
   definitionWritableBy,
@@ -393,6 +404,320 @@ export function createDrizzleMetadataValueStore<TDb = any, TTable = any>(
     },
     async clear(scope) {
       const cond = tenantCond(scope);
+      if (cond) await db.delete(table).where(cond);
+      else if (scope.mode === "system") await db.delete(table);
+    },
+  };
+}
+
+/** Canonical custom-object fields the adapter maps onto your table. */
+export type CustomObjectFieldName =
+  | "id" | "tenantId" | "name" | "label" | "pluralLabel" | "fields"
+  | "createdAt" | "updatedAt";
+
+export const CUSTOM_OBJECT_FIELDS: readonly CustomObjectFieldName[] = [
+  "id", "tenantId", "name", "label", "pluralLabel", "fields",
+  "createdAt", "updatedAt",
+];
+
+export type DrizzleCustomObjectStoreOptions<TDb = any, TTable = any> =
+  TableAdapterOptions<TDb, TTable, CustomObjectFieldName>;
+
+/**
+ * Drizzle-backed {@link CustomObjectStore} over the developer-owned
+ * `custom_objects` table (gist / `declareCustomObjectTable`).
+ * Visibility, writability and stamping follow the definition rules:
+ * tenant = shared + own (own shadows shared by name in the service
+ * overlay), system = operator/shared, single = plain only.
+ */
+export function createDrizzleCustomObjectStore<TDb = any, TTable = any>(
+  options: DrizzleCustomObjectStoreOptions<TDb, TTable>
+): CustomObjectStore {
+  const { db, table } = options as { db: any; table: any };
+  const mapper = createColumnMapper<CustomObjectFieldName>({
+    table,
+    fields: CUSTOM_OBJECT_FIELDS,
+    columns: options.columns,
+    transforms: options.transforms,
+    owner: "custom object store",
+  });
+  const col = (field: CustomObjectFieldName) => mapper.column(field) as any;
+
+  const toValues = (o: CustomObjectDefinition) =>
+    mapper.toDbValues({
+      id: o.id,
+      tenantId: o.tenantId ?? "",
+      name: o.name,
+      label: o.label,
+      pluralLabel: o.pluralLabel ?? null,
+      fields: shapeJsonForColumn(col("fields"), o.fields ?? []),
+      createdAt: o.createdAt ?? Date.now(),
+      updatedAt: o.updatedAt ?? Date.now(),
+    });
+
+  const fromRow = (row: any): CustomObjectDefinition => {
+    const r = mapper.fromDbRow(row);
+    return {
+      id: r.id as string,
+      tenantId: (r.tenantId as string | null) ? (r.tenantId as string) : undefined,
+      name: r.name as string,
+      label: r.label as string,
+      pluralLabel: (r.pluralLabel as string | null) ?? undefined,
+      fields: (parseJsonColumn(r.fields) ?? []) as CustomObjectDefinition["fields"],
+      createdAt: Number(r.createdAt),
+      updatedAt: Number(r.updatedAt),
+    };
+  };
+
+  const getRaw = async (id: string) => {
+    const rows = await db.select().from(table).where(eq(col("id"), id)).limit(1);
+    return rows.length > 0 ? fromRow(rows[0]) : undefined;
+  };
+
+  const visibleCond = (scope: PluginTenantScope) => {
+    if (scope.mode === "system") return undefined;
+    if (scope.mode === "single") return eq(col("tenantId"), "");
+    return or(eq(col("tenantId"), ""), eq(col("tenantId"), scope.tenantId));
+  };
+
+  /** Clean duplicate error; the unique index is the race backstop. */
+  const assertNoDuplicate = async (candidate: CustomObjectDefinition) => {
+    const rows = await db
+      .select()
+      .from(table)
+      .where(
+        and(
+          eq(col("tenantId"), candidate.tenantId ?? ""),
+          eq(col("name"), candidate.name)
+        )
+      );
+    assertNoDuplicateCustomObject(rows.map(fromRow), candidate);
+  };
+
+  return {
+    async list(scope) {
+      let query = db.select().from(table).$dynamic();
+      const cond = visibleCond(scope);
+      if (cond) query = query.where(cond);
+      const rows = await query;
+      return rows
+        .map(fromRow)
+        .filter((o: CustomObjectDefinition) => definitionVisibleTo(scope, o))
+        .sort((a: CustomObjectDefinition, b: CustomObjectDefinition) =>
+          a.name.localeCompare(b.name)
+        );
+    },
+    async get(scope, id) {
+      const item = await getRaw(id);
+      return item && definitionVisibleTo(scope, item) ? item : undefined;
+    },
+    async create(scope, object) {
+      const stamp = definitionStampForScope(scope, object);
+      const now = Date.now();
+      const existing = object.id ? await getRaw(object.id) : undefined;
+      const item: CustomObjectDefinition = {
+        ...object,
+        tenantId: stamp,
+        id: object.id || `co_${now}_${Math.random().toString(36).substring(2, 7)}`,
+        createdAt: existing?.createdAt ?? object.createdAt ?? now,
+        updatedAt: now,
+      };
+      assertDefinitionCreateAllowed(existing, stamp);
+      await assertNoDuplicate(item);
+      if (existing) await db.update(table).set(toValues(item)).where(eq(col("id"), item.id));
+      else await db.insert(table).values(toValues(item));
+      return item;
+    },
+    async update(scope, id, updates) {
+      const existing = await getRaw(id);
+      if (!existing || !definitionWritableBy(scope, existing)) return undefined;
+      if (
+        updates.tenantId !== undefined &&
+        (updates.tenantId || undefined) !== existing.tenantId
+      ) {
+        throw new PluginTenantConflictError(
+          "tenantId is immutable; an object cannot be moved to another tenant."
+        );
+      }
+      if (updates.name !== undefined && updates.name !== existing.name) {
+        throw new PluginTenantConflictError(
+          "name is immutable; an object cannot be renamed (records address it by name)."
+        );
+      }
+      const updated: CustomObjectDefinition = {
+        ...existing,
+        ...updates,
+        id,
+        name: existing.name,
+        tenantId: existing.tenantId,
+        createdAt: existing.createdAt,
+        updatedAt: Date.now(),
+      };
+      await assertNoDuplicate(updated);
+      await db.update(table).set(toValues(updated)).where(eq(col("id"), id));
+      return updated;
+    },
+    async delete(scope, id) {
+      const existing = await getRaw(id);
+      if (!existing || !definitionWritableBy(scope, existing)) return false;
+      await db.delete(table).where(eq(col("id"), id));
+      return true;
+    },
+    async clear(scope) {
+      if (scope.mode === "system") {
+        await db.delete(table);
+        return;
+      }
+      const owner = scope.mode === "single" ? "" : scope.tenantId;
+      await db.delete(table).where(eq(col("tenantId"), owner));
+    },
+  };
+}
+
+/** Canonical custom-record fields the adapter maps onto your table. */
+export type CustomRecordFieldName =
+  | "id" | "tenantId" | "objectName" | "values" | "createdAt" | "updatedAt";
+
+export const CUSTOM_RECORD_FIELDS: readonly CustomRecordFieldName[] = [
+  "id", "tenantId", "objectName", "values", "createdAt", "updatedAt",
+];
+
+export type DrizzleCustomRecordStoreOptions<TDb = any, TTable = any> =
+  TableAdapterOptions<TDb, TTable, CustomRecordFieldName>;
+
+/**
+ * Drizzle-backed {@link CustomRecordStore} over the developer-owned
+ * `custom_records` table (gist / `declareCustomRecordTable`). List
+ * scopes by tenant + object in SQL (the `(tenant_id, object_name)`
+ * index); filter/search/sort semantics are the service's portable
+ * query over that bounded set — identical on every dialect, never
+ * silently dialect-dependent.
+ */
+export function createDrizzleCustomRecordStore<TDb = any, TTable = any>(
+  options: DrizzleCustomRecordStoreOptions<TDb, TTable>
+): CustomRecordStore {
+  const { db, table } = options as { db: any; table: any };
+  const mapper = createColumnMapper<CustomRecordFieldName>({
+    table,
+    fields: CUSTOM_RECORD_FIELDS,
+    columns: options.columns,
+    transforms: options.transforms,
+    owner: "custom record store",
+  });
+  const col = (field: CustomRecordFieldName) => mapper.column(field) as any;
+
+  const fromRow = (row: any): CustomRecord => {
+    const r = mapper.fromDbRow(row);
+    return {
+      id: r.id as string,
+      tenantId: (r.tenantId as string | null) ? (r.tenantId as string) : undefined,
+      objectName: r.objectName as string,
+      values: (parseJsonColumn(r.values) ?? {}) as MetadataValues,
+      createdAt: Number(r.createdAt),
+      updatedAt: Number(r.updatedAt),
+    };
+  };
+
+  const getRaw = async (id: string) => {
+    const rows = await db.select().from(table).where(eq(col("id"), id)).limit(1);
+    return rows.length > 0 ? fromRow(rows[0]) : undefined;
+  };
+
+  /**
+   * SQL scope predicate: tenant = own rows only (no shared-record
+   * visibility); single = plain (''); system = every row
+   * (undefined). JS `customRecordVisibleTo` is the read backstop.
+   */
+  const scopeCond = (scope: PluginTenantScope) => {
+    if (scope.mode === "system") return undefined;
+    if (scope.mode === "single") return eq(col("tenantId"), "");
+    return eq(col("tenantId"), scope.tenantId);
+  };
+  const andAll = (conds: any[]) => {
+    const present = conds.filter(Boolean);
+    return present.length === 0 ? undefined : present.length === 1 ? present[0] : and(...present);
+  };
+
+  return {
+    async list(scope, objectName) {
+      const cond = andAll([scopeCond(scope), eq(col("objectName"), objectName)]);
+      const rows = await db.select().from(table).where(cond);
+      return rows
+        .map(fromRow)
+        .filter(
+          (r: CustomRecord) =>
+            r.objectName === objectName && customRecordVisibleTo(scope, r)
+        );
+    },
+    async get(scope, id) {
+      const item = await getRaw(id);
+      return item && customRecordVisibleTo(scope, item) ? item : undefined;
+    },
+    async create(scope, record) {
+      const stamp = customRecordStampForScope(scope, record);
+      const existing = await getRaw(record.id);
+      if (existing) {
+        if (
+          (existing.tenantId ?? undefined) !== stamp ||
+          existing.objectName !== record.objectName
+        ) {
+          throw new PluginTenantConflictError(
+            "A custom record with this id already exists under another tenant or object."
+          );
+        }
+        throw new CustomRecordDuplicateError(record.id);
+      }
+      const item: CustomRecord = { ...record, tenantId: stamp };
+      await db.insert(table).values(
+        mapper.toDbValues({
+          id: item.id,
+          tenantId: item.tenantId ?? "",
+          objectName: item.objectName,
+          values: shapeJsonForColumn(col("values"), item.values ?? {}),
+          createdAt: item.createdAt,
+          updatedAt: item.updatedAt,
+        })
+      );
+      return item;
+    },
+    async update(scope, id, values) {
+      const existing = await getRaw(id);
+      if (!existing || !customRecordVisibleTo(scope, existing)) return undefined;
+      const updated: CustomRecord = {
+        ...existing,
+        values: { ...values },
+        updatedAt: Date.now(),
+      };
+      await db
+        .update(table)
+        .set(
+          mapper.toDbValues({
+            values: shapeJsonForColumn(col("values"), updated.values),
+            updatedAt: updated.updatedAt,
+          })
+        )
+        .where(eq(col("id"), id));
+      return updated;
+    },
+    async delete(scope, id) {
+      const existing = await getRaw(id);
+      if (!existing || !customRecordVisibleTo(scope, existing)) return false;
+      await db.delete(table).where(eq(col("id"), id));
+      return true;
+    },
+    async count(scope, objectName) {
+      const cond = andAll([scopeCond(scope), eq(col("objectName"), objectName)]);
+      const rows = await db
+        .select({ value: sql`count(*)` })
+        .from(table)
+        .where(cond);
+      return Number(rows[0]?.value ?? 0);
+    },
+    async clear(scope, objectName) {
+      const cond = andAll([
+        scopeCond(scope),
+        objectName ? eq(col("objectName"), objectName) : undefined,
+      ]);
       if (cond) await db.delete(table).where(cond);
       else if (scope.mode === "system") await db.delete(table);
     },

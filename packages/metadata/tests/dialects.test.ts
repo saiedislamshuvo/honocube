@@ -18,9 +18,12 @@ import {
   type DialectHarness,
 } from "../../api/tests/fixtures/dialect-harness.js";
 import {
+  createDrizzleCustomObjectStore,
+  createDrizzleCustomRecordStore,
   createDrizzleMetadataDefinitionStore,
   createDrizzleMetadataValueStore,
 } from "../src/drizzle.js";
+import { createCustomObjectService } from "../src/custom-objects.js";
 import {
   createMemoryMetadataDefinitionStore,
   MetadataDefinitionDuplicateError,
@@ -29,14 +32,20 @@ import { createMetadataPlugin } from "../src/plugin.js";
 import {
   declareMetadataDefinitionTable as declareSqliteDefs,
   declareMetadataTable as declareSqliteValues,
+  declareCustomObjectTable as declareSqliteObjects,
+  declareCustomRecordTable as declareSqliteRecords,
 } from "../src/schema/sqlite.js";
 import {
   declareMetadataDefinitionTable as declarePostgresDefs,
   declareMetadataTable as declarePostgresValues,
+  declareCustomObjectTable as declarePostgresObjects,
+  declareCustomRecordTable as declarePostgresRecords,
 } from "../src/schema/postgres.js";
 import {
   declareMetadataDefinitionTable as declareMysqlDefs,
   declareMetadataTable as declareMysqlValues,
+  declareCustomObjectTable as declareMysqlObjects,
+  declareCustomRecordTable as declareMysqlRecords,
 } from "../src/schema/mysql.js";
 
 /**
@@ -55,6 +64,12 @@ const gists = [
   deriveTableGist("metadata", "sqlite", "declareMetadataTable", declareSqliteValues(EXAMPLE_VALUES_TABLE)),
   deriveTableGist("metadata", "postgresql", "declareMetadataTable", declarePostgresValues(EXAMPLE_VALUES_TABLE)),
   deriveTableGist("metadata", "mysql", "declareMetadataTable", declareMysqlValues(EXAMPLE_VALUES_TABLE)),
+  deriveTableGist("metadata", "sqlite", "declareCustomObjectTable", declareSqliteObjects()),
+  deriveTableGist("metadata", "postgresql", "declareCustomObjectTable", declarePostgresObjects()),
+  deriveTableGist("metadata", "mysql", "declareCustomObjectTable", declareMysqlObjects()),
+  deriveTableGist("metadata", "sqlite", "declareCustomRecordTable", declareSqliteRecords()),
+  deriveTableGist("metadata", "postgresql", "declareCustomRecordTable", declarePostgresRecords()),
+  deriveTableGist("metadata", "mysql", "declareCustomRecordTable", declareMysqlRecords()),
 ];
 const gistSql = (dialect: string) =>
   gists.filter((g) => g.dialect === dialect).map((g) => g.sql).join("\n");
@@ -86,6 +101,8 @@ describe("metadata table gists", () => {
         "metadata_definitions_tenant_resource_idx"
       );
       expect(gistSql(dialect)).toContain("purchase_order_metadatas_record_tenant_unique");
+      expect(gistSql(dialect)).toContain("custom_objects_tenant_name_unique");
+      expect(gistSql(dialect)).toContain("custom_records_tenant_object_idx");
       expect(gistSql(dialect)).toMatch(/UNIQUE INDEX/);
     }
     expect(gistSql("mysql")).not.toMatch(/text\s+PRIMARY KEY/i);
@@ -93,6 +110,8 @@ describe("metadata table gists", () => {
     expect(gistSql("postgresql")).toContain('"options" jsonb');
     expect(gistSql("postgresql")).toContain('"values" jsonb');
     expect(gistSql("postgresql")).toContain('"required" boolean');
+    expect(gistSql("postgresql")).toContain('"fields" jsonb');
+    expect(gistSql("mysql")).toContain("`fields` json");
   });
 
   it("values factory requires the developer's table name", () => {
@@ -276,6 +295,59 @@ for (const dialect of ["sqlite", "postgresql", "d1"] as const) {
         warrantyMonths: 36,
       });
 
+      // Custom objects on the same live dialect: shared object,
+      // tenant records isolated, query + delete guard via service.
+      const custom = createCustomObjectService({
+        objects: createDrizzleCustomObjectStore({
+          db: harness.db,
+          table:
+            dialect === "postgresql"
+              ? declarePostgresObjects()
+              : declareSqliteObjects(),
+        }),
+        records: createDrizzleCustomRecordStore({
+          db: harness.db,
+          table:
+            dialect === "postgresql"
+              ? declarePostgresRecords()
+              : declareSqliteRecords(),
+        }),
+      });
+      await custom.createObject(SYSTEM_TENANT_SCOPE, {
+        id: "co1",
+        name: "projects",
+        label: "Project",
+        fields: [
+          { id: "f1", name: "title", label: "Title", type: "text", required: true },
+          { id: "f2", name: "budget", label: "Budget", type: "number" },
+        ],
+      });
+      const recA = await custom.createRecord(tenantScope("tenant-a"), "projects", {
+        title: "Alpha",
+        budget: 100,
+      });
+      await custom.createRecord(tenantScope("tenant-b"), "projects", {
+        title: "Beta",
+        budget: 200,
+      });
+      expect(
+        (await custom.listRecords(tenantScope("tenant-a"), "projects")).total
+      ).toBe(1);
+      expect(
+        await custom.getRecord(tenantScope("tenant-b"), "projects", recA.id)
+      ).toBeUndefined();
+      expect(
+        (
+          await custom.listRecords(tenantScope("tenant-a"), "projects", {
+            filter: { budget: "100" },
+            search: "alp",
+          })
+        ).total
+      ).toBe(1);
+      await expect(
+        custom.deleteObject(SYSTEM_TENANT_SCOPE, "projects")
+      ).rejects.toThrow(/still has 2 record/);
+
       // Tenant clear removes only its own; system clear removes all.
       await definitions.clear(tenantScope("tenant-a"));
       expect(
@@ -404,5 +476,40 @@ describe("metadata stores — mysql (SIMULATED, SQL-generation only)", () => {
     expect(valInsert.sql).toContain("`purchase_order_metadatas`");
     expect(valInsert.params).toContain(JSON.stringify({ grade: "b" }));
     expect(valInsert.params).toContain("tenant-a");
+
+    seen.length = 0;
+    const objects = createDrizzleCustomObjectStore({
+      db,
+      table: declareMysqlObjects(),
+    });
+    await objects.create(tenantScope("tenant-a"), {
+      id: "co1",
+      name: "projects",
+      label: "Project",
+      fields: [{ id: "f1", name: "title", label: "Title", type: "text" }],
+    });
+    const objectInsert = seen.find((entry) => entry.sql.startsWith("insert"))!;
+    expect(objectInsert.sql).toContain("`custom_objects`");
+    expect(objectInsert.params).toContain("tenant-a");
+    expect(objectInsert.params).toContain(
+      JSON.stringify([{ id: "f1", name: "title", label: "Title", type: "text" }])
+    );
+
+    seen.length = 0;
+    const records = createDrizzleCustomRecordStore({
+      db,
+      table: declareMysqlRecords(),
+    });
+    await records.create(tenantScope("tenant-a"), {
+      id: "cr1",
+      objectName: "projects",
+      values: { title: "Alpha" },
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    const recordInsert = seen.find((entry) => entry.sql.startsWith("insert"))!;
+    expect(recordInsert.sql).toContain("`custom_records`");
+    expect(recordInsert.params).toContain(JSON.stringify({ title: "Alpha" }));
+    expect(recordInsert.params).toContain("tenant-a");
   });
 });
