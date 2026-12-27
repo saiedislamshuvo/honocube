@@ -18,7 +18,8 @@ CREATE TABLE "exchange_rates" (
   "to_code" text NOT NULL,
   "rate" real NOT NULL,
   "inverse_rate" real NULL,
+  "effective_date" text NOT NULL,
   "source" text NULL,
   "updated_at" text NOT NULL,
-  PRIMARY KEY ("from_code", "to_code")
+  PRIMARY KEY ("from_code", "to_code", "effective_date")
 );

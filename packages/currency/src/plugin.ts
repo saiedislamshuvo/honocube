@@ -7,8 +7,8 @@
  * `refreshRates()` — honocube ships none (RFC 0003 Phase 1.8).
  */
 
-import type { Plugin, PluginContext, PluginAuthorizeContext, RuntimeKind, RuntimeStateConfig } from "@honocube/contracts";
-import { guardPluginApp, assertStoreChoice } from "@honocube/contracts";
+import type { Plugin, PluginContext, PluginAuthorizeContext, PluginTenancyOptions, RuntimeKind, RuntimeStateConfig } from "@honocube/contracts";
+import { guardPluginApp, assertStoreChoice, requireTenant } from "@honocube/contracts";
 import type { CurrencyManager } from "@honocube/contracts";
 import { createCurrencyManager } from "./base-manager.js";
 import { createPersistentCurrencyManager } from "./manager.js";
@@ -43,6 +43,15 @@ export interface CurrencyPluginOptions extends PersistentCurrencyManagerConfig {
    * of silently mounting global mutation behind a tenant-level gate.
    */
   scope: "global";
+  /**
+   * Tenancy shape for resolving the company base currency from
+   * tenant settings (`settings` option) on the snapshot route.
+   * Rates/currencies stay global either way. Default multi: the
+   * snapshot route fails closed without a resolved tenant when
+   * settings are wired and no explicit baseCurrency is given.
+   * Single-tenant apps pass `{ mode: "single" }`.
+   */
+  tenancy?: PluginTenancyOptions;
   /** Declared deployment shape (P0.6); app-level runtime via PluginContext takes precedence. */
   runtime?: RuntimeKind;
   state?: RuntimeStateConfig;
@@ -65,7 +74,7 @@ export function createCurrencyPlugin(options: CurrencyPluginOptions): Plugin {
         `dev/test choice.`
     );
   }
-  const { manager: provided, authorize, public: publicAccess, scope: _scope, runtime, state, ...config } = options;
+  const { manager: provided, authorize, public: publicAccess, scope: _scope, tenancy, runtime, state, ...config } = options;
   // Placeholder until ensureManager() hydrates the persistent manager
   // from the provided stores on first route use.
   let manager: CurrencyManager | PersistentCurrencyManager = provided ??
@@ -136,7 +145,14 @@ export function createCurrencyPlugin(options: CurrencyPluginOptions): Plugin {
 
       api.get("/currencies/rates", async (c: any) => {
         await ensureManager();
-        return c.json({ data: manager.listRates(), total: manager.listRates().length });
+        // ?date=YYYY-MM-DD returns the effective set on that date
+        // (latest on/before per pair); absent = every dated row.
+        try {
+          const data = manager.listRates(c.req.query("date") || undefined);
+          return c.json({ data, total: data.length });
+        } catch (err: any) {
+          return c.json({ error: err?.message || "Invalid date." }, 400);
+        }
       });
 
       api.post("/currencies/rates", async (c: any) => {
@@ -146,7 +162,7 @@ export function createCurrencyPlugin(options: CurrencyPluginOptions): Plugin {
           return c.json({ error: "from, to and rate are required." }, 400);
         }
         try {
-          return c.json({ data: await manager.setRate(body.from, body.to, Number(body.rate), body.source) }, 201);
+          return c.json({ data: await manager.setRate(body.from, body.to, Number(body.rate), body.source, { effectiveDate: body.effectiveDate }) }, 201);
         } catch (err: any) {
           return c.json({ error: err?.message || "Failed to set rate." }, 400);
         }
@@ -156,9 +172,36 @@ export function createCurrencyPlugin(options: CurrencyPluginOptions): Plugin {
         await ensureManager();
         const body = await c.req.json().catch(() => ({}));
         try {
-          return c.json({ data: manager.convert(Number(body.amount ?? 0), body.from, body.to) });
+          return c.json({ data: manager.convert(Number(body.amount ?? 0), body.from, body.to, { date: body.date, baseCurrency: body.baseCurrency }) });
         } catch (err: any) {
           return c.json({ error: err?.message || "Conversion failed." }, 400);
+        }
+      });
+
+      api.post("/currencies/snapshot", async (c: any) => {
+        await ensureManager();
+        const body = await c.req.json().catch(() => ({}));
+        if (!body.currency) {
+          return c.json({ error: "currency is required." }, 400);
+        }
+        // Company base currency: explicit body > tenant setting >
+        // manager base. Tenant comes from request context only.
+        let scope;
+        if (!body.baseCurrency && config.settings) {
+          const tenant = requireTenant(c, tenancy);
+          if (!tenant.ok) return tenant.response;
+          scope = tenant.scope;
+        }
+        try {
+          return c.json({
+            data: await manager.snapshot(Number(body.amount ?? 0), body.currency, {
+              date: body.date,
+              baseCurrency: body.baseCurrency,
+              scope,
+            }),
+          });
+        } catch (err: any) {
+          return c.json({ error: err?.message || "Snapshot failed." }, 400);
         }
       });
 

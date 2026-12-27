@@ -34,18 +34,21 @@ import {
   declareMetadataTable as declareSqliteValues,
   declareCustomObjectTable as declareSqliteObjects,
   declareCustomRecordTable as declareSqliteRecords,
+  declareSettingsTable as declareSqliteSettings,
 } from "../src/schema/sqlite.js";
 import {
   declareMetadataDefinitionTable as declarePostgresDefs,
   declareMetadataTable as declarePostgresValues,
   declareCustomObjectTable as declarePostgresObjects,
   declareCustomRecordTable as declarePostgresRecords,
+  declareSettingsTable as declarePostgresSettings,
 } from "../src/schema/postgres.js";
 import {
   declareMetadataDefinitionTable as declareMysqlDefs,
   declareMetadataTable as declareMysqlValues,
   declareCustomObjectTable as declareMysqlObjects,
   declareCustomRecordTable as declareMysqlRecords,
+  declareSettingsTable as declareMysqlSettings,
 } from "../src/schema/mysql.js";
 
 /**
@@ -70,6 +73,9 @@ const gists = [
   deriveTableGist("metadata", "sqlite", "declareCustomRecordTable", declareSqliteRecords()),
   deriveTableGist("metadata", "postgresql", "declareCustomRecordTable", declarePostgresRecords()),
   deriveTableGist("metadata", "mysql", "declareCustomRecordTable", declareMysqlRecords()),
+  deriveTableGist("metadata", "sqlite", "declareSettingsTable", declareSqliteSettings()),
+  deriveTableGist("metadata", "postgresql", "declareSettingsTable", declarePostgresSettings()),
+  deriveTableGist("metadata", "mysql", "declareSettingsTable", declareMysqlSettings()),
 ];
 const gistSql = (dialect: string) =>
   gists.filter((g) => g.dialect === dialect).map((g) => g.sql).join("\n");

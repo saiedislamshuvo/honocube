@@ -53,8 +53,9 @@ const app = createApp({
 
 ## Notes
 
-- There is no per-tenant currency scope: gate `write` actions with a platform-admin check, as above.
-- Rates are real data you supply (`exchangeRates`, `setRate`, or a `rateProvider` + `refreshRates()`) — Honocube ships none and never fabricates a rate.
+- Currencies and rates are global: gate `write` actions with a platform-admin check, as above. A company's **base currency is a tenant setting** (`baseCurrency` key): wire a settings service (`createSettingsService` from `@honocube/metadata`, or any `SettingsService`) as `settings` and `manager.snapshot(amount, currency, { date, scope })` / `POST /currencies/snapshot` resolve it per tenant. Small single-currency apps skip settings and currency entirely.
+- Rates are **dated** (`effectiveDate`, `YYYY-MM-DD`): `getRate`/`convert`/`listRates(date)` use the latest rate on or before the date. Store the `snapshot()` result on the transaction (`currency`, `exchangeRate`, `baseAmount`, `rateDate`, `rateSource`) — later rate changes never rewrite history.
+- Rates are real data you supply: a platform admin sets them (`setRate(from, to, rate, source, { effectiveDate })`), or a provider refreshes them on a schedule — register `createCurrencyRateRefreshJob({ manager })` and enqueue daily from your cron (`enqueueCurrencyRateRefresh(jobs)`); the provider API key stays in your env/secret. Honocube ships no rates and no provider.
 - Tables: copy the per-dialect gists (Drizzle definitions + SQL, side by side) from the [feature-tables guide](https://honocube.com/docs/guides/feature-tables) into your schema/migration — Honocube never creates them. The `declareCurrencyTable` / `declareExchangeRateTable` factories from `@honocube/currency/schema/<dialect>` declare the same tables in code; existing tables with different property names work via `columns: { isBase: "base" }`.
 - Rates are exact `numeric`/`decimal(20, 10)` on PostgreSQL/MySQL (`real` on SQLite/D1, which has no decimal type); the port boundary stays `number`. One base currency is enforced by a partial unique index on PostgreSQL/SQLite — **check your table** if you ran older shipped SQL: clear duplicate `is_base` rows, then add the index from the gist. MySQL has no partial indexes; there the transactional `setBaseCurrency` is the guard.
 

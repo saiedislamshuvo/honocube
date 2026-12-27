@@ -25,18 +25,21 @@ import {
   declareMetadataTable as SqliteValues,
   declareCustomObjectTable as SqliteObjects,
   declareCustomRecordTable as SqliteRecords,
+  declareSettingsTable as SqliteSettings,
 } from "../dist/schema/sqlite.js";
 import {
   declareMetadataDefinitionTable as PostgresDefinitions,
   declareMetadataTable as PostgresValues,
   declareCustomObjectTable as PostgresObjects,
   declareCustomRecordTable as PostgresRecords,
+  declareSettingsTable as PostgresSettings,
 } from "../dist/schema/postgres.js";
 import {
   declareMetadataDefinitionTable as MysqlDefinitions,
   declareMetadataTable as MysqlValues,
   declareCustomObjectTable as MysqlObjects,
   declareCustomRecordTable as MysqlRecords,
+  declareSettingsTable as MysqlSettings,
 } from "../dist/schema/mysql.js";
 
 // The values gist uses the conventional example table name; the
@@ -60,15 +63,18 @@ const gists = [
   deriveTableGist("metadata", "sqlite", "declareCustomRecordTable", SqliteRecords()),
   deriveTableGist("metadata", "postgresql", "declareCustomRecordTable", PostgresRecords()),
   deriveTableGist("metadata", "mysql", "declareCustomRecordTable", MysqlRecords()),
+  deriveTableGist("metadata", "sqlite", "declareSettingsTable", SqliteSettings()),
+  deriveTableGist("metadata", "postgresql", "declareSettingsTable", PostgresSettings()),
+  deriveTableGist("metadata", "mysql", "declareSettingsTable", MysqlSettings()),
 ];
 
 const sqlFile = (dialect, label) =>
-  `-- Generated from @honocube/metadata/schema/${label} (declareMetadataDefinitionTable / declareMetadataTable / declareCustomObjectTable / declareCustomRecordTable)\n` +
+  `-- Generated from @honocube/metadata/schema/${label} (declareMetadataDefinitionTable / declareMetadataTable / declareCustomObjectTable / declareCustomRecordTable / declareSettingsTable)\n` +
   `-- by scripts/generate-table-gists.mjs — do not edit by hand.\n` +
   `-- Copy into your migration; Honocube never creates these tables.\n` +
   `-- Rename purchase_order_metadatas after your resource (<resource>_metadatas),\n` +
   `-- one values table per metadata-enabled resource. custom_objects /\n` +
-  `-- custom_records are only needed when custom objects are opted in.\n` +
+  `-- custom_records are only needed when custom objects are opted in;\n-- settings only when a settings store is opted in.\n` +
   gists
     .filter((g) => g.dialect === dialect)
     .map((g) => g.sql)

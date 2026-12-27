@@ -1,6 +1,7 @@
 export * from "./base-manager.js";
 import { createCurrencyManager } from "./base-manager.js";
 import type { CurrencyDefinition, CurrencyManager } from "@honocube/contracts";
+import { exchangeRateDate, rateDateKey } from "@honocube/contracts";
 import type { PersistentCurrencyManager, PersistentCurrencyManagerConfig } from "./types.js";
 
 /** Canonical-memory facade with awaited persistence and explicit rehydration. */
@@ -20,6 +21,7 @@ export async function createPersistentCurrencyManager(
       baseCurrency: base,
       currencies: currencies.map((c) => ({ ...c, isBase: c.code === base })),
       exchangeRates: rates,
+      settings: config.settings,
     });
     // Initial configuration supplies missing definitions, but cannot override
     // durable entries with the same code or restored exchange-rate pairs.
@@ -27,7 +29,20 @@ export async function createPersistentCurrencyManager(
       if (!manager.getCurrency(currency.code)) manager.addCurrency(currency);
     }
     for (const rate of config.exchangeRates ?? []) {
-      if (!manager.getRate(rate.from, rate.to)) await manager.setRate(rate.from, rate.to, rate.rate, rate.source);
+      const effectiveDate = exchangeRateDate(rate);
+      const exists = manager
+        .listRates()
+        .some(
+          (r) =>
+            r.from === rate.from.toUpperCase() &&
+            r.to === rate.to.toUpperCase() &&
+            exchangeRateDate(r) === effectiveDate
+        );
+      if (!exists) {
+        await setRate(rate.from, rate.to, rate.rate, rate.source, {
+          effectiveDate,
+        });
+      }
     }
     if (!manager.getCurrency(base)) throw new Error(`Base currency ${base} is not registered.`);
   }
@@ -47,11 +62,25 @@ export async function createPersistentCurrencyManager(
     return manager.removeCurrency(upper);
   }
 
-  async function setRate(from: string, to: string, rate: number, source?: string) {
+  async function setRate(
+    from: string,
+    to: string,
+    rate: number,
+    source?: string,
+    options?: { effectiveDate?: string }
+  ) {
     if (!(rate > 0)) throw new Error("Exchange rate must be greater than 0");
-    const item = { from: from.toUpperCase(), to: to.toUpperCase(), rate, inverseRate: 1 / rate, source, updatedAt: new Date().toISOString() };
+    const item = {
+      from: from.toUpperCase(),
+      to: to.toUpperCase(),
+      rate,
+      inverseRate: 1 / rate,
+      source,
+      effectiveDate: rateDateKey(options?.effectiveDate),
+      updatedAt: new Date().toISOString(),
+    };
     if (config.rateStore) await config.rateStore.upsert(item);
-    await manager.setRate(from, to, rate, source);
+    await manager.setRate(from, to, rate, source, options);
     if (config.onRateUpdated) await config.onRateUpdated(item);
     return item;
   }
@@ -91,21 +120,37 @@ export async function createPersistentCurrencyManager(
     },
     removeCurrencyAsync: removeCurrency,
     removeCurrency,
-    listRates: () => manager.listRates(),
-    getRate: (from, to) => manager.getRate(from, to),
+    listRates: (date) => manager.listRates(date),
+    getRate: (from, to, options) => manager.getRate(from, to, options),
     setRatePersisted: setRate,
     setRate,
-    deleteRate: async (from, to) => {
-      if (config.rateStore && !(await config.rateStore.delete(from, to))) return false;
-      return manager.deleteRate(from, to);
+    deleteRate: async (from, to, effectiveDate) => {
+      if (
+        config.rateStore &&
+        !(await config.rateStore.delete(from, to, effectiveDate))
+      ) {
+        return false;
+      }
+      return manager.deleteRate(from, to, effectiveDate);
     },
-    refreshRates: async () => {
+    refreshRates: async (date) => {
       if (!config.rateProvider) throw new Error("No rate provider configured.");
-      for (const item of await config.rateProvider(base)) await setRate(item.from, item.to, item.rate, item.source);
+      for (const item of await config.rateProvider(base)) {
+        await setRate(item.from, item.to, item.rate, item.source, {
+          effectiveDate: item.effectiveDate
+            ? rateDateKey(item.effectiveDate)
+            : rateDateKey(date),
+        });
+      }
       return manager.listRates();
     },
-    convert: (amount, from, to) => manager.convert(amount, from, to),
-    normalizeToBase: (amount, from) => manager.normalizeToBase(amount, from),
+    convert: (amount, from, to, options) =>
+      manager.convert(amount, from, to, options),
+    normalizeToBase: (amount, from, options) =>
+      manager.normalizeToBase(amount, from, options),
+    baseCurrencyFor: (scope) => manager.baseCurrencyFor(scope),
+    snapshot: (amount, currency, options) =>
+      manager.snapshot(amount, currency, options),
     formatAmount: (amount, code, options) => manager.formatAmount(amount, code, options),
   };
   await replaceFromStore();

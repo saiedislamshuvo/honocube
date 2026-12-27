@@ -18,7 +18,13 @@ export interface CurrencyStore {
 
 export interface ExchangeRateStore {
   list(): ExchangeRate[] | Promise<ExchangeRate[]>;
+  /** Insert-or-replace one DATED row (from, to, effectiveDate). */
   upsert(rate: ExchangeRate): ExchangeRate | Promise<ExchangeRate>;
-  delete(from: string, to: string): boolean | Promise<boolean>;
+  /** One dated row, or every date for the pair when omitted. */
+  delete(
+    from: string,
+    to: string,
+    effectiveDate?: string
+  ): boolean | Promise<boolean>;
   clear?(): void | Promise<void>;
 }

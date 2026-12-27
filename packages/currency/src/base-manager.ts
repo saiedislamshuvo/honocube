@@ -13,13 +13,20 @@ import {
   DEFAULT_EXCHANGE_RATES,
   formatMoney,
   convertCurrency,
+  effectiveRates,
+  exchangeRateDate,
   getExchangeRate,
+  rateDateKey,
+  snapshotMoney,
+  BASE_CURRENCY_SETTING_KEY,
   type CurrencyDefinition,
   type ExchangeRate,
   type CurrencyFormatOptions,
   type ConversionResult,
   type CurrencyManagerConfig,
   type CurrencyManager,
+  type RateLookupOptions,
+  type SettingsScopeArg,
 } from "@honocube/contracts";
 import { tagMemoryStore } from "@honocube/contracts";
 
@@ -31,6 +38,11 @@ export {
   getExchangeRate,
   formatMoney,
   convertCurrency,
+  effectiveRates,
+  exchangeRateDate,
+  rateDateKey,
+  snapshotMoney,
+  BASE_CURRENCY_SETTING_KEY,
 } from "@honocube/contracts";
 
 export type {
@@ -42,6 +54,8 @@ export type {
   FxRatePort,
   CurrencyManagerConfig,
   CurrencyManager,
+  RateLookupOptions,
+  MoneySnapshot,
 } from "@honocube/contracts";
 
 
@@ -75,11 +89,12 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
   for (const r of initialRates) {
     const from = r.from.toUpperCase().trim();
     const to = r.to.toUpperCase().trim();
-    const key = `${from}:${to}`;
-    rates.set(key, {
+    const effectiveDate = exchangeRateDate(r);
+    rates.set(`${from}:${to}:${effectiveDate}`, {
       ...r,
       from,
       to,
+      effectiveDate,
       inverseRate: r.inverseRate ?? (r.rate > 0 ? 1 / r.rate : 0),
     });
   }
@@ -175,34 +190,50 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
     return currencies.delete(upper);
   };
 
-  const listRates = (): ExchangeRate[] => {
-    return Array.from(rates.values()).sort((a, b) => a.from.localeCompare(b.from));
+  const listRates = (date?: string): ExchangeRate[] => {
+    const all = Array.from(rates.values());
+    const rows = date === undefined ? all : effectiveRates(all, date);
+    return rows.sort(
+      (a, b) =>
+        a.from.localeCompare(b.from) ||
+        a.to.localeCompare(b.to) ||
+        exchangeRateDate(a).localeCompare(exchangeRateDate(b))
+    );
   };
 
-  const getRate = (from: string, to: string): number | undefined => {
-    return getExchangeRate(listRates(), from, to, baseCurrency);
+  const getRate = (
+    from: string,
+    to: string,
+    options?: RateLookupOptions
+  ): number | undefined => {
+    return getExchangeRate(listRates(), from, to, baseCurrency, options);
   };
 
   const setRate = async (
     from: string,
     to: string,
     rate: number,
-    source: string = "Manual"
+    source: string = "Manual",
+    options?: { effectiveDate?: string }
   ): Promise<ExchangeRate> => {
-    if (rate <= 0) {
+    if (!(rate > 0)) {
       throw new Error("Exchange rate must be greater than 0");
     }
     const f = from.toUpperCase().trim();
     const t = to.toUpperCase().trim();
+    const effectiveDate = rateDateKey(options?.effectiveDate);
     const exchangeRate: ExchangeRate = {
       from: f,
       to: t,
       rate,
       inverseRate: 1 / rate,
       source,
+      effectiveDate,
       updatedAt: new Date().toISOString(),
     };
-    rates.set(`${f}:${t}`, exchangeRate);
+    // Dated rows coexist: setting today's rate never overwrites
+    // the rate a past transaction snapshot was computed with.
+    rates.set(`${f}:${t}:${effectiveDate}`, exchangeRate);
 
     if (config.onRateUpdated) {
       await config.onRateUpdated(exchangeRate);
@@ -211,13 +242,24 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
     return exchangeRate;
   };
 
-  const deleteRate = (from: string, to: string): boolean => {
+  const deleteRate = (
+    from: string,
+    to: string,
+    effectiveDate?: string
+  ): boolean => {
     const f = from.toUpperCase().trim();
     const t = to.toUpperCase().trim();
-    return rates.delete(`${f}:${t}`);
+    if (effectiveDate !== undefined) {
+      return rates.delete(`${f}:${t}:${rateDateKey(effectiveDate)}`);
+    }
+    let deleted = false;
+    for (const key of [...rates.keys()]) {
+      if (key.startsWith(`${f}:${t}:`)) deleted = rates.delete(key) || deleted;
+    }
+    return deleted;
   };
 
-  const refreshRates = async (): Promise<ExchangeRate[]> => {
+  const refreshRates = async (date?: string): Promise<ExchangeRate[]> => {
     if (!config.rateProvider) {
       throw new Error(
         "No rate provider configured. Pass createCurrencyManager({ rateProvider }) or set rates explicitly."
@@ -226,37 +268,100 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
     const fetched = await config.rateProvider(baseCurrency);
     const now = new Date().toISOString();
     for (const r of fetched || []) {
+      if (!(r.rate > 0)) continue;
       const f = r.from.toUpperCase().trim();
       const t = r.to.toUpperCase().trim();
-      rates.set(`${f}:${t}`, {
+      // Provider rows are dated (their effectiveDate, else today):
+      // a refresh adds today's row, history stays untouched, and a
+      // redelivered refresh job upserts the same dated row.
+      const effectiveDate = r.effectiveDate
+        ? rateDateKey(r.effectiveDate)
+        : rateDateKey(date);
+      rates.set(`${f}:${t}:${effectiveDate}`, {
         ...r,
         from: f,
         to: t,
         rate: r.rate,
-        inverseRate: r.inverseRate ?? (r.rate > 0 ? 1 / r.rate : 0),
+        effectiveDate,
+        inverseRate: r.inverseRate ?? 1 / r.rate,
         updatedAt: r.updatedAt || now,
       });
     }
     return listRates();
   };
 
-  const convert = (amount: number, from: string, to: string): ConversionResult => {
-    const result = convertCurrency(amount, from, to, listRates(), baseCurrency);
+  const convert = (
+    amount: number,
+    from: string,
+    to: string,
+    options?: RateLookupOptions
+  ): ConversionResult => {
+    const result = convertCurrency(
+      amount,
+      from,
+      to,
+      listRates(),
+      options?.baseCurrency ?? baseCurrency,
+      options
+    );
     return { ...result, updatedAt: new Date().toISOString() };
   };
 
   const normalizeToBase = (
     amount: number,
-    from: string
-  ): { amount: number; baseAmount: number; rate: number; from: string; baseCurrency: string } => {
-    const res = convert(amount, from, baseCurrency);
+    from: string,
+    options?: RateLookupOptions
+  ) => {
+    const base = (options?.baseCurrency ?? baseCurrency).toUpperCase();
+    const res = convert(amount, from, base, options);
     return {
       amount,
       baseAmount: res.convertedAmount,
       rate: res.rate,
       from: res.from,
-      baseCurrency,
+      baseCurrency: base,
+      rateDate: res.rateDate,
+      rateSource: res.rateSource,
     };
+  };
+
+  const baseCurrencyFor = async (
+    scope?: SettingsScopeArg
+  ): Promise<string> => {
+    // Company base currency is a tenant setting when settings are
+    // wired; small apps without settings keep the configured base.
+    if (config.settings) {
+      const value = await config.settings.get(
+        BASE_CURRENCY_SETTING_KEY,
+        scope
+      );
+      if (typeof value === "string" && value.trim()) {
+        return value.toUpperCase().trim();
+      }
+      if (value !== undefined) {
+        throw new Error(
+          `Tenant setting "${BASE_CURRENCY_SETTING_KEY}" must be a currency code string, got ${JSON.stringify(value)}.`
+        );
+      }
+    }
+    return baseCurrency;
+  };
+
+  const snapshot = async (
+    amount: number,
+    currency: string,
+    options?: RateLookupOptions & { scope?: SettingsScopeArg }
+  ) => {
+    const base =
+      options?.baseCurrency?.toUpperCase().trim() ||
+      (await baseCurrencyFor(options?.scope));
+    return snapshotMoney({
+      amount,
+      currency,
+      baseCurrency: base,
+      rates: listRates(),
+      date: options?.date,
+    });
   };
 
   const formatAmount = (
@@ -288,6 +393,8 @@ export function createCurrencyManager(config: CurrencyManagerConfig = {}): Curre
     refreshRates,
     convert,
     normalizeToBase,
+    baseCurrencyFor,
+    snapshot,
     formatAmount,
   }, "currency.manager");
 }

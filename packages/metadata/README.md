@@ -132,6 +132,7 @@ into your migration — Honocube never creates them):
   re-registers), so code-defined definitions overwrite same-id rows
   on restart. A seed without `tenantId` is shared; with one it
   seeds that tenant's own definition (single mode rejects it).
+- **Tenant settings / singleton**: `createSettingsService({ store, tenancy, defaults, validators })` + optional `createSettingsPlugin` (`/settings`, `/settings/:key`, default-deny). One JSON value per `(tenant, key)` in your own `settings` table (`declareSettingsTable` gist, `createDrizzleSettingsStore`); single mode is one bucket with no tenant argument, multi mode fails closed without a resolved tenant and never leaks across tenants. Company facts live here (`baseCurrency`, timezone, fiscal year); other packages depend on the contracts `SettingsService` interface only.
 - This package replaces `@honocube/custom-fields` (clean break,
   pre-stable) — see the metadata guide's migration note.
 

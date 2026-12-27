@@ -10,7 +10,7 @@ describe("Persistent currency catalog (issue #359)", () => {
     const client = createClient({ url: ":memory:" });
     const db = drizzle(client);
     await client.execute(`CREATE TABLE currencies (code TEXT PRIMARY KEY, name TEXT NOT NULL, symbol TEXT NOT NULL, decimals INTEGER NOT NULL DEFAULT 2, symbol_position TEXT, thousands_separator TEXT, decimal_separator TEXT, enabled INTEGER NOT NULL DEFAULT true, is_base INTEGER)`);
-    await client.execute(`CREATE TABLE exchange_rates (from_code TEXT NOT NULL, to_code TEXT NOT NULL, rate REAL NOT NULL, inverse_rate REAL, source TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (from_code, to_code))`);
+    await client.execute(`CREATE TABLE exchange_rates (from_code TEXT NOT NULL, to_code TEXT NOT NULL, rate REAL NOT NULL, inverse_rate REAL, effective_date TEXT NOT NULL, source TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (from_code, to_code, effective_date))`);
     const manager = await createPersistentCurrencyManager({
       store: createDrizzleCurrencyStore({ db, table: declareCurrencyTable() }),
       rateStore: createDrizzleExchangeRateStore({ db, table: declareExchangeRateTable() }),
