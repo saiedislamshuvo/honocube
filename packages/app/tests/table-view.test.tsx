@@ -270,7 +270,7 @@ describe("TableView Component", () => {
 
     // Active filter badge
     expect(html).toContain("Filters:");
-    expect(html).toContain("Status: ");
+    expect(html).toContain("Status is ");
     expect(html).toContain("active");
     expect(html).toContain("Clear all");
   });

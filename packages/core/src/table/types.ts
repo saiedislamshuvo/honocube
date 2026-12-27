@@ -93,6 +93,8 @@ export interface CollectionListResult<TCollection extends Collection<any>> {
   table: Table<InferRecord<TCollection>>;
   rows: Row<InferRecord<TCollection>>[];
   columns: ColumnDef<InferRecord<TCollection>, any>[];
+  /** Resolved relation labels for the current page (field -> id -> label). */
+  relationLabels: Record<string, Record<string, string>>;
   data: InferRecord<TCollection>[];
   rawResponse?: any;
   isLoading: boolean;

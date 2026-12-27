@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from "react";
 import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Loader2 } from "lucide-react";
 import { Button } from "@honocube/ui";
-import { useCollectionQuery, type Collection, type InferRecord } from "@honocube/core";
+import { useCollectionQuery, selectOptionOf, type Collection, type InferRecord } from "@honocube/core";
 import type { CalendarViewProps } from "../views/types.js";
 
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -23,7 +23,7 @@ const MONTH_NAMES = [
 export function CalendarView<TCollection extends Collection<any>>({
   collection,
   startField: propStartField,
-  endField: _propEndField,
+  endField: propEndField,
   titleField: propTitleField,
   initialDate,
   onEventClick,
@@ -46,8 +46,16 @@ export function CalendarView<TCollection extends Collection<any>>({
   const currentMonth = activeDate.getMonth();
 
   const startField = String(
-    propStartField || collection.calendar?.start || "startDate"
+    propStartField || collection.calendar?.start || collection.calendar?.dateField || "startDate"
   );
+  const endField = propEndField
+    ? String(propEndField)
+    : collection.calendar?.end
+      ? String(collection.calendar.end)
+      : undefined;
+  const colorField = collection.calendar?.colorField
+    ? String(collection.calendar.colorField)
+    : undefined;
   const titleField = String(
     propTitleField || collection.calendar?.title || "title"
   );
@@ -100,24 +108,49 @@ export function CalendarView<TCollection extends Collection<any>>({
     return cells;
   }, [currentYear, currentMonth]);
 
-  // Index records by date string (YYYY-MM-DD)
+  // Index records by date string (YYYY-M-D). A record with an end
+  // date spans every day from start to end inclusive (capped at 62
+  // days so a bad range cannot flood the grid); each spanned day
+  // knows whether it is the first/middle/last segment.
   const eventsByDate = useMemo(() => {
-    const map: Record<string, InferRecord<TCollection>[]> = {};
+    const map: Record<
+      string,
+      Array<{ record: InferRecord<TCollection>; segment: "single" | "start" | "middle" | "end" }>
+    > = {};
+    const keyOf = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 
     records.forEach((rec: any) => {
-      const rawVal = rec[startField];
-      if (!rawVal) return;
+      const rawStart = rec[startField];
+      if (!rawStart) return;
+      const start = new Date(rawStart);
+      if (isNaN(start.getTime())) return;
+      let end = endField && rec[endField] ? new Date(rec[endField]) : start;
+      if (isNaN(end.getTime()) || end < start) end = start;
 
-      const dateObj = new Date(rawVal);
-      if (isNaN(dateObj.getTime())) return;
-
-      const key = `${dateObj.getFullYear()}-${dateObj.getMonth()}-${dateObj.getDate()}`;
-      if (!map[key]) map[key] = [];
-      map[key].push(rec);
+      const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+      const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+      const spanDays = Math.min(
+        62,
+        Math.round((endDay.getTime() - startDay.getTime()) / 86_400_000) + 1
+      );
+      for (let offset = 0; offset < spanDays; offset++) {
+        const day = new Date(startDay.getTime() + offset * 86_400_000);
+        const segment =
+          spanDays === 1
+            ? "single"
+            : offset === 0
+              ? "start"
+              : offset === spanDays - 1
+                ? "end"
+                : "middle";
+        const key = keyOf(day);
+        if (!map[key]) map[key] = [];
+        map[key].push({ record: rec, segment });
+      }
     });
 
     return map;
-  }, [records, startField]);
+  }, [records, startField, endField]);
 
   return (
     <div className={`space-y-4 rounded-lg border bg-card p-4 ${className}`}>
@@ -215,18 +248,40 @@ export function CalendarView<TCollection extends Collection<any>>({
 
                     {/* Events list for this day */}
                     <div className="space-y-1 mt-1 overflow-y-auto max-h-[80px]">
-                      {dayEvents.slice(0, 3).map((event: any) => {
+                      {dayEvents.slice(0, 3).map(({ record: event, segment }: any) => {
                         const title = event[titleField] || event.title || event.name || event.id;
+                        const color = colorField
+                          ? selectOptionOf(collection.getField(colorField), event[colorField])?.color
+                          : undefined;
                         return (
                           <div
-                            key={event.id}
+                            key={`${event.id}-${segment}`}
+                            data-segment={segment}
+                            title={String(title)}
                             onClick={(e) => {
                               e.stopPropagation();
                               onEventClick?.(event);
                             }}
-                            className="text-[11px] truncate px-1.5 py-0.5 rounded bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer font-medium transition-colors"
+                            className={`text-[11px] truncate px-1.5 py-0.5 cursor-pointer font-medium transition-colors ${
+                              segment === "middle" || segment === "end" ? "opacity-80" : ""
+                            } ${
+                              segment === "start"
+                                ? "rounded-l"
+                                : segment === "end"
+                                  ? "rounded-r"
+                                  : segment === "middle"
+                                    ? "rounded-none"
+                                    : "rounded"
+                            } ${color ? "" : "bg-primary/10 text-primary hover:bg-primary/20"}`}
+                            style={
+                              color
+                                ? { backgroundColor: `${color}26`, color }
+                                : undefined
+                            }
                           >
-                            {String(title)}
+                            {segment === "middle" || segment === "end"
+                              ? `↳ ${String(title)}`
+                              : String(title)}
                           </div>
                         );
                       })}

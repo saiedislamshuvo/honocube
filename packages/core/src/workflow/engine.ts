@@ -212,3 +212,57 @@ export function getAvailableTransitions<TRecord = Record<string, unknown>>(
 
   return result;
 }
+
+export type KanbanMovePlan =
+  | { kind: "transition"; action: string; requireReason: boolean }
+  | { kind: "patch" }
+  | { kind: "blocked"; reason: string };
+
+/**
+ * Decides how a kanban drag between columns is executed. Grouping
+ * by the workflow status field means the drag is a workflow
+ * transition (never a status PATCH around guards/roles/hooks);
+ * no declared transition — or a workflow whose transition method
+ * the frontend does not mirror — blocks the move with a reason.
+ * Any other grouping field PATCHes as a plain field update.
+ */
+export function kanbanMovePlan(
+  collection: {
+    workflow?: WorkflowConfig<any>;
+    methods?: string[];
+  },
+  groupByField: string,
+  fromColumn: string,
+  targetColumn: string,
+  hasTransitionMethod: boolean
+): KanbanMovePlan {
+  const workflow = collection.workflow;
+  if (!workflow || workflowField(workflow) !== groupByField) {
+    return { kind: "patch" };
+  }
+  const match = workflowTransitions(workflow).find(
+    ({ transition }) =>
+      transition.to === targetColumn &&
+      (Array.isArray(transition.from)
+        ? transition.from.includes(fromColumn) || transition.from.includes("*")
+        : transition.from === fromColumn || transition.from === "*")
+  );
+  if (!match) {
+    return {
+      kind: "blocked",
+      reason: `No workflow transition from "${toHumanLabel(fromColumn)}" to "${toHumanLabel(targetColumn)}".`,
+    };
+  }
+  if (!hasTransitionMethod) {
+    return {
+      kind: "blocked",
+      reason:
+        "This collection has a workflow but does not mirror the transition method; drag is disabled rather than PATCHing status.",
+    };
+  }
+  return {
+    kind: "transition",
+    action: match.name,
+    requireReason: Boolean(match.transition.requireReason),
+  };
+}

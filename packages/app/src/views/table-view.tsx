@@ -13,7 +13,7 @@ import {
   EmptyState,
   Button,
 } from "@honocube/ui";
-import { useCollectionList, useApiClient, useBoundCollection, useCollectionAggregate, useMethodPresentation, createResourceBinding, searchEnabled, toHumanLabel, systemFieldsOf, workflowTransitions, type Collection, type BulkAction } from "@honocube/core";
+import { useCollectionList, useApiClient, useBoundCollection, useCollectionAggregate, useMethodPresentation, createResourceBinding, searchEnabled, selectOptionOf, formatCellValue, toHumanLabel, systemFieldsOf, workflowTransitions, type Collection, type BulkAction } from "@honocube/core";
 import type { TableViewProps } from "../views/types.js";
 import { TableToolbar } from "./table-toolbar.js";
 import { TablePagination } from "./table-pagination.js";
@@ -285,6 +285,7 @@ export function TableView<TCollection extends Collection<any>>({
         visibility={visibility}
         selection={selection}
         bulkActions={activeBulkActions}
+        sorting={sorting}
         showSearch={showSearch && searchEnabled(collection)}
         showFilters={showFilters}
         showColumnSelector={showColumnSelector}
@@ -346,7 +347,7 @@ export function TableView<TCollection extends Collection<any>>({
                     <TableHead key={header.id} className="whitespace-nowrap">
                       <button
                         type="button"
-                        className="flex items-center gap-1.5 text-xs font-semibold hover:text-foreground transition-colors group cursor-pointer focus:outline-none"
+                        className="flex items-center gap-1.5 border-0 bg-transparent p-0 text-xs font-semibold hover:text-foreground transition-colors group cursor-pointer focus:outline-none"
                         onClick={() => sorting.setSort(header.column.id)}
                         aria-label={`Sort by ${String(header.column.id)}`}
                       >
@@ -493,6 +494,24 @@ export function TableView<TCollection extends Collection<any>>({
                         );
                       }
 
+                      const selectOption =
+                        field?.type === "select"
+                          ? selectOptionOf(field, cell.getValue())
+                          : undefined;
+                      if (selectOption?.color) {
+                        return (
+                          <TableCell key={cell.id} className="text-sm">
+                            <span className="inline-flex items-center gap-1.5">
+                              <span
+                                aria-hidden="true"
+                                className="h-2.5 w-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: selectOption.color }}
+                              />
+                              {formatCellValue(cell.getValue(), field)}
+                            </span>
+                          </TableCell>
+                        );
+                      }
                       return (
                         <TableCell key={cell.id} className="text-sm">
                           {flexRender(

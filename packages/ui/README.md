@@ -36,17 +36,22 @@ import { MetricCard, scannerFieldRenderers } from "@honocube/ui/extras";
 Migration: `@honocube/ui-extras` was merged into this package;
 replace that import with `@honocube/ui/extras`.
 
-Components use Tailwind utility classes over semantic design
-tokens. Import the shipped tokens once from your entry CSS
-(Tailwind itself is your app's dependency — this package does not
-depend on it or force a version):
+Components are shadcn-style primitives (Button, Badge, Card, Table,
+Dialog, Sheet, Tabs, Dropdown, Command, toast, …) over zinc design
+tokens. One CSS import styles them — **no host Tailwind wiring
+required**: the shipped stylesheet carries the tokens, a minimal
+base, and the utility classes the components use, compiled to plain
+CSS (`scripts/generate-styles.mjs`):
 
 ```css
-@import "tailwindcss"; /* Tailwind v4 hosts */
 @import "@honocube/ui/styles.css";
 ```
 
-Tailwind v3 hosts: content/theme config in
+Override any token (`--primary`, `--background`, …) after importing
+to re-theme; `.dark` selects the dark set. Hosts that already run
+Tailwind keep working — the stylesheet also carries the Tailwind v4
+`@source`/`@theme` mapping, and Tailwind is never a dependency of
+this package or a forced version. Guide:
 `apps/docs/docs/guides/frontend-getting-started.md`.
 
 ## Notes

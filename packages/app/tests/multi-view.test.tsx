@@ -231,9 +231,9 @@ describe("Multi-View Components", () => {
     expect(html).toContain("Cloud Migration");
     expect(html).toContain("Beta Global");
 
-    // 2. Stage badge rendered
-    expect(html).toContain("negotiation");
-    expect(html).toContain("lead");
+    // 2. Stage badge rendered as the select label, not the raw value
+    expect(html).toContain("Negotiation");
+    expect(html).toContain("Lead");
 
     // 3. Avatar initials
     expect(html).toContain("EL"); // Enterprise License

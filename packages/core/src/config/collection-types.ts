@@ -91,9 +91,18 @@ export interface PermissionActor {
 /** Backend `search` mirror: `false` means the server has no search. */
 export type CollectionSearchConfig = false | { fields?: string[] };
 
-/** Backend `filter.allow` mirror for list filter controls. */
+/** Filter operators the backend list parser accepts. */
+export type FilterOperator = "eq" | "gt" | "gte" | "lt" | "lte" | "like";
+
+/**
+ * Backend `filter.allow` mirror for list filter controls, plus the
+ * frontend operator offer: one list for every field, or a per-field
+ * map. Absent config derives operators from the field type
+ * (comparisons for ordered types, equality/contains otherwise).
+ */
 export interface CollectionFilterConfig {
   allow?: string[];
+  operators?: FilterOperator[] | Record<string, FilterOperator[]>;
 }
 
 /** Aggregate display config; only rendered when `aggregate` is mounted. */

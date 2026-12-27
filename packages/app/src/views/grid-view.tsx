@@ -8,7 +8,7 @@ import {
   CardDescription,
   CardContent,
 } from "@honocube/ui";
-import { useCollectionQuery, type Collection, type InferRecord } from "@honocube/core";
+import { useCollectionQuery, useRelationLabels, relationLabel, selectOptionOf, formatCellValue, type Collection, type InferRecord } from "@honocube/core";
 import type { GridViewProps } from "../views/types.js";
 
 export function GridView<TCollection extends Collection<any>>({
@@ -33,6 +33,13 @@ export function GridView<TCollection extends Collection<any>>({
     return Array.isArray(data) ? (data as InferRecord<TCollection>[]) : [];
   }, [queryResult.data]);
 
+  const relationLabels = useRelationLabels(
+    collection,
+    records as Array<Record<string, unknown>>
+  );
+  const display = (record: any, key: string) =>
+    relationLabel(relationLabels, key, record[key]) ??
+    formatCellValue(record[key], collection.getField(key));
   const gridConfig = collection.grid;
   const titleField = String(propTitleField || gridConfig?.title || "title");
   const subtitleField = propSubtitleField || gridConfig?.subtitle || "subtitle";
@@ -61,10 +68,21 @@ export function GridView<TCollection extends Collection<any>>({
         <div className={`grid gap-4 ${getGridColsClass(columns)}`}>
           {records.map((record: any) => {
             const rawTitle = record[titleField] ?? record.name ?? record.id;
-            const title = String(rawTitle ?? "");
-            const subtitle = subtitleField && record[subtitleField] ? String(record[subtitleField]) : undefined;
+            const title =
+              relationLabel(relationLabels, titleField, record[titleField]) ??
+              String(rawTitle ?? "");
+            const subtitle =
+              subtitleField && record[subtitleField] !== undefined && record[subtitleField] !== null && record[subtitleField] !== ""
+                ? display(record, subtitleField)
+                : undefined;
             const body = bodyField && record[bodyField] ? String(record[bodyField]) : undefined;
-            const badgeVal = badgeField && record[badgeField] ? String(record[badgeField]) : undefined;
+            const badgeVal =
+              badgeField && record[badgeField] !== undefined && record[badgeField] !== null && record[badgeField] !== ""
+                ? display(record, badgeField)
+                : undefined;
+            const badgeColor = badgeField
+              ? selectOptionOf(collection.getField(badgeField), record[badgeField])?.color
+              : undefined;
             const imageSrc = imageField && record[imageField] ? String(record[imageField]) : undefined;
 
             return (
@@ -92,7 +110,14 @@ export function GridView<TCollection extends Collection<any>>({
                       {title}
                     </CardTitle>
                     {badgeVal && (
-                      <Badge variant="outline" className="text-xs capitalize font-normal flex-shrink-0">
+                      <Badge variant="outline" className="text-xs font-normal flex-shrink-0">
+                        {badgeColor && (
+                          <span
+                            aria-hidden="true"
+                            className="h-2 w-2 rounded-full shrink-0"
+                            style={{ backgroundColor: badgeColor }}
+                          />
+                        )}
                         {badgeVal}
                       </Badge>
                     )}

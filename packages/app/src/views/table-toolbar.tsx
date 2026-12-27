@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Search,
   X,
@@ -26,12 +26,22 @@ import {
 } from "@honocube/ui";
 import {
   toHumanLabel,
+  filterOperatorsFor,
+  filterKey,
+  parseFilterKey,
+  FILTER_OPERATOR_LABELS,
+  localStorageSavedViews,
+  newSavedViewId,
   type Collection,
   type BulkAction,
   type CollectionListFilters,
   type CollectionListSearch,
   type CollectionListSelection,
+  type CollectionListSorting,
   type CollectionListVisibility,
+  type FilterOperator,
+  type SavedView,
+  type SavedViewStorage,
 } from "@honocube/core";
 
 export interface TableToolbarProps<TCollection extends Collection<any>> {
@@ -58,6 +68,10 @@ export interface TableToolbarProps<TCollection extends Collection<any>> {
     setTrashed: (trashed: boolean) => void;
     disabled?: boolean;
   };
+  /** Sorting state, so saved views can capture/apply it. */
+  sorting?: CollectionListSorting;
+  /** Saved-view persistence; defaults to localStorage. */
+  savedViewStorage?: SavedViewStorage;
   actions?: React.ReactNode;
 }
 
@@ -75,11 +89,75 @@ export function TableToolbar<TCollection extends Collection<any>>({
   onImport,
   importAction,
   trash,
+  sorting,
+  savedViewStorage = localStorageSavedViews,
   actions,
 }: TableToolbarProps<TCollection>): React.JSX.Element {
   const [filterField, setFilterField] = useState<string>("");
+  const [filterOperator, setFilterOperator] = useState<FilterOperator>("eq");
   const [filterValue, setFilterValue] = useState<string>("");
   const [isFilterPopoverOpen, setIsFilterPopoverOpen] = useState(false);
+  const [savedViewName, setSavedViewName] = useState<string>("");
+  const [isViewsPopoverOpen, setIsViewsPopoverOpen] = useState(false);
+  const savedViewsEnabled = collection.table?.savedViews !== false;
+  const configViews = useMemo<SavedView[]>(
+    () =>
+      Array.isArray(collection.table?.savedViews)
+        ? collection.table.savedViews.map((view) => ({ ...view, source: "config" as const }))
+        : [],
+    [collection.table?.savedViews]
+  );
+  const [userViews, setUserViews] = useState<SavedView[]>(() =>
+    savedViewsEnabled ? savedViewStorage.load(collection.name) : []
+  );
+
+  const applySavedView = (view: SavedView) => {
+    filters.clearFilters();
+    for (const [key, value] of Object.entries(view.filters ?? {})) {
+      filters.setFilter(key, value);
+    }
+    search.setQuery(view.search ?? "");
+    if (view.columns) visibility.setColumnVisibility(view.columns);
+    if (sorting) {
+      if (view.sort) {
+        const desc = view.sort.startsWith("-");
+        const field = desc ? view.sort.slice(1) : view.sort.split(":")[0];
+        sorting.setSort(field!, view.sort.endsWith(":desc") || desc ? "desc" : "asc");
+      } else {
+        sorting.clearSort();
+      }
+    }
+    setIsViewsPopoverOpen(false);
+  };
+
+  const saveCurrentView = () => {
+    const name = savedViewName.trim();
+    if (!name) return;
+    const view: SavedView = {
+      id: newSavedViewId(),
+      name,
+      filters: { ...filters.activeFilters },
+      search: search.query || undefined,
+      sort: sorting?.sortField
+        ? sorting.sortOrder === "desc"
+          ? `-${sorting.sortField}`
+          : sorting.sortField
+        : undefined,
+      columns: { ...visibility.columnVisibility },
+      source: "user",
+    };
+    const next = [...userViews.filter((v) => v.name !== name), view];
+    setUserViews(next);
+    savedViewStorage.save(collection.name, next);
+    setSavedViewName("");
+    setIsViewsPopoverOpen(false);
+  };
+
+  const deleteSavedView = (id: string) => {
+    const next = userViews.filter((v) => v.id !== id);
+    setUserViews(next);
+    savedViewStorage.save(collection.name, next);
+  };
 
   const activeFilterEntries = Object.entries(filters.activeFilters);
   const selectedCount = Object.keys(selection.selectedRowIds).filter(
@@ -88,8 +166,9 @@ export function TableToolbar<TCollection extends Collection<any>>({
 
   const handleAddFilter = () => {
     if (filterField.trim() && filterValue.trim()) {
-      filters.setFilter(filterField, filterValue);
+      filters.setFilter(filterKey(filterField, filterOperator), filterValue);
       setFilterField("");
+      setFilterOperator("eq");
       setFilterValue("");
       setIsFilterPopoverOpen(false);
     }
@@ -146,7 +225,7 @@ export function TableToolbar<TCollection extends Collection<any>>({
               <PopoverContent className="w-72 p-3 space-y-3" align="start">
                 <div className="font-medium text-sm">Add Filter</div>
                 <div className="space-y-2">
-                  <Select value={filterField} onValueChange={setFilterField}>
+                  <Select value={filterField} onValueChange={(value) => { setFilterField(value); setFilterOperator("eq"); }}>
                     <SelectTrigger className="w-full h-8 px-2 text-xs">
                       <SelectValue placeholder="Select field..." />
                     </SelectTrigger>
@@ -158,6 +237,27 @@ export function TableToolbar<TCollection extends Collection<any>>({
                       ))}
                     </SelectContent>
                   </Select>
+                  {filterField && (
+                    <Select
+                      value={filterOperator}
+                      onValueChange={(value) => setFilterOperator(value as FilterOperator)}
+                    >
+                      <SelectTrigger className="w-full h-8 px-2 text-xs" aria-label="Filter operator">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {filterOperatorsFor(
+                          filterField,
+                          collection.getField(filterField),
+                          collection.filter
+                        ).map((operator) => (
+                          <SelectItem key={operator} value={operator} className="text-xs">
+                            {FILTER_OPERATOR_LABELS[operator]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
                   <Input
                     placeholder="Filter value..."
                     value={filterValue}
@@ -216,8 +316,81 @@ export function TableToolbar<TCollection extends Collection<any>>({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-        </div>
 
+          {/* Saved named views (config + user-persisted) */}
+          {savedViewsEnabled && (
+            <Popover open={isViewsPopoverOpen} onOpenChange={setIsViewsPopoverOpen}>
+              <PopoverTrigger asChild>
+                <Button variant="outline" size="sm" className="h-9 gap-1.5" data-testid="saved-views-trigger">
+                  <span>Views</span>
+                  {(configViews.length + userViews.length) > 0 && (
+                    <Badge variant="secondary" className="px-1.5 py-0 text-xs font-normal">
+                      {configViews.length + userViews.length}
+                    </Badge>
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-72 p-3 space-y-3" align="start">
+                <div className="font-medium text-sm">Saved views</div>
+                {configViews.length + userViews.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    No saved views yet. Set filters, search, sort, or columns, then save them under a name.
+                  </p>
+                ) : (
+                  <div className="space-y-1">
+                    {[...configViews, ...userViews].map((view) => (
+                      <div key={view.id} className="flex items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 flex-1 justify-start text-xs"
+                          data-testid={`saved-view-${view.id}`}
+                          onClick={() => applySavedView(view)}
+                        >
+                          {view.name}
+                          {view.source === "config" && (
+                            <span className="text-muted-foreground">(shared)</span>
+                          )}
+                        </Button>
+                        {view.source !== "config" && (
+                          <button
+                            type="button"
+                            aria-label={`Delete view ${view.name}`}
+                            className="text-muted-foreground hover:text-foreground"
+                            onClick={() => deleteSavedView(view.id)}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="flex gap-2">
+                  <Input
+                    placeholder="Name this view..."
+                    value={savedViewName}
+                    onChange={(e) => setSavedViewName(e.target.value)}
+                    className="h-8 text-xs"
+                    aria-label="Saved view name"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") saveCurrentView();
+                    }}
+                  />
+                  <Button
+                    size="sm"
+                    className="h-8 text-xs"
+                    disabled={!savedViewName.trim()}
+                    onClick={saveCurrentView}
+                  >
+                    Save
+                  </Button>
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+        </div>
         {/* Custom Actions (e.g. + New, Import) */}
         <div className="flex items-center gap-2">
           {trash && (
@@ -258,14 +431,16 @@ export function TableToolbar<TCollection extends Collection<any>>({
       {showFilters && activeFilterEntries.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <span className="text-xs text-muted-foreground font-medium">Filters:</span>
-          {activeFilterEntries.map(([key, value]) => (
+          {activeFilterEntries.map(([key, value]) => {
+            const { field: filterFieldKey, operator } = parseFilterKey(key);
+            return (
             <Badge
               key={key}
               variant="secondary"
               className="gap-1.5 pl-2.5 pr-1.5 py-0.5 text-xs font-normal"
             >
               <span>
-                {`${collection.getField(key)?.label || toHumanLabel(key)}: `}
+                {`${collection.getField(filterFieldKey)?.label || toHumanLabel(filterFieldKey)} ${FILTER_OPERATOR_LABELS[operator]} `}
                 <strong>{value}</strong>
               </span>
               <button
@@ -277,7 +452,8 @@ export function TableToolbar<TCollection extends Collection<any>>({
                 <span className="sr-only">Remove filter</span>
               </button>
             </Badge>
-          ))}
+            );
+          })}
           <Button
             variant="ghost"
             size="sm"

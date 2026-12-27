@@ -122,8 +122,32 @@ export {
 } from "./client/use-resource.js";
 export type { BoundCollection } from "./client/use-resource.js";
 
+// Relation label resolution (foreign key -> target label)
+export {
+  useRelationLabels,
+  resolveRelationLabels,
+  relationEndpointFor,
+  relationRecordLabel,
+  relationLabel,
+  clearRelationLabelCache,
+  type RelationLabels,
+} from "./client/relation-labels.js";
+
 // Headless Table & List Engine
 export { useCollectionList } from "./table/use-collection-list.js";
+export {
+  FILTER_OPERATORS,
+  FILTER_OPERATOR_LABELS,
+  filterOperatorsFor,
+  filterKey,
+  parseFilterKey,
+} from "./table/filters.js";
+export {
+  localStorageSavedViews,
+  newSavedViewId,
+  type SavedView,
+  type SavedViewStorage,
+} from "./table/saved-views.js";
 export { generateColumnsFromCollection } from "./table/columns.js";
 export {
   parseTableStateFromUrl,
@@ -182,6 +206,8 @@ export {
   getAvailableTransitions,
   workflowField,
   workflowTransitions,
+  kanbanMovePlan,
+  type KanbanMovePlan,
 } from "./workflow/engine.js";
 export type {
   AvailableTransition,
@@ -221,7 +247,7 @@ export type {
 } from "./form/types.js";
 
 // Utilities & Formatting
-export { toHumanLabel, formatCellValue, formatFileSize } from "./utils/format.js";
+export { toHumanLabel, formatCellValue, formatFileSize, shiftDecimal, selectOptionOf } from "./utils/format.js";
 export { slugify, type SlugifyOptions } from "./utils/slug.js";
 
 // Schema, Field, Collection & App Types
@@ -252,6 +278,7 @@ export type {
   PermissionActor,
   CollectionSearchConfig,
   CollectionFilterConfig,
+  FilterOperator,
   CollectionAggregateConfig,
   CollectionPaginationConfig,
 } from "./config/collection-types.js";

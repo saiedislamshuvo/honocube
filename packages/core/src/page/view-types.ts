@@ -1,3 +1,5 @@
+import type { SavedView } from "../table/saved-views.js";
+
 export type ViewType =
   | "table"
   | "list"
@@ -14,6 +16,12 @@ export interface TableViewConfig<TFieldKeys extends string = string> {
   filters?: TFieldKeys[];
   pageSize?: number;
   inlineToggle?: boolean | TFieldKeys[];
+  /**
+   * Developer-declared named views (filters/search/sort/columns),
+   * offered beside user-saved views in the table toolbar.
+   * `false` disables saved views entirely for this collection.
+   */
+  savedViews?: SavedView[] | false;
 }
 
 export interface ListViewConfig<TFieldKeys extends string = string> {
