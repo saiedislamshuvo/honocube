@@ -172,6 +172,69 @@ tenancy: {
   `pending` until DNS ownership is proven; registering an existing
   domain answers 409.
 
+## Custom domains on Cloudflare or a VPS
+
+One tenant UI/API, one host-adapter contract (`add`/`remove`/`verify`/
+`status`); the developer picks the host. Honocube owns the tenant
+mapping and approval, the host owns routing and SSL. Host selection
+never authorizes: authenticated membership still decides (above).
+
+**Cloudflare (Workers + D1 or anywhere).** Enable Cloudflare for SaaS
+on your zone, set a fallback origin, then:
+
+```typescript
+import { createDomainsPlugin, createCloudflareDomainHost } from "@honocube/domains";
+
+createDomainsPlugin({
+  store, rootDomain: "honocube.app",
+  hostAdapter: createCloudflareDomainHost({
+    zoneId: env.CLOUDFLARE_ZONE_ID,
+    apiToken: env.CLOUDFLARE_API_TOKEN,
+    fallbackOrigin: "fallback.honocube.app",
+  }),
+  authorize,
+});
+```
+
+Tenant adds `portal.acme.com` in the same domains UI; the adapter
+creates the Cloudflare custom hostname, the tenant CNAMEs to the
+fallback origin and adds the verification TXT records shown in the
+API response, Cloudflare issues SSL, and `POST /domains/:id/verify`
+(or `GET /domains/:id/status`) syncs the mapping to `active`.
+Deleting the domain deletes the custom hostname first — if that
+fails, the mapping is kept.
+
+**VPS — any reverse proxy.** Use the generic adapter and enable the
+secret-gated approval endpoint:
+
+```typescript
+import { createDomainsPlugin, createVpsDomainHost } from "@honocube/domains";
+
+createDomainsPlugin({
+  store, rootDomain: "honocube.app",
+  hostAdapter: createVpsDomainHost({ target: "203.0.113.10", verifyDns }),
+  hostCheckSecret: env.HOST_CHECK_SECRET,
+  authorize,
+});
+```
+
+`GET /domains/host-check?domain=portal.acme.com` with header
+`x-host-check-secret: …` answers `200 { approved: true }` only for a
+registered pending/active domain, `404` otherwise — a proxy never
+mints certificates for arbitrary names, and no tenant identity leaks.
+
+- **Caddy (on-demand TLS):** point `ask` at the check endpoint:
+  `on_demand_tls { ask http://localhost:3000/domains/host-check?secret=… }`
+  with a catch-all site block proxying to the app. Caddy passes the
+  requested domain as the `domain` query parameter.
+- **Nginx:** catch-all `server_name _;` proxying to the app, with
+  `auth_request` to an internal location that forwards
+  `/domains/host-check?domain=$host` plus the secret header before
+  certbot/ACME issuance automation runs for that host.
+- **Dokploy / Traefik:** add the customer domain and Let's Encrypt
+  certificate in Dokploy (Traefik terminates TLS and routes by host);
+  the Honocube mapping and host-check stay the tenant-approval record.
+
 ## Per-resource tenancy overrides
 
 ```typescript

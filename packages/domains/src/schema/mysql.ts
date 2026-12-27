@@ -36,6 +36,9 @@ export function declareTenantDomainTable(name = "tenant_domains") {
     verifiedAt: datetime("verified_at", { fsp: 3 }),
     createdAt: datetime("created_at", { fsp: 3 }).notNull(),
     updatedAt: datetime("updated_at", { fsp: 3 }).notNull(),
+    hostProvider: varchar("host_provider", { length: 64 }),
+    hostId: varchar("host_id", { length: 191 }),
+    hostStatus: varchar("host_status", { length: 32 }),
     error: text("error"),
   }, (table) => [
     // Race-safe uniqueness of the normalized domain across all tenants

@@ -20,6 +20,9 @@ export const tenantDomains = sqliteTable("tenant_domains", {
   verifiedAt: text("verified_at"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
+  hostProvider: text("host_provider"),
+  hostId: text("host_id"),
+  hostStatus: text("host_status"),
   error: text("error"),
 }, (t) => [
   uniqueIndex("tenant_domains_domain_unique").on(t.domain),
@@ -41,6 +44,9 @@ CREATE TABLE "tenant_domains" (
   "verified_at" text NULL,
   "created_at" text NOT NULL,
   "updated_at" text NOT NULL,
+  "host_provider" text NULL,
+  "host_id" text NULL,
+  "host_status" text NULL,
   "error" text NULL
 );
 CREATE UNIQUE INDEX "tenant_domains_domain_unique" ON "tenant_domains" ("domain");
@@ -65,6 +71,9 @@ export const tenantDomains = pgTable("tenant_domains", {
   verifiedAt: timestamp("verified_at", { withTimezone: true, mode: "string" }),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }).notNull(),
+  hostProvider: text("host_provider"),
+  hostId: text("host_id"),
+  hostStatus: text("host_status"),
   error: text("error"),
 }, (t) => [
   uniqueIndex("tenant_domains_domain_unique").on(t.domain),
@@ -86,6 +95,9 @@ CREATE TABLE "tenant_domains" (
   "verified_at" timestamptz NULL,
   "created_at" timestamptz NOT NULL,
   "updated_at" timestamptz NOT NULL,
+  "host_provider" text NULL,
+  "host_id" text NULL,
+  "host_status" text NULL,
   "error" text NULL
 );
 CREATE UNIQUE INDEX "tenant_domains_domain_unique" ON "tenant_domains" ("domain");
@@ -110,6 +122,9 @@ export const tenantDomains = mysqlTable("tenant_domains", {
   verifiedAt: datetime("verified_at", { fsp: 3 }),
   createdAt: datetime("created_at", { fsp: 3 }).notNull(),
   updatedAt: datetime("updated_at", { fsp: 3 }).notNull(),
+  hostProvider: varchar("host_provider", { length: 64 }),
+  hostId: varchar("host_id", { length: 191 }),
+  hostStatus: varchar("host_status", { length: 32 }),
   error: text("error"),
 }, (t) => [
   uniqueIndex("tenant_domains_domain_unique").on(t.domain),
@@ -131,6 +146,9 @@ CREATE TABLE `tenant_domains` (
   `verified_at` datetime(3) NULL,
   `created_at` datetime(3) NOT NULL,
   `updated_at` datetime(3) NOT NULL,
+  `host_provider` varchar(64) NULL,
+  `host_id` varchar(191) NULL,
+  `host_status` varchar(32) NULL,
   `error` text NULL
 );
 CREATE UNIQUE INDEX `tenant_domains_domain_unique` ON `tenant_domains` (`domain`);

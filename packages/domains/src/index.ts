@@ -13,6 +13,8 @@ export {
   type PersistentDomainManagerOptions,
 } from "./manager.js";
 export type { TenantDomainStore } from "./store.js";
+export { createCloudflareDomainHost, type CloudflareDomainHostOptions } from "./cloudflare.js";
+export { createVpsDomainHost, type VpsDomainHostOptions } from "./vps.js";
 
 export type {
   DomainType,
@@ -21,6 +23,9 @@ export type {
   DnsRecordInstruction,
   DomainMapping,
   DnsProviderPort,
+  DomainHostAdapter,
+  DomainHostResult,
+  DomainHostStatus,
   DomainManagerOptions,
   DomainResolution,
   DomainManager,

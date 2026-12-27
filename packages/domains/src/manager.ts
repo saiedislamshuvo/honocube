@@ -7,11 +7,12 @@ export interface PersistentDomainManagerOptions extends DomainManagerOptions {
   store: TenantDomainStore;
 }
 
-export interface PersistentDomainManager extends Omit<DomainManager, "registerDomain" | "removeDomain" | "verifyDomain" | "setPrimaryDomain"> {
+export interface PersistentDomainManager extends Omit<DomainManager, "registerDomain" | "removeDomain" | "verifyDomain" | "setPrimaryDomain" | "updateDomain"> {
   registerDomain(params: Parameters<DomainManager["registerDomain"]>[0]): Promise<DomainMapping>;
   verifyDomain(domainOrId: string, tenantId?: string | number): Promise<{ verified: boolean; mapping: DomainMapping; error?: string }>;
   removeDomain(domainOrId: string, tenantId?: string | number): Promise<boolean>;
   setPrimaryDomain(tenantId: string | number, domainOrId: string): Promise<DomainMapping | undefined>;
+  updateDomain(mapping: DomainMapping): Promise<DomainMapping | undefined>;
   hydrate(): Promise<void>;
 }
 
@@ -74,6 +75,13 @@ export async function createPersistentDomainManager(
       for (const sibling of manager.listDomains(tenantId)) await store.save(sibling);
       return mapping;
     },
+    updateDomain: async (mapping) => {
+      const updated = manager.updateDomain(mapping);
+      if (!updated) return undefined;
+      await store.save(updated);
+      return updated;
+    },
+    approveHost: (host) => manager.approveHost(host),
     resolveTenantFromHost: (host) => manager.resolveTenantFromHost(host),
     extractSubdomain: (host) => manager.extractSubdomain(host),
     isReservedSubdomain: (subdomain) => manager.isReservedSubdomain(subdomain),
