@@ -40,7 +40,8 @@ import { createCurrencyPlugin } from "../src/plugin.js";
  * d1 live via miniflare (optional scratch drivers, skipped by name
  * when absent), mysql SIMULATED/SQL-generation only (mysql-proxy
  * packet handler — no live MySQL in this environment).
- * Rates: exact numeric/decimal(20,10) on pg/mysql, real on sqlite.
+ * Rates: exact numeric/decimal(20,10) on pg/mysql, exact decimal
+ * text on sqlite (never real).
  */
 const here = dirname(fileURLToPath(import.meta.url));
 const gists = [
@@ -81,6 +82,9 @@ describe("currency table gists", () => {
       'CREATE UNIQUE INDEX "currencies_base_unique" ON "currencies" ("is_base") WHERE "is_base" = 1'
     );
     expect(gistSql("mysql")).toContain("`rate` decimal(20, 10) NOT NULL");
+    expect(gistSql("sqlite")).toContain('"rate" text NOT NULL');
+    expect(gistSql("sqlite")).toContain('"inverse_rate" text NULL');
+    expect(gistSql("sqlite")).not.toMatch(/\breal\b/i);
     expect(gistSql("mysql")).toContain("`updated_at` datetime(3) NOT NULL");
     // MySQL has no partial indexes: no base index, transactional guard.
     expect(gistSql("mysql")).not.toContain("base_unique");

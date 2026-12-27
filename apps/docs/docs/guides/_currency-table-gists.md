@@ -111,13 +111,13 @@ CREATE TABLE `currencies` (
 #### SQLite / Cloudflare D1 — `declareExchangeRateTable`
 
 ```ts
-import { primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const exchangeRates = sqliteTable("exchange_rates", {
   from: text("from_code").notNull(),
   to: text("to_code").notNull(),
-  rate: real("rate").notNull(),
-  inverseRate: real("inverse_rate"),
+  rate: text("rate").notNull(),
+  inverseRate: text("inverse_rate"),
   effectiveDate: text("effective_date").notNull(),
   source: text("source"),
   updatedAt: text("updated_at").notNull(),
@@ -130,8 +130,8 @@ export const exchangeRates = sqliteTable("exchange_rates", {
 CREATE TABLE "exchange_rates" (
   "from_code" text NOT NULL,
   "to_code" text NOT NULL,
-  "rate" real NOT NULL,
-  "inverse_rate" real NULL,
+  "rate" text NOT NULL,
+  "inverse_rate" text NULL,
   "effective_date" text NOT NULL,
   "source" text NULL,
   "updated_at" text NOT NULL,

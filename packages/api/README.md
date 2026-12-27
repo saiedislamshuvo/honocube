@@ -466,7 +466,12 @@ is a small in-memory sink. Absent config = no middleware.
 
 Benchmark: `node scripts/benchmark.mjs --rows 10000 --concurrency 20`
 (after `npm run build`) seeds and reports p50/p95/errors for
-list/filtered/aggregate/create/batch-create. Pooling recipes:
+list/filtered/aggregate/create/batch-create. `--db
+sqlite|postgres|mysql` picks the engine: SQLite libSQL in-memory by
+default, PostgreSQL via PGlite (WASM, single connection) or
+`HONOCUBE_PG_URL`, MySQL via `HONOCUBE_MYSQL_URL` (pooled); the
+PostgreSQL/MySQL drivers are optional scratch installs, not
+dependencies. Pooling recipes:
 Postgres — one pool per process (`pg` Pool max ≈ 10–20, or PgBouncer
 transaction mode for many instances; Workers use Hyperdrive/Neon
 HTTP); MySQL — `mysql2` pool `connectionLimit` ≈ 10 per instance,

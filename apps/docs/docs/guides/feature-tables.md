@@ -372,9 +372,13 @@ routes) or a provider job (`createCurrencyRateRefreshJob`, your API
 key in your secret) — Honocube ships none. Store
 `manager.snapshot(amount, currency, { date, scope })` on the
 transaction row (`currency`, `exchangeRate`, `baseAmount`,
-`rateDate`, `rateSource`) and history never changes. Rates are exact `numeric`/`decimal(20, 10)` on
-PostgreSQL/MySQL and `real` on SQLite/D1, which has no decimal
-type; the port boundary stays `number`. One base currency is
+`rateDate`, `rateSource`) and history never changes. Rates are exact decimals everywhere:
+`numeric`/`decimal(20, 10)` on PostgreSQL/MySQL and decimal `text`
+on SQLite/D1, which has no exact decimal type (never `real` — that
+is binary-float storage); the port boundary is `DecimalString`.
+SQLite tables created from the older gist have `real` rate columns:
+recreate `exchange_rates` from the current gist (clean break, no
+migration shipped). One base currency is
 enforced by a partial unique index on PostgreSQL/SQLite —
 **check your table** if you ran older shipped SQL: clear duplicate
 `is_base` rows, then add the index from the gist. MySQL has no

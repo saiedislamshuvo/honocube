@@ -16,8 +16,8 @@ CREATE UNIQUE INDEX "currencies_base_unique" ON "currencies" ("is_base") WHERE "
 CREATE TABLE "exchange_rates" (
   "from_code" text NOT NULL,
   "to_code" text NOT NULL,
-  "rate" real NOT NULL,
-  "inverse_rate" real NULL,
+  "rate" text NOT NULL,
+  "inverse_rate" text NULL,
   "effective_date" text NOT NULL,
   "source" text NULL,
   "updated_at" text NOT NULL,

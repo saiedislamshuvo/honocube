@@ -5,7 +5,7 @@
  *
  * Rates are exact `decimal(20, 10)` (plan decision): the stored
  * value is the decimal the operator supplied, not a binary float.
- * The port boundary stays `number`; the adapter converts. MySQL has
+ * The port boundary is `DecimalString`; the adapter converts. MySQL has
  * no partial indexes, so single-base enforcement here is the
  * adapter's transactional `setBaseCurrency` (PostgreSQL/SQLite also
  * carry a partial unique index).

@@ -53,12 +53,15 @@ export function declareMetadataDefinitionTable(
  * reporting data.
  */
 export function declareMetadataTable(name: string, options?: TableNameOptions) {
-  name = resolveTableName(name, options);
+  // Required-name check first: resolveTableName treats its first
+  // argument as a default and would mask a missing name behind a
+  // generic identifier error instead of this guidance.
   if (!name) {
     throw new Error(
       'declareMetadataTable: table name is required — name it after your resource, e.g. declareMetadataTable("purchase_order_metadatas").'
     );
   }
+  name = resolveTableName(name, options);
   return pgTable(name, {
     id: text("id").primaryKey(),
     recordId: text("record_id").notNull(),

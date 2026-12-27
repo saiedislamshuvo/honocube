@@ -458,18 +458,23 @@ export function isDecimalColumn(column: ColumnShapeLike): boolean {
 }
 
 /**
- * Canonical number (e.g. an exchange rate) -> column value. Exact
- * decimal columns take the decimal text — their Drizzle mappers are
- * string-mode, and the stored value is the exact decimal the operator
- * supplied instead of a binary float; float/real columns take the
- * number. The port boundary is an exact DecimalString either way.
+ * Canonical decimal (e.g. an exchange rate) -> column value. Every
+ * string-mode column takes the exact normalized decimal text:
+ * PostgreSQL `numeric`, MySQL `decimal`, and SQLite/D1 `text`
+ * (SQLite has no exact decimal type, so the string itself is the
+ * exact storage — never `real`). Only a bring-your-own float/real
+ * column takes the number, accepting binary-float storage by the
+ * developer's choice. The port boundary is an exact DecimalString
+ * either way.
  */
 export function shapeDecimalForColumn(
   column: ColumnShapeLike,
   value: unknown
 ): unknown {
   if (value === null || value === undefined) return null;
-  return isDecimalColumn(column) ? String(value) : Number(value);
+  return column?.dataType === "string"
+    ? normalizeDecimal(value as DecimalInput)
+    : Number(value);
 }
 
 /** Column value -> exact DecimalString; SQL NULL reads as `undefined`. */
