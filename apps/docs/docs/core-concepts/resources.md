@@ -61,7 +61,7 @@ docs with `docs.authorize` instead of `docs.public`. See
 | `webhooks` | `ResourceWebhooksConfig` | Transactional outbox event dispatching with HMAC-SHA256 signatures. |
 | `tenancy` | `boolean \| ResourceTenancyConfig` | Per-resource tenancy override: `{ field }` renames the tenant column, `{ skip: true }` declares a shared/global table, `{ inheritFromParent / masterData }` shares parent-tenant master data. The tenant itself is resolved by the global `tenancy` config in `createApp` — there is no per-resource resolver. |
 | `fields` | `Record<string, FieldRule>` | Field-Level Access Control: per-field `read` / `write` rules (`boolean`, role list, permission string via `auth.can`, or predicate) plus optional `mask`. Unknown rule shapes deny and fail startup validation. |
-| `hidden` | `(keyof TSelect)[]` | Fields stripped from every response and system payload (outbox/audit/webhook); cannot be opted back in. |
+| `hidden` | `(keyof TSelect)[]` | Fields stripped from every response and system payload (outbox/audit/webhook); cannot be opted back in. Put secret columns here (`keyHash`, `tokenHash`, `passwordHash`) — startup warns when a secret-looking field is not hidden. |
 | `includeRestrictedFields` | `boolean \| string[]` | Opt FLAC-restricted fields back into system payloads (outbox/audit/webhook). Default: restricted fields are stripped/masked there too. |
 | `computed` | `Record<string, Function>` | Virtual fields computed at query time. |
 | `namingSeries` | `ResourceNamingSeriesConfig` | Auto-generated sequential business identifiers (e.g. `INV-2026-#####`), allocated from the atomic `honocube_naming_counter` table — create (and, when upgrading, seed) it first or allocation fails loudly. |

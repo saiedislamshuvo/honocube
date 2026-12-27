@@ -93,6 +93,32 @@ export function defineResourceRouter<
   // Fail fast on unrecognized field-rule shapes (H13): a typo'd rule must
   // throw here, not silently disable FLAC at request time.
   validateFieldRules(config);
+  // Startup warning: secret-looking columns not in `hidden` (and not
+  // field-rule denied) will be returned by list/detail/create/update.
+  // Clones shipped key_hash/token_hash readable this way — warn loud.
+  {
+    const hidden = new Set<string>((config.hidden as string[] | undefined) ?? []);
+    const fieldRules: Record<string, any> = (config as any).fields ?? {};
+    const columns = new Set<string>([
+      ...Object.keys((config.table as any) ?? {}),
+      ...Object.keys(fieldRules),
+    ]);
+    const secretLike = (name: string) =>
+      /(^|_)(password|secret|api_?key|private_?key)($|_)/i.test(name) ||
+      /(Hash|Secret|Password)$/.test(name) ||
+      /(^|_)(access_?token|refresh_?token|token_?hash)($|_)/i.test(name) ||
+      /^(keyHash|tokenHash|passwordHash)$/.test(name);
+    const exposed = [...columns].filter((name) =>
+      secretLike(name) && !hidden.has(name) && fieldRules[name]?.read !== false);
+    if (exposed.length > 0) {
+      const message =
+        `[HonoCube] Resource '${config.name}': secret-looking field(s) ` +
+        `${exposed.join(", ")} are not in hidden — they will be returned ` +
+        `by list/detail/create/update. Add them to hidden: [${exposed.map((f) => `"${f}"`).join(", ")}].`;
+      if (globalConfig?.logger?.warn) globalConfig.logger.warn(message);
+      else console.warn(message);
+    }
+  }
   if (config.pagination?.total !== undefined &&
       config.pagination.total !== "always" && config.pagination.total !== "never") {
     throw new Error(
