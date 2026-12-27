@@ -1,9 +1,9 @@
 /**
- * @honocube/media — media asset metadata and bulk ZIP ingest.
+ * @honocube/media — media assets: metadata, real uploads, ZIP ingest.
  *
- * Port-first: metadata behind MediaAssetStore; binary storage is the
- * kernel's AppStorage port; ZIP extraction runs on fflate.
- * (RFC 0002 §3.1, RFC 0003 Phase 3.6.)
+ * Port-first: metadata behind MediaAssetStore; binary storage behind
+ * the StorageAdapter contract (S3/R2 presigned, local disk, memory);
+ * ZIP extraction runs on fflate.
  */
 
 export { createMediaPlugin } from "./plugin.js";
@@ -27,4 +27,6 @@ export type {
   BulkMediaMatchResult,
   BulkMediaIngestOptions,
 } from "./zip-ingest.js";
-export type { Plugin, PluginContext } from "@honocube/contracts";
+export { createS3Storage, createR2Storage, createLocalStorage, createMemoryStorage } from "./storage.js";
+export type { S3StorageOptions, R2StorageOptions, LocalStorageOptions } from "./storage.js";
+export type { Plugin, PluginContext, StorageAdapter } from "@honocube/contracts";

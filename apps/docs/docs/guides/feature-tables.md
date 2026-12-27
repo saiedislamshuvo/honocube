@@ -311,8 +311,10 @@ same JSON rule; the run `timestamp` is epoch milliseconds
 
 `size` is a byte count (`bigint` on PostgreSQL/MySQL — files pass
 2 GiB); `created_at`/`updated_at` are timestamps shaped per column.
-There is no attachments table yet: `collection`/`record_id` carry
-the record link.
+`storage_key` is the tenant-prefixed object key in your storage
+adapter (S3/R2/local); `is_private` assets download through a signed
+URL, never a public one. There is no attachments table yet:
+`collection`/`record_id` carry the record link.
 
 <MediaTableGists />
 

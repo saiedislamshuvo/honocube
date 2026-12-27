@@ -55,6 +55,10 @@ export interface MediaAsset {
   size: number;
   url: string;
   path?: string;
+  /** Object key in the storage adapter (tenant-prefixed). */
+  storageKey?: string;
+  /** Private assets download through a signed URL, never a public one. */
+  isPrivate?: boolean;
   checksum?: string;
   recordId?: string | number;
   collection?: string;

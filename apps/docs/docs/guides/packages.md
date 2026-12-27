@@ -28,7 +28,7 @@ the workspace packages; expect breaking changes before release.
 | | `@honocube/metadata` | Per-resource metadata (`metadata: true`) + tenant settings/singleton: typed definitions, per-record values, company key-value settings |
 | | `@honocube/notifications` | Per-user rules + in-app inbox, email via `@honocube/email` |
 | | `@honocube/automation` | Workflow automation (rules/runs ports, real actions) |
-| | `@honocube/media` | Media metadata + bulk ZIP ingest (fflate) |
+| | `@honocube/media` | Media assets + uploads (S3/R2/local) + bulk ZIP ingest (fflate) |
 | | `@honocube/import` | CSV/TSV parser, FK-resolution executor |
 | | `@honocube/currency` | Currency catalog + dated FX rates, transaction snapshots (no shipped rates/provider) |
 | | `@honocube/domains` | Multi-tenant domain routing + honest DNS verification |

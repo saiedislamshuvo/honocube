@@ -8,6 +8,8 @@ CREATE TABLE "media_assets" (
   "size" bigint NOT NULL DEFAULT 0,
   "url" text NOT NULL,
   "path" text NULL,
+  "storage_key" text NULL,
+  "is_private" boolean NOT NULL DEFAULT false,
   "checksum" text NULL,
   "record_id" text NULL,
   "collection" text NULL,

@@ -14,6 +14,8 @@ export const mediaAssets = sqliteTable("media_assets", {
   size: integer("size").notNull().default(0),
   url: text("url").notNull(),
   path: text("path"),
+  storageKey: text("storage_key"),
+  isPrivate: integer("is_private", { mode: "boolean" }).notNull().default(false),
   checksum: text("checksum"),
   recordId: text("record_id"),
   collection: text("collection"),
@@ -34,6 +36,8 @@ CREATE TABLE "media_assets" (
   "size" integer NOT NULL DEFAULT 0,
   "url" text NOT NULL,
   "path" text NULL,
+  "storage_key" text NULL,
+  "is_private" integer NOT NULL DEFAULT false,
   "checksum" text NULL,
   "record_id" text NULL,
   "collection" text NULL,
@@ -48,7 +52,7 @@ CREATE INDEX "media_assets_record_idx" ON "media_assets" ("collection", "record_
 #### PostgreSQL — `declareMediaAssetTable`
 
 ```ts
-import { bigint, index, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { bigint, boolean, index, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 
 export const mediaAssets = pgTable("media_assets", {
   id: text("id").primaryKey(),
@@ -57,6 +61,8 @@ export const mediaAssets = pgTable("media_assets", {
   size: bigint("size", { mode: "number" }).notNull().default(0),
   url: text("url").notNull(),
   path: text("path"),
+  storageKey: text("storage_key"),
+  isPrivate: boolean("is_private").notNull().default(false),
   checksum: text("checksum"),
   recordId: text("record_id"),
   collection: text("collection"),
@@ -77,6 +83,8 @@ CREATE TABLE "media_assets" (
   "size" bigint NOT NULL DEFAULT 0,
   "url" text NOT NULL,
   "path" text NULL,
+  "storage_key" text NULL,
+  "is_private" boolean NOT NULL DEFAULT false,
   "checksum" text NULL,
   "record_id" text NULL,
   "collection" text NULL,
@@ -91,7 +99,7 @@ CREATE INDEX "media_assets_record_idx" ON "media_assets" ("collection", "record_
 #### MySQL — `declareMediaAssetTable`
 
 ```ts
-import { bigint, datetime, index, mysqlTable, text, varchar } from "drizzle-orm/mysql-core";
+import { bigint, boolean, datetime, index, mysqlTable, text, varchar } from "drizzle-orm/mysql-core";
 
 export const mediaAssets = mysqlTable("media_assets", {
   id: varchar("id", { length: 64 }).primaryKey(),
@@ -100,6 +108,8 @@ export const mediaAssets = mysqlTable("media_assets", {
   size: bigint("size", { mode: "number" }).notNull().default(0),
   url: text("url").notNull(),
   path: text("path"),
+  storageKey: text("storage_key"),
+  isPrivate: boolean("is_private").notNull().default(false),
   checksum: varchar("checksum", { length: 128 }),
   recordId: varchar("record_id", { length: 64 }),
   collection: varchar("collection", { length: 191 }),
@@ -120,6 +130,8 @@ CREATE TABLE `media_assets` (
   `size` bigint NOT NULL DEFAULT 0,
   `url` text NOT NULL,
   `path` text NULL,
+  `storage_key` text NULL,
+  `is_private` boolean NOT NULL DEFAULT false,
   `checksum` varchar(128) NULL,
   `record_id` varchar(64) NULL,
   `collection` varchar(191) NULL,

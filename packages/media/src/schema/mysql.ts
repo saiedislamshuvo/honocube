@@ -17,6 +17,7 @@ import {
   varchar,
   text,
   bigint,
+  boolean,
   datetime,
   index,
 } from "drizzle-orm/mysql-core";
@@ -30,6 +31,8 @@ export function declareMediaAssetTable(name = "media_assets") {
     size: bigint("size", { mode: "number" }).notNull().default(0),
     url: text("url").notNull(),
     path: text("path"),
+    storageKey: text("storage_key"),
+    isPrivate: boolean("is_private").notNull().default(false),
     checksum: varchar("checksum", { length: 128 }),
     recordId: varchar("record_id", { length: 64 }),
     collection: varchar("collection", { length: 191 }),
