@@ -121,8 +121,22 @@ describe("metadata table gists", () => {
   });
 
   it("values factory requires the developer's table name", () => {
-    expect(() => declareSqliteValues(undefined as any)).toThrow(/table name is required/);
-    expect(() => declareSqliteValues("")).toThrow(/purchase_order_metadatas/);
+    // Plural per-resource name, no default, optional prefix only:
+    // a missing/empty name gets the guidance error in every dialect,
+    // never a generic identifier error about "undefined".
+    for (const declare of [declareSqliteValues, declarePostgresValues, declareMysqlValues]) {
+      expect(() => declare(undefined as any)).toThrow(/table name is required/);
+      expect(() => declare("")).toThrow(/purchase_order_metadatas/);
+    }
+    // A supplied name still takes the optional prefix exactly once.
+    const prefixed = deriveTableGist(
+      "metadata",
+      "sqlite",
+      "declareMetadataTable",
+      declareSqliteValues("purchase_order_metadatas", { tablePrefix: "app_" })
+    );
+    expect(prefixed.sql).toContain('"app_purchase_order_metadatas"');
+    expect(prefixed.sql).not.toContain("app_app_");
   });
 
   it("plugin stores are explicit: missing stores fail at construction", () => {
