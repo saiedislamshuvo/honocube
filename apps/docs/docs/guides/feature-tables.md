@@ -272,14 +272,6 @@ round-trips (number `12`, string `"5"`, boolean, object); `values`
 is native `jsonb`/`json` on PostgreSQL/MySQL and JSON text on
 SQLite/D1. See the [metadata guide](./metadata.md) for the full
 cookbook, column mapping, and the custom-fields migration note.
-The `settings` table (opt-in, `declareSettingsTable`) is the tenant
-singleton: one JSON-encoded value per `(tenant_id, key)` — company
-facts like `baseCurrency` and timezone. Tenant scope exists only
-when tenancy is enabled; single mode uses the `tenant_id ''` bucket
-and no tenant argument. `createSettingsService` /
-`createSettingsPlugin` (`/settings`, `/settings/:key`) live in this
-package; other packages read settings through the contracts
-`SettingsService` interface only.
 
 <MetadataTableGists />
 
@@ -311,10 +303,8 @@ same JSON rule; the run `timestamp` is epoch milliseconds
 
 `size` is a byte count (`bigint` on PostgreSQL/MySQL — files pass
 2 GiB); `created_at`/`updated_at` are timestamps shaped per column.
-`storage_key` is the tenant-prefixed object key in your storage
-adapter (S3/R2/local); `is_private` assets download through a signed
-URL, never a public one. There is no attachments table yet:
-`collection`/`record_id` carry the record link.
+There is no attachments table yet: `collection`/`record_id` carry
+the record link.
 
 <MediaTableGists />
 
@@ -346,17 +336,8 @@ after `hydrate()`.
 ### Currency (`@honocube/currency`)
 
 `manager`, or both `store` and `rateStore`, is required (plus the
-`scope: "global"` acknowledgement — currencies and rates are
-platform-global; a company's base currency is its own tenant
-setting, see below). Rates are **dated** (`effective_date`,
-`YYYY-MM-DD`, part of the primary key): lookup for a date uses the
-latest rate on or before it, so today's rate never rewrites a past
-transaction. Rates come from a platform admin (`setRate` / the
-routes) or a provider job (`createCurrencyRateRefreshJob`, your API
-key in your secret) — Honocube ships none. Store
-`manager.snapshot(amount, currency, { date, scope })` on the
-transaction row (`currency`, `exchangeRate`, `baseAmount`,
-`rateDate`, `rateSource`) and history never changes. Rates are exact `numeric`/`decimal(20, 10)` on
+`scope: "global"` acknowledgement — currencies/rates/base are
+platform-global). Rates are exact `numeric`/`decimal(20, 10)` on
 PostgreSQL/MySQL and `real` on SQLite/D1, which has no decimal
 type; the port boundary stays `number`. One base currency is
 enforced by a partial unique index on PostgreSQL/SQLite —

@@ -506,7 +506,6 @@ export {
   getCurrencyDefinition,
   formatMoney,
   convertCurrency,
-  snapshotMoney,
 } from "@honocube/contracts";
 
 export type {
@@ -515,8 +514,6 @@ export type {
   MoneyValue,
   CurrencyFormatOptions,
   ConversionResult,
-  MoneySnapshot,
-  RateLookupOptions,
   CurrencyManagerConfig,
 } from "@honocube/contracts";
 

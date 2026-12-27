@@ -25,12 +25,12 @@ the workspace packages; expect breaking changes before release.
 | | `@honocube/app` | Generic workspace shell + collection views. Depends only on core/ui — no plugin, chart, or domain-pack hard dependency; not a turnkey app. |
 | **Plugin packages** | `@honocube/audit` | Activity log (`AuditLogStore`) |
 | | `@honocube/webhooks` | Outbox + delivery pipeline + endpoint registry |
-| | `@honocube/metadata` | Per-resource metadata (`metadata: true`) + tenant settings/singleton: typed definitions, per-record values, company key-value settings |
+| | `@honocube/metadata` | Per-resource metadata (`metadata: true`): typed definitions + per-record values in `<resource>_metadatas` tables |
 | | `@honocube/notifications` | Per-user rules + in-app inbox, email via `@honocube/email` |
 | | `@honocube/automation` | Workflow automation (rules/runs ports, real actions) |
-| | `@honocube/media` | Media assets + uploads (S3/R2/local) + bulk ZIP ingest (fflate) |
+| | `@honocube/media` | Media metadata + bulk ZIP ingest (fflate) |
 | | `@honocube/import` | CSV/TSV parser, FK-resolution executor |
-| | `@honocube/currency` | Currency catalog + dated FX rates, transaction snapshots (no shipped rates/provider) |
+| | `@honocube/currency` | Currency catalog + FX (no shipped rates) |
 | | `@honocube/domains` | Multi-tenant domain routing + honest DNS verification |
 | | `@honocube/email` | Email template engine + `EmailPort` sending |
 | | `@honocube/jobs` | Background jobs — `defineJob`/`enqueue` over a pluggable `QueueAdapter` (Cloudflare Queues + in-memory); no routes, no UI, no tables |
