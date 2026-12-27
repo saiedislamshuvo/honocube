@@ -4,11 +4,10 @@ title: Deploy on Cloudflare Workers + D1
 
 # Deploy on Cloudflare Workers + D1
 
-The runnable starter for this guide is
-[`examples/api-workers`](https://github.com/saiedislamshuvo/honocube/tree/main/examples/api-workers)
-in the repo: a `posts` resource on D1 behind an API-key gate, with
-guarded docs, write-guard atomicity and the shipped idempotency
-store. This page explains the deployment decisions in it. New to
+This guide wires a `posts` resource on D1 behind an API-key gate,
+with guarded docs, write-guard atomicity and the shipped
+idempotency store, in your own app. Templates/starters live
+outside this repository; Honocube stays the builder. New to
 Honocube? Start with [Installation](../getting-started/installation.md).
 
 :::warning Unreleased main
@@ -25,7 +24,7 @@ the workspace packages; expect breaking changes before release.
 ```bash
 npm install @honocube/api hono drizzle-orm zod
 npm install -D wrangler @cloudflare/workers-types
-npx wrangler d1 create honocube-example
+npx wrangler d1 create my-app
 ```
 
 Put the printed `database_id` into `wrangler.jsonc` (binding name
@@ -40,8 +39,8 @@ For local development, put `API_KEY=...` in `.dev.vars` (gitignored).
 
 ## 2. Migrations: you own the schema
 
-Honocube imposes no tables. The example's
-`migrations/0001_init.sql` creates three:
+Honocube imposes no tables. Your first migration
+(`migrations/0001_init.sql`) creates three:
 
 - `posts` — your resource table.
 - `honocube_write_guard` — opt-in table required by
@@ -52,8 +51,8 @@ Honocube imposes no tables. The example's
 Apply them locally and remotely:
 
 ```bash
-npx wrangler d1 migrations apply honocube-example --local
-npx wrangler d1 migrations apply honocube-example --remote
+npx wrangler d1 migrations apply my-app --local
+npx wrangler d1 migrations apply my-app --remote
 ```
 
 Add your own tables the same way (drizzle-kit can generate the SQL
@@ -113,7 +112,7 @@ two isolates cannot both execute one `Idempotency-Key`. The
 executor may be a Honocube adapter, a Drizzle SQLite db, a
 D1-shaped binding (`prepare(sql).bind(...params).all()`), or a
 getter returning one — the getter form defers binding access to
-first use, which is what the example uses. Semantics: one atomic
+first use. Semantics: one atomic
 upsert claim (reclaiming only expired rows), owner-only complete
 caching 2xx only, owner-only release; replay re-authorizes first.
 The store never creates its table and has no in-memory fallback —
@@ -147,15 +146,15 @@ Two things D1 still cannot do, refused loudly rather than faked:
   `afterTransition`/outbox consumers and accept non-atomicity, or
   use libSQL/PostgreSQL/MySQL for posting resources.
 
-## 7. Auth: API key in the example, your auth in production
+## 7. Auth: API key first, your auth in production
 
-The example gates everything (resources and docs) with an
+Gate everything (resources and docs) with an
 `x-api-key` middleware plus resource `authorize` and
 `docs.authorize` — no `public: true`. Missing/wrong key: 401. No
 `API_KEY` secret configured: 500, fail-closed. `GET /health` is
 the one unauthenticated route, for platform probes.
 
-That shared secret is starter-grade. For per-user identity,
+That shared secret is only a first gate. For per-user identity,
 resolve your session/JWT in `getContext` / `AppConfig.auth`
 (`resolve`/`getRole`/`can`) and tighten `authorize` per
 resource/action — see [Auth](../core-concepts/auth.md) and
@@ -181,7 +180,7 @@ Honocube ships no backup feature; use D1's native tooling (see
 [Backup & Recovery](./backup-ops.md)):
 
 ```bash
-npx wrangler d1 export honocube-example --remote --output ./backups/d1-$(date +%F).sql
+npx wrangler d1 export my-app --remote --output ./backups/d1-$(date +%F).sql
 ```
 
 Schedule the export (Cron Trigger / CI) and push the dump to R2 or

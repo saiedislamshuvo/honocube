@@ -7,9 +7,7 @@
     "lint": "turbo run lint",
     "test": "turbo run test",
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
-    "check-types": "turbo run check-types",
-    "dev:workers": "yarn workspace @honocube/example-api-workers dev:workers",
-    "dev:node": "yarn workspace @honocube/example-api-node dev:node"
+    "check-types": "turbo run check-types"
   },
   "devDependencies": {
     "drizzle-orm": "^0.45.2",
@@ -25,7 +23,6 @@
   "packageManager": "yarn@1.22.22",
   "workspaces": [
     "apps/*",
-    "packages/*",
-    "examples/*"
+    "packages/*"
   ]
 }

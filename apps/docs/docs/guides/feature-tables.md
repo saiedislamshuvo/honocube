@@ -232,8 +232,8 @@ Rules of the mapping, same for every adapter on this page:
 - Tenant scoping is unchanged: the mapped tenant column is what
   every read/write is scoped by, so a BYO table keeps the same
   fail-closed isolation as the gist table.
-- A runnable end-to-end wiring (factory table + gist migration +
-  typed store + plugin) lives in `examples/api-node`.
+- Wire it end to end in your own app: factory table + gist
+  migration + typed store + plugin.
 
 ### Audit (`@honocube/audit`)
 

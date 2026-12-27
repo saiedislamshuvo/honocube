@@ -16,10 +16,6 @@ This monorepo is managed by [Turborepo](https://turbo.build/) and [Yarn Workspac
 
 - **`apps/docs`**: The comprehensive documentation site built with [Docusaurus](https://docusaurus.io/).
 
-### Examples
-
-- **[`examples/`](./examples)**: deployable API-only starters — [`api-workers`](./examples/api-workers) (Cloudflare Workers + D1) and [`api-node`](./examples/api-node) (Node/VPS with systemd + Caddy), API-key auth, guarded docs, migrations, tests.
-
 ### Packages
 
 - **`packages/contracts`**: `@honocube/contracts` — dependency-free shared types, ports and pure helpers.
@@ -30,7 +26,6 @@ This monorepo is managed by [Turborepo](https://turbo.build/) and [Yarn Workspac
 - **`packages/core`**: `@honocube/core` — headless data layer, state machines, and theme contracts for the admin; contracts are shared, server API runtime is not imported.
 - **`packages/app`**: `@honocube/app` — generic workspace shell + collection views on core + ui only; depends on no plugin. Plugin screens are opt-in via each plugin package's `./ui` subpath (e.g. `@honocube/audit/ui`); charts/scanner widgets are the opt-in `@honocube/ui/extras` subpath.
 - **`packages/ui`**: `@honocube/ui` — shadcn/ui presentation primitives; the opt-in `./extras` subpath adds charts/barcode/QR. ERP/domain widgets belong in the application, not the framework.
-- **`packages/cli`**: `@honocube/cli` — `honocube generate <plugin>` emits a plugin package's checked-in schema DDL into your migrations.
 - **Plugin packages**: `audit`, `webhooks`, `automation`, `notifications`, `email`, `media`, `metadata`, `currency`, `domains`, `import`, `jobs` — opt-in, port-first; each has its own README. Access is fail-closed and tenant-scoped by default (currency is explicitly platform-global; `jobs` mounts no routes/UI and owns no tables — jobs are registered in code, the same for all tenants, over a pluggable `QueueAdapter`).
 - **`packages/eslint-config`**: Shared ESLint configurations.
 - **`packages/typescript-config`**: Shared TypeScript configurations.

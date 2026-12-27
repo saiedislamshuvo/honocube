@@ -4,14 +4,11 @@ title: Frontend Getting Started
 
 # Frontend Getting Started
 
-The runnable reference for this guide is
-[`examples/frontend`](https://github.com/saiedislamshuvo/honocube/tree/main/examples/frontend):
-a minimal Vite + React wiring of `@honocube/core` (headless data
-layer) and `@honocube/app` (reference workspace UI) against the
-example backend's `posts` resource. It is **reference wiring to
-copy into your own app, not a turnkey product** — routing, auth,
-branding, and Tailwind are yours, and templates/turnkey packaging
-come later.
+This guide wires `@honocube/core` (headless data layer) and
+`@honocube/app` (reference workspace UI) in your own Vite + React
+app against a `posts` resource. It is **wiring guidance, not a
+turnkey product** — routing, auth, branding, and Tailwind are
+yours, and templates live outside this repository.
 
 :::warning Unreleased main
 These docs describe the current `main` branch, which is **not yet
@@ -341,30 +338,18 @@ opt-in methods are always hidden regardless of presentation.
 Presentation never grants access — the server authorizes every
 request exactly as before.
 
-## Run the reference
+## Run it in your app
 
-```bash
-yarn install
-yarn turbo run build --filter=@honocube/example-frontend
-
-# Terminal 1 — example API
-API_KEY=dev-key yarn workspace @honocube/example-api-node dev:node
-
-# Terminal 2 — frontend (Vite proxy injects x-api-key server-side;
-# the shared key never reaches the browser bundle)
-API_KEY=dev-key yarn workspace @honocube/example-frontend dev
-```
-
-The monorepo example has no Tailwind dependency (it would churn
-the workspace lockfile for every consumer), so it renders
-functional but unstyled until you add Tailwind in your copy as
-above. Before serving a frontend separately, replace the example
-backend's starter-grade shared API key with per-user session/JWT
-auth — a shared secret must never ship in a browser bundle.
+Install the packages in your own Vite + React app, mount the
+collection config above, and point it at your Honocube API.
+Add Tailwind in your app as above — without it the views render
+functional but unstyled. Before serving a frontend separately,
+use per-user session/JWT auth — a shared secret must never ship
+in a browser bundle.
 
 ## What is deliberately not here
 
 No turnkey app, no brand code, no jobs screen, and no chart/gantt
 views in the core UI (charts are a plugin concern). The packages
 are buildable and tested; publish happens only when the surface
-is stable, and templates come after that.
+is stable, and templates live in a separate repository.
