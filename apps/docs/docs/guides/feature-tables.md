@@ -277,9 +277,14 @@ cookbook, column mapping, and the custom-fields migration note.
 
 ### Notifications (`@honocube/notifications`)
 
-Both stores (`store`, `ruleStore`) are required, on the plugin and
-the engine. JSON fields (`data`, `conditions`, `template`,
-`channels`) are native `jsonb`/`json` values on PostgreSQL/MySQL
+Both stores (`store`, `ruleStore`) and a `resolveRecipients`
+function are required, on the plugin and the engine. Notifications
+are per-user: `recipient_id` is required and inbox routes only
+touch the signed-in user's rows; rules carry an `audience`
+(one user / a role / everyone) resolved through your user table.
+Channels are `in_app` and `email` only. JSON fields (`data`,
+`conditions`, `audience`, `template`, `channels`) are native
+`jsonb`/`json` values on PostgreSQL/MySQL
 and JSON text on SQLite/D1; `created_at` is epoch milliseconds
 (`bigint` on PostgreSQL/MySQL — a 32-bit integer would overflow).
 

@@ -281,6 +281,32 @@ export function resolvePluginTenantId(
   return undefined;
 }
 
+/**
+ * Resolves the caller's user id from request context only — the
+ * per-user counterpart of {@link resolvePluginTenantId}, for plugin
+ * surfaces owned by one user (the notification inbox). Checks, in
+ * order: `c.get("userId")`, `appContext.userId`, `appContext.user.id`,
+ * `appContext.actor.id`, `appContext.actorId`. Query/body are never
+ * consulted, so a caller cannot name another user's inbox.
+ */
+export function resolvePluginUserId(
+  c: PluginRequestContext<any> | any
+): string | undefined {
+  const appContext = (c?.get?.("appContext") ?? {}) as Record<string, any>;
+  const candidates: unknown[] = [
+    c?.get?.("userId"),
+    appContext.userId,
+    appContext.user?.id,
+    appContext.actor?.id,
+    appContext.actorId,
+  ];
+  for (const candidate of candidates) {
+    const resolved = tenantCandidate(candidate);
+    if (resolved !== undefined) return resolved;
+  }
+  return undefined;
+}
+
 export type RequireTenantResult =
   | { ok: true; scope: PluginTenantScope; tenantId: string }
   | { ok: false; response: Response };

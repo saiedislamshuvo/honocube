@@ -58,4 +58,33 @@ describe("asynchronous automation persistence ports (issue #347)", () => {
     const [execution] = await memory.processEvent({ resource: "tickets", type: "create", data: { id: 1 } } as any);
     expect(execution?.actionDetails[0]?.result?.sent).toBe(false);
   });
+
+  it("send_notification goes through the notification engine with an audience", async () => {
+    const calls: any[] = [];
+    const notificationEngine = {
+      notify: async (input: any) => {
+        calls.push(input);
+        return [{ recipient: { id: "user-1" } }, { recipient: { id: "user-2" } }];
+      },
+    };
+    const engine = createAutomationEngine({
+      ruleStore: createMemoryAutomationRuleStore(),
+      runStore: createMemoryAutomationRunStore(),
+      notificationEngine: notificationEngine as any,
+      initialRules: [
+        { ...rule, tenantId: "tenant-a", actions: [{ type: "send_notification", target: "admin" }] },
+      ],
+    });
+    const [execution] = await engine.processEvent({
+      resource: "tickets",
+      type: "create",
+      data: { id: 3 },
+      tenantId: "tenant-a",
+    } as any);
+    expect(execution?.actionDetails[0]?.result?.sent).toBe(true);
+    expect(execution?.actionDetails[0]?.result?.recipients).toBe(2);
+    // Action target is the role audience; tenant is propagated.
+    expect(calls[0].audience).toEqual({ type: "role", role: "admin" });
+    expect(calls[0].tenantId).toBe("tenant-a");
+  });
 });

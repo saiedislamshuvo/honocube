@@ -3,6 +3,7 @@
 -- Copy into your migration; Honocube never creates these tables.
 CREATE TABLE `notifications` (
   `id` varchar(64) PRIMARY KEY,
+  `recipient_id` varchar(191) NOT NULL,
   `rule_id` varchar(64) NULL,
   `title` text NOT NULL,
   `body` mediumtext NOT NULL,
@@ -14,7 +15,7 @@ CREATE TABLE `notifications` (
   `created_at` bigint NOT NULL,
   `tenant_id` varchar(64) NULL
 );
-CREATE INDEX `notifications_tenant_read_created_idx` ON `notifications` (`tenant_id`, `read`, `created_at`);
+CREATE INDEX `notifications_tenant_recipient_read_created_idx` ON `notifications` (`tenant_id`, `recipient_id`, `read`, `created_at`);
 CREATE TABLE `notification_rules` (
   `id` varchar(64) PRIMARY KEY,
   `name` varchar(191) NOT NULL,
@@ -23,6 +24,7 @@ CREATE TABLE `notification_rules` (
   `resource` varchar(191) NOT NULL,
   `event` varchar(64) NULL,
   `conditions` json NULL,
+  `audience` json NOT NULL,
   `match_all` boolean NULL,
   `template` json NOT NULL,
   `channels` json NOT NULL,

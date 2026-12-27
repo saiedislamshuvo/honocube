@@ -15,7 +15,7 @@ import {
   assertStoreChoice,
 } from "@honocube/contracts";
 import { renderEmailTemplate } from "./templates.js";
-import { enqueueEmailSend } from "./jobs.js";
+import { deliverRenderedEmail } from "./jobs.js";
 import type { EmailTemplateStore } from "./store.js";
 
 export interface EmailPluginOptions {
@@ -173,52 +173,50 @@ export function createEmailPlugin(options: EmailPluginOptions): Plugin {
         }
         const body = await c.req.json().catch(() => ({}));
         const rendered = renderEmailTemplate(item, body.data || {}, { layout: body.layout || options.defaultLayout } as any);
-        if (options.jobs) {
-          // Jobs mode: enqueue the rendered snapshot; the handler
-          // sends in the consumer process. Enqueue failure = nothing
-          // queued, so answer 502 and let the caller retry — never
-          // silently fall back to an inline send the operator opted
-          // out of.
-          try {
-            const result = await enqueueEmailSend(
-              options.jobs,
-              {
-                to: body.to,
-                subject: rendered.subject,
-                html: rendered.html,
-                text: rendered.text,
-                templateId: item.id,
-              },
-              {
-                tenantId: tenant.tenantId,
-                idempotencyKey:
-                  typeof body.idempotencyKey === "string" && body.idempotencyKey.trim() !== ""
-                    ? body.idempotencyKey
-                    : undefined,
-                maxAttempts: options.maxAttempts,
-                retryBackoffMs: options.retryBackoffMs,
-              }
-            );
-            return c.json({
-              success: true,
-              queued: true,
-              jobId: result.id,
-              ...(result.deduplicated ? { deduplicated: true } : {}),
-            });
-          } catch (error: any) {
+        try {
+          const result = await deliverRenderedEmail(
+            {
+              sender: options.sender,
+              jobs: options.jobs,
+              maxAttempts: options.maxAttempts,
+              retryBackoffMs: options.retryBackoffMs,
+            },
+            {
+              to: body.to,
+              subject: rendered.subject,
+              html: rendered.html,
+              text: rendered.text,
+              templateId: item.id,
+            },
+            {
+              tenantId: tenant.tenantId,
+              idempotencyKey:
+                typeof body.idempotencyKey === "string" && body.idempotencyKey.trim() !== ""
+                  ? body.idempotencyKey
+                  : undefined,
+            }
+          );
+          return c.json(
+            result.queued
+              ? {
+                  success: true,
+                  queued: true,
+                  jobId: result.jobId,
+                  ...(result.deduplicated ? { deduplicated: true } : {}),
+                }
+              : { success: true }
+          );
+        } catch (error: any) {
+          // Jobs mode: enqueue failure = nothing queued, 502 so the
+          // caller can retry — never a silent inline fallback.
+          if (options.jobs) {
             return c.json(
               { error: `Failed to enqueue email send: ${error?.message ?? String(error)}` },
               502
             );
           }
+          throw error;
         }
-        await options.sender!.send({
-          to: body.to,
-          subject: rendered.subject,
-          html: rendered.html,
-          text: rendered.text,
-        });
-        return c.json({ success: true });
       });
 
       api.delete("/email-templates/:id", async (c: any) => {

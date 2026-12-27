@@ -14,6 +14,11 @@ export type {
   NotificationRule,
   InAppNotification,
   DispatchedNotification,
+  NotificationAudience,
+  NotificationRecipient,
+  NotificationRecipientContext,
+  NotificationRecipientResolver,
+  NotificationEmailHandler,
 } from "@honocube/contracts";
 
 export {
@@ -23,4 +28,6 @@ export {
   evaluateRule,
   renderNotification,
   formatRelativeTime,
+  validateNotificationRule,
+  NOTIFICATION_CHANNEL_TYPES,
 } from "@honocube/contracts";

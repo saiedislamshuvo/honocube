@@ -10,6 +10,8 @@ import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
 export function declareNotificationTable(name = "notifications") {
   return sqliteTable(name, {
     id: text("id").primaryKey(),
+    // Inbox owner — required; notifications are per-user.
+    recipientId: text("recipient_id").notNull(),
     ruleId: text("rule_id"),
     title: text("title").notNull(),
     body: text("body").notNull(),
@@ -22,7 +24,7 @@ export function declareNotificationTable(name = "notifications") {
     tenantId: text("tenant_id"),
   }, (table) => [
     // Inbox list / unread count / mark-all-read (perf B).
-    index(`${name}_tenant_read_created_idx`).on(table.tenantId, table.read, table.createdAt),
+    index(`${name}_tenant_recipient_read_created_idx`).on(table.tenantId, table.recipientId, table.read, table.createdAt),
   ]);
 }
 
@@ -35,6 +37,7 @@ export function declareNotificationRuleTable(name = "notification_rules") {
     resource: text("resource").notNull(),
     event: text("event"),
     conditions: text("conditions"), // JSON
+    audience: text("audience").notNull(), // JSON: user | role | all
     matchAll: integer("match_all", { mode: "boolean" }),
     template: text("template").notNull(), // JSON
     channels: text("channels").notNull(), // JSON

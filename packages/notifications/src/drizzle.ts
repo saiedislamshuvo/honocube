@@ -10,7 +10,7 @@
  * Honocube never creates the tables.
  *
  * Values are shaped by the actual declared column: JSON fields
- * (`data`, `conditions`, `template`, `channels`) are native values in
+ * (`data`, `conditions`, `audience`, `template`, `channels`) are native values in
  * `jsonb`/`json` columns and JSON text in text columns; booleans are
  * booleans except plain-integer columns; `createdAt` is epoch
  * milliseconds (`bigint` mode-number on PostgreSQL/MySQL — a 32-bit
@@ -44,11 +44,11 @@ import type { NotificationRuleStore } from "./rule-store.js";
 
 /** Canonical notification fields the adapter maps onto your table. */
 export type NotificationField =
-  | "id" | "ruleId" | "title" | "body" | "severity" | "resource"
+  | "id" | "recipientId" | "ruleId" | "title" | "body" | "severity" | "resource"
   | "recordId" | "data" | "read" | "createdAt" | "tenantId";
 
 export const NOTIFICATION_FIELDS: readonly NotificationField[] = [
-  "id", "ruleId", "title", "body", "severity", "resource",
+  "id", "recipientId", "ruleId", "title", "body", "severity", "resource",
   "recordId", "data", "read", "createdAt", "tenantId",
 ];
 
@@ -58,11 +58,11 @@ export type DrizzleNotificationStoreOptions<TDb = any, TTable = any> =
 /** Canonical notification-rule fields the adapter maps onto your table. */
 export type NotificationRuleField =
   | "id" | "name" | "description" | "enabled" | "resource" | "event"
-  | "conditions" | "matchAll" | "template" | "channels" | "tenantId";
+  | "conditions" | "matchAll" | "audience" | "template" | "channels" | "tenantId";
 
 export const NOTIFICATION_RULE_FIELDS: readonly NotificationRuleField[] = [
   "id", "name", "description", "enabled", "resource", "event",
-  "conditions", "matchAll", "template", "channels", "tenantId",
+  "conditions", "matchAll", "audience", "template", "channels", "tenantId",
 ];
 
 export type DrizzleNotificationRuleStoreOptions<TDb = any, TTable = any> =
@@ -87,10 +87,19 @@ export function createDrizzleNotificationStore<TDb = any, TTable = any>(
   const col = (field: NotificationField) => mapper.column(field) as any;
   const tenantCond = (scope: PluginTenantScope) =>
     tenantScopeCondition(scope, col("tenantId"), { eq, or, isNull });
+  // Own-inbox predicate: every inbox query carries it in SQL, with the
+  // JS recipient check below as backstop.
+  const recipientCond = (recipientId: string) => {
+    if (typeof recipientId !== "string" || recipientId.trim() === "") {
+      throw new Error("notification recipientId is required — notifications are per-user");
+    }
+    return eq(col("recipientId"), recipientId);
+  };
 
   const toValues = (n: InAppNotification) =>
     mapper.toDbValues({
       id: n.id,
+      recipientId: n.recipientId,
       ruleId: n.ruleId ?? null,
       title: n.title,
       body: n.body,
@@ -106,6 +115,7 @@ export function createDrizzleNotificationStore<TDb = any, TTable = any>(
     const r = mapper.fromDbRow(row);
     return {
       id: r.id as string,
+      recipientId: r.recipientId as string,
       ruleId: (r.ruleId as string | null) ?? undefined,
       title: r.title as string,
       body: r.body as string,
@@ -124,17 +134,23 @@ export function createDrizzleNotificationStore<TDb = any, TTable = any>(
   };
   const store: NotificationStore = {
     async add(n) {
+      recipientCond(n.recipientId);
       const existing = await getRaw(n.id);
-      if (existing && existing.tenantId !== n.tenantId) throw new PluginTenantConflictError();
+      if (
+        existing &&
+        (existing.tenantId !== n.tenantId || existing.recipientId !== n.recipientId)
+      ) {
+        throw new PluginTenantConflictError();
+      }
       if (existing) await db.update(table).set(toValues(n)).where(eq(col("id"), n.id));
       else await db.insert(table).values(toValues(n));
       return n;
     },
-    async list(scope, filter = {}) {
+    async list(scope, recipientId, filter = {}) {
       // read + limit in SQL (perf B): a limit=50 inbox page no longer
       // transfers the tenant's whole notification history. JS filters
       // below stay as the tenant/read backstop.
-      const conds: any[] = [tenantCond(scope)];
+      const conds: any[] = [tenantCond(scope), recipientCond(recipientId)];
       if (filter.read !== undefined)
         conds.push(eq(col("read"), shapeBooleanForColumn(col("read"), filter.read)));
       let query = db.select().from(table).$dynamic();
@@ -143,15 +159,16 @@ export function createDrizzleNotificationStore<TDb = any, TTable = any>(
       query = query.orderBy(desc(col("createdAt")));
       if (filter.limit && filter.limit > 0) query = query.limit(filter.limit);
       let rows = (await query).map(fromRow).filter(
-        (n: InAppNotification) => tenantScopeMatches(scope, n.tenantId)
+        (n: InAppNotification) =>
+          n.recipientId === recipientId && tenantScopeMatches(scope, n.tenantId)
       );
       if (filter.read !== undefined) rows = rows.filter((n: InAppNotification) => n.read === filter.read);
       return filter.limit && filter.limit > 0 ? rows.slice(0, filter.limit) : rows;
     },
-    async count(scope, filter = {}) {
+    async count(scope, recipientId, filter = {}) {
       // count(*) in SQL (perf B) — the unread badge must not transfer
       // every unread row just to measure its length.
-      const conds: any[] = [tenantCond(scope)];
+      const conds: any[] = [tenantCond(scope), recipientCond(recipientId)];
       if (filter.read !== undefined)
         conds.push(eq(col("read"), shapeBooleanForColumn(col("read"), filter.read)));
       let query = db.select({ value: sql`count(*)` }).from(table).$dynamic();
@@ -160,31 +177,34 @@ export function createDrizzleNotificationStore<TDb = any, TTable = any>(
       const [row] = await query;
       return Number(row?.value ?? 0);
     },
-    async get(id, scope) {
+    async get(id, scope, recipientId) {
       const [row] = await db
         .select()
         .from(table)
-        .where(andAll([eq(col("id"), id), tenantCond(scope)]))
+        .where(andAll([eq(col("id"), id), tenantCond(scope), recipientCond(recipientId)]))
         .limit(1);
       const item = row ? fromRow(row) : undefined;
-      return item && tenantScopeMatches(scope, item.tenantId) ? item : undefined;
+      return item && item.recipientId === recipientId && tenantScopeMatches(scope, item.tenantId)
+        ? item
+        : undefined;
     },
-    async markAsRead(id, scope) {
-      const existing = await store.get(id, scope);
+    async markAsRead(id, scope, recipientId) {
+      const existing = await store.get(id, scope, recipientId);
       if (!existing) return false;
       await db
         .update(table)
         .set(mapper.toDbValues({ read: shapeBooleanForColumn(col("read"), true) }))
-        .where(andAll([eq(col("id"), id), tenantCond(scope)]));
+        .where(andAll([eq(col("id"), id), tenantCond(scope), recipientCond(recipientId)]));
       return true;
     },
-    async markAllAsRead(scope) {
+    async markAllAsRead(scope, recipientId) {
       // One UPDATE (perf B), not list + per-row get/update. The tenant
       // predicate is in the WHERE, so only the caller's unread rows
       // change; the count comes from RETURNING where the dialect has
       // it (SQLite/Postgres) or the driver result packet (MySQL).
       const cond = andAll([
         tenantCond(scope),
+        recipientCond(recipientId),
         eq(col("read"), shapeBooleanForColumn(col("read"), false)),
       ]);
       let query = db
@@ -212,16 +232,17 @@ export function createDrizzleNotificationStore<TDb = any, TTable = any>(
       );
       return Number.isFinite(changed) ? changed : 0;
     },
-    async delete(id, scope) {
-      const existing = await store.get(id, scope);
+    async delete(id, scope, recipientId) {
+      const existing = await store.get(id, scope, recipientId);
       if (!existing) return false;
-      await db.delete(table).where(andAll([eq(col("id"), id), tenantCond(scope)]));
+      await db
+        .delete(table)
+        .where(andAll([eq(col("id"), id), tenantCond(scope), recipientCond(recipientId)]));
       return true;
     },
-    async clear(scope) {
-      const cond = tenantCond(scope);
+    async clear(scope, recipientId) {
+      const cond = andAll([tenantCond(scope), recipientCond(recipientId)]);
       if (cond) await db.delete(table).where(cond);
-      else if (scope.mode === "system") await db.delete(table);
     },
   };
   return store;
@@ -252,6 +273,7 @@ export function createDrizzleNotificationRuleStore<TDb = any, TTable = any>(
       event: r.event ?? null,
       conditions: shapeJsonForColumn(col("conditions"), r.conditions ?? null),
       matchAll: shapeBooleanForColumn(col("matchAll"), r.matchAll ?? null),
+      audience: shapeJsonForColumn(col("audience"), r.audience),
       template: shapeJsonForColumn(col("template"), r.template),
       channels: shapeJsonForColumn(col("channels"), r.channels),
       tenantId: r.tenantId ?? null,
@@ -267,6 +289,7 @@ export function createDrizzleNotificationRuleStore<TDb = any, TTable = any>(
       event: (r.event as string | null) ?? undefined,
       conditions: parseJsonColumn(r.conditions),
       matchAll: parseBooleanColumn(r.matchAll),
+      audience: parseJsonColumn(r.audience),
       template: parseJsonColumn(r.template),
       channels: parseJsonColumn(r.channels),
       tenantId: (r.tenantId as string | null) ?? undefined,

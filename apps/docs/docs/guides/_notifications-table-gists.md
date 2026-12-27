@@ -9,6 +9,7 @@ import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const notifications = sqliteTable("notifications", {
   id: text("id").primaryKey(),
+  recipientId: text("recipient_id").notNull(),
   ruleId: text("rule_id"),
   title: text("title").notNull(),
   body: text("body").notNull(),
@@ -20,13 +21,14 @@ export const notifications = sqliteTable("notifications", {
   createdAt: integer("created_at").notNull(),
   tenantId: text("tenant_id"),
 }, (t) => [
-  index("notifications_tenant_read_created_idx").on(t.tenantId, t.read, t.createdAt),
+  index("notifications_tenant_recipient_read_created_idx").on(t.tenantId, t.recipientId, t.read, t.createdAt),
 ]);
 ```
 
 ```sql
 CREATE TABLE "notifications" (
   "id" text PRIMARY KEY,
+  "recipient_id" text NOT NULL,
   "rule_id" text NULL,
   "title" text NOT NULL,
   "body" text NOT NULL,
@@ -38,7 +40,7 @@ CREATE TABLE "notifications" (
   "created_at" integer NOT NULL,
   "tenant_id" text NULL
 );
-CREATE INDEX "notifications_tenant_read_created_idx" ON "notifications" ("tenant_id", "read", "created_at");
+CREATE INDEX "notifications_tenant_recipient_read_created_idx" ON "notifications" ("tenant_id", "recipient_id", "read", "created_at");
 ```
 
 #### PostgreSQL — `declareNotificationTable`
@@ -48,6 +50,7 @@ import { bigint, boolean, index, jsonb, pgTable, text } from "drizzle-orm/pg-cor
 
 export const notifications = pgTable("notifications", {
   id: text("id").primaryKey(),
+  recipientId: text("recipient_id").notNull(),
   ruleId: text("rule_id"),
   title: text("title").notNull(),
   body: text("body").notNull(),
@@ -59,13 +62,14 @@ export const notifications = pgTable("notifications", {
   createdAt: bigint("created_at", { mode: "number" }).notNull(),
   tenantId: text("tenant_id"),
 }, (t) => [
-  index("notifications_tenant_read_created_idx").on(t.tenantId, t.read, t.createdAt),
+  index("notifications_tenant_recipient_read_created_idx").on(t.tenantId, t.recipientId, t.read, t.createdAt),
 ]);
 ```
 
 ```sql
 CREATE TABLE "notifications" (
   "id" text PRIMARY KEY,
+  "recipient_id" text NOT NULL,
   "rule_id" text NULL,
   "title" text NOT NULL,
   "body" text NOT NULL,
@@ -77,7 +81,7 @@ CREATE TABLE "notifications" (
   "created_at" bigint NOT NULL,
   "tenant_id" text NULL
 );
-CREATE INDEX "notifications_tenant_read_created_idx" ON "notifications" ("tenant_id", "read", "created_at");
+CREATE INDEX "notifications_tenant_recipient_read_created_idx" ON "notifications" ("tenant_id", "recipient_id", "read", "created_at");
 ```
 
 #### MySQL — `declareNotificationTable`
@@ -87,6 +91,7 @@ import { bigint, boolean, index, json, mediumtext, mysqlTable, text, varchar } f
 
 export const notifications = mysqlTable("notifications", {
   id: varchar("id", { length: 64 }).primaryKey(),
+  recipientId: varchar("recipient_id", { length: 191 }).notNull(),
   ruleId: varchar("rule_id", { length: 64 }),
   title: text("title").notNull(),
   body: mediumtext("body").notNull(),
@@ -98,13 +103,14 @@ export const notifications = mysqlTable("notifications", {
   createdAt: bigint("created_at", { mode: "number" }).notNull(),
   tenantId: varchar("tenant_id", { length: 64 }),
 }, (t) => [
-  index("notifications_tenant_read_created_idx").on(t.tenantId, t.read, t.createdAt),
+  index("notifications_tenant_recipient_read_created_idx").on(t.tenantId, t.recipientId, t.read, t.createdAt),
 ]);
 ```
 
 ```sql
 CREATE TABLE `notifications` (
   `id` varchar(64) PRIMARY KEY,
+  `recipient_id` varchar(191) NOT NULL,
   `rule_id` varchar(64) NULL,
   `title` text NOT NULL,
   `body` mediumtext NOT NULL,
@@ -116,7 +122,7 @@ CREATE TABLE `notifications` (
   `created_at` bigint NOT NULL,
   `tenant_id` varchar(64) NULL
 );
-CREATE INDEX `notifications_tenant_read_created_idx` ON `notifications` (`tenant_id`, `read`, `created_at`);
+CREATE INDEX `notifications_tenant_recipient_read_created_idx` ON `notifications` (`tenant_id`, `recipient_id`, `read`, `created_at`);
 ```
 
 ### notification_rules
@@ -134,6 +140,7 @@ export const notificationRules = sqliteTable("notification_rules", {
   resource: text("resource").notNull(),
   event: text("event"),
   conditions: text("conditions"),
+  audience: text("audience").notNull(),
   matchAll: integer("match_all", { mode: "boolean" }),
   template: text("template").notNull(),
   channels: text("channels").notNull(),
@@ -152,6 +159,7 @@ CREATE TABLE "notification_rules" (
   "resource" text NOT NULL,
   "event" text NULL,
   "conditions" text NULL,
+  "audience" text NOT NULL,
   "match_all" integer NULL,
   "template" text NOT NULL,
   "channels" text NOT NULL,
@@ -173,6 +181,7 @@ export const notificationRules = pgTable("notification_rules", {
   resource: text("resource").notNull(),
   event: text("event"),
   conditions: jsonb("conditions"),
+  audience: jsonb("audience").notNull(),
   matchAll: boolean("match_all"),
   template: jsonb("template").notNull(),
   channels: jsonb("channels").notNull(),
@@ -191,6 +200,7 @@ CREATE TABLE "notification_rules" (
   "resource" text NOT NULL,
   "event" text NULL,
   "conditions" jsonb NULL,
+  "audience" jsonb NOT NULL,
   "match_all" boolean NULL,
   "template" jsonb NOT NULL,
   "channels" jsonb NOT NULL,
@@ -212,6 +222,7 @@ export const notificationRules = mysqlTable("notification_rules", {
   resource: varchar("resource", { length: 191 }).notNull(),
   event: varchar("event", { length: 64 }),
   conditions: json("conditions"),
+  audience: json("audience").notNull(),
   matchAll: boolean("match_all"),
   template: json("template").notNull(),
   channels: json("channels").notNull(),
@@ -230,6 +241,7 @@ CREATE TABLE `notification_rules` (
   `resource` varchar(191) NOT NULL,
   `event` varchar(64) NULL,
   `conditions` json NULL,
+  `audience` json NOT NULL,
   `match_all` boolean NULL,
   `template` json NOT NULL,
   `channels` json NOT NULL,

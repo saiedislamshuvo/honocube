@@ -235,3 +235,48 @@ export function createEmailSendJob(
     }
   );
 }
+
+/**
+ * One delivery path for a rendered message, shared by the email
+ * plugin's send route and the notification email channel: jobs mode
+ * enqueues (queue owns retry; enqueue failure throws, never a silent
+ * inline fallback), otherwise the `sender` sends inline. Throws when
+ * neither is configured.
+ */
+export async function deliverRenderedEmail(
+  options: {
+    sender?: EmailPort;
+    jobs?: Jobs;
+    maxAttempts?: number;
+    retryBackoffMs?: number;
+  },
+  message: EmailSendJobPayload,
+  context: { tenantId: string; idempotencyKey?: string }
+): Promise<{ queued: boolean; jobId?: string; deduplicated?: boolean }> {
+  if (options.jobs) {
+    const result = await enqueueEmailSend(options.jobs, message, {
+      tenantId: context.tenantId,
+      idempotencyKey: context.idempotencyKey,
+      maxAttempts: options.maxAttempts,
+      retryBackoffMs: options.retryBackoffMs,
+    });
+    return {
+      queued: true,
+      jobId: result.id,
+      ...(result.deduplicated ? { deduplicated: true } : {}),
+    };
+  }
+  if (!options.sender) {
+    throw new Error(
+      "no email sender configured — pass a sender (EmailPort adapter) or jobs with createEmailSendJob({ sender }) registered"
+    );
+  }
+  await options.sender.send({
+    to: message.to,
+    subject: message.subject,
+    ...(message.html !== undefined ? { html: message.html } : {}),
+    ...(message.text !== undefined ? { text: message.text } : {}),
+    ...(message.headers !== undefined ? { headers: message.headers } : {}),
+  });
+  return { queued: false };
+}

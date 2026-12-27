@@ -30,6 +30,9 @@ export {
   isRetryableEmailFailure,
 } from "./jobs.js";
 export type { EmailSendJobPayload, EmailSendJobOptions } from "./jobs.js";
+export { deliverRenderedEmail } from "./jobs.js";
+export { createNotificationEmailChannel } from "./notification.js";
+export type { NotificationEmailChannelOptions } from "./notification.js";
 
 export type {
   EmailTemplateCategory,
@@ -40,6 +43,8 @@ export type {
   RenderedEmail,
   EmailRenderOptions,
   EmailPort,
+  DispatchedNotification,
+  NotificationEmailHandler,
   Plugin,
   PluginContext,
   Jobs,

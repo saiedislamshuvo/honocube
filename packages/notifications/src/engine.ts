@@ -3,7 +3,11 @@ import type {
   RuntimeKind,
   RuntimeStateConfig,
   NotificationRule,
-  NotificationChannelType,
+  NotificationAudience,
+  NotificationChannelConfig,
+  NotificationEmailHandler,
+  NotificationRecipient,
+  NotificationRecipientResolver,
   NotificationSeverity,
   InAppNotification,
   DispatchedNotification,
@@ -14,6 +18,7 @@ import type {
 import {
   evaluateRule,
   renderNotification,
+  validateNotificationRule,
   tenantScopeMatches,
   scopeForEventTenant,
   SYSTEM_TENANT_SCOPE,
@@ -22,26 +27,38 @@ import {
   tagMemoryStore,
 } from "@honocube/contracts";
 
-export type ChannelHandler = (notification: DispatchedNotification) => Promise<any> | any;
-
+/**
+ * Per-user inbox store. Every read/write names the inbox owner
+ * (`recipientId`) as well as the tenant scope: list/unread/read/delete
+ * only ever touch that user's rows, in single and multi mode alike.
+ * There is no tenant-wide inbox and no all-users read.
+ */
 export interface NotificationStore {
   add(notification: InAppNotification): InAppNotification | Promise<InAppNotification>;
-  // Every read/write takes an explicit tenant scope (C4): global
-  // (unstamped) notifications are not in every tenant's list,
-  // mark-all-read only touches the caller's tenant, and there is no
-  // implicit all-tenants mode. Operator code passes SYSTEM scope.
-  list(scope: PluginTenantScope, filter?: { read?: boolean; limit?: number }): InAppNotification[] | Promise<InAppNotification[]>;
+  list(
+    scope: PluginTenantScope,
+    recipientId: string,
+    filter?: { read?: boolean; limit?: number }
+  ): InAppNotification[] | Promise<InAppNotification[]>;
   /**
    * Optional count without transferring rows (perf B): SQL stores answer
    * with count(*). Callers fall back to `list(...).length` when a custom
-   * store does not implement it, so existing stores keep working.
+   * store does not implement it.
    */
-  count?(scope: PluginTenantScope, filter?: { read?: boolean }): number | Promise<number>;
-  get(id: string, scope: PluginTenantScope): (InAppNotification | undefined) | Promise<InAppNotification | undefined>;
-  markAsRead(id: string, scope: PluginTenantScope): boolean | Promise<boolean>;
-  markAllAsRead(scope: PluginTenantScope): number | Promise<number>;
-  delete(id: string, scope: PluginTenantScope): boolean | Promise<boolean>;
-  clear(scope: PluginTenantScope): void | Promise<void>;
+  count?(
+    scope: PluginTenantScope,
+    recipientId: string,
+    filter?: { read?: boolean }
+  ): number | Promise<number>;
+  get(
+    id: string,
+    scope: PluginTenantScope,
+    recipientId: string
+  ): (InAppNotification | undefined) | Promise<InAppNotification | undefined>;
+  markAsRead(id: string, scope: PluginTenantScope, recipientId: string): boolean | Promise<boolean>;
+  markAllAsRead(scope: PluginTenantScope, recipientId: string): number | Promise<number>;
+  delete(id: string, scope: PluginTenantScope, recipientId: string): boolean | Promise<boolean>;
+  clear(scope: PluginTenantScope, recipientId: string): void | Promise<void>;
 }
 
 export interface NotificationEngineOptions {
@@ -55,14 +72,41 @@ export interface NotificationEngineOptions {
    */
   store: NotificationStore;
   ruleStore: NotificationRuleStore;
+  /**
+   * Required: expands a rule audience (user/role/all) to concrete
+   * recipients from your user table/auth system. Honocube owns no
+   * user table and never guesses who "all" or a role means.
+   */
+  resolveRecipients: NotificationRecipientResolver;
+  /**
+   * Email channel handler — `@honocube/email`'s
+   * `createNotificationEmailChannel(...)`. Required only when a rule
+   * uses the email channel; such a rule without it fails loudly at
+   * dispatch (error on the dispatched item), never silently.
+   */
+  emailChannel?: NotificationEmailHandler;
   initialRules?: NotificationRule[];
-  channelHandlers?: Record<string, ChannelHandler>;
   maxHistorySize?: number;
   /** Tenant isolation (C4/H7); default multi, `{mode:"single"}` opts out. */
   tenancy?: PluginTenancyOptions;
   /** Declared deployment shape (P0.6); app-level runtime via PluginContext takes precedence. */
   runtime?: RuntimeKind;
   state?: RuntimeStateConfig;
+}
+
+export interface NotifyInput {
+  audience: NotificationAudience;
+  title: string;
+  body: string;
+  severity?: NotificationSeverity;
+  /** Default `[{ type: "in_app" }]`. */
+  channels?: NotificationChannelConfig[];
+  resource?: string;
+  recordId?: string | number;
+  data?: any;
+  tenantId?: string;
+  /** Rule id stamped on rows, when the caller has one (automation). */
+  ruleId?: string;
 }
 
 export interface NotificationEngine {
@@ -75,66 +119,86 @@ export interface NotificationEngine {
   getRule(id: string, scope?: PluginTenantScope): (NotificationRule | undefined) | Promise<NotificationRule | undefined>;
   updateRule(id: string, updates: Partial<NotificationRule>, scope?: PluginTenantScope): (NotificationRule | undefined) | Promise<NotificationRule | undefined>;
   removeRule(id: string, scope?: PluginTenantScope): boolean | Promise<boolean>;
-  registerChannelHandler(type: NotificationChannelType | string, handler: ChannelHandler): void;
   getDispatchedHistory(limit?: number): DispatchedNotification[];
   processEvent(event: RealtimeEvent): Promise<DispatchedNotification[]>;
+  /** Direct per-user dispatch (automation's send_notification uses this). */
+  notify(input: NotifyInput): Promise<DispatchedNotification[]>;
   testRule(rule: NotificationRule, mockEvent: any): { matched: boolean; rendered?: { title: string; body: string; severity: NotificationSeverity } };
+}
+
+function requireRecipientId(recipientId: unknown): string {
+  if (typeof recipientId !== "string" || recipientId.trim() === "") {
+    throw new Error("notification recipientId is required — notifications are per-user, there is no shared inbox");
+  }
+  return recipientId;
 }
 
 export function createNotificationStore(): NotificationStore {
   const notifications = new Map<string, InAppNotification>();
+  const own = (n: InAppNotification, scope: PluginTenantScope, recipientId: string) =>
+    tenantScopeMatches(scope, n.tenantId) && n.recipientId === recipientId;
   return tagMemoryStore({
     add(notification) {
+      requireRecipientId(notification.recipientId);
       const existing = notifications.get(notification.id);
-      if (existing && existing.tenantId !== notification.tenantId) {
+      if (
+        existing &&
+        (existing.tenantId !== notification.tenantId ||
+          existing.recipientId !== notification.recipientId)
+      ) {
         throw new PluginTenantConflictError();
       }
       notifications.set(notification.id, notification);
       return notification;
     },
-    list(scope, filter = {}) {
-      let items = [...notifications.values()].filter((n) =>
-        tenantScopeMatches(scope, n.tenantId)
-      );
+    list(scope, recipientId, filter = {}) {
+      requireRecipientId(recipientId);
+      let items = [...notifications.values()].filter((n) => own(n, scope, recipientId));
       if (filter.read !== undefined) items = items.filter((n) => n.read === filter.read);
       items.sort((a, b) => b.createdAt - a.createdAt);
       if (filter.limit && filter.limit > 0) items = items.slice(0, filter.limit);
       return items;
     },
-    count(scope, filter = {}) {
+    count(scope, recipientId, filter = {}) {
+      requireRecipientId(recipientId);
       let total = 0;
       for (const n of notifications.values()) {
-        if (!tenantScopeMatches(scope, n.tenantId)) continue;
+        if (!own(n, scope, recipientId)) continue;
         if (filter.read !== undefined && n.read !== filter.read) continue;
         total++;
       }
       return total;
     },
-    get(id, scope) {
+    get(id, scope, recipientId) {
+      requireRecipientId(recipientId);
       const n = notifications.get(id);
-      return n && tenantScopeMatches(scope, n.tenantId) ? n : undefined;
+      return n && own(n, scope, recipientId) ? n : undefined;
     },
-    markAsRead(id, scope) {
+    markAsRead(id, scope, recipientId) {
+      requireRecipientId(recipientId);
       const n = notifications.get(id);
-      if (!n || !tenantScopeMatches(scope, n.tenantId)) return false;
+      if (!n || !own(n, scope, recipientId)) return false;
       n.read = true;
       return true;
     },
-    markAllAsRead(scope) {
+    markAllAsRead(scope, recipientId) {
+      requireRecipientId(recipientId);
       let count = 0;
       for (const n of notifications.values()) {
-        if (tenantScopeMatches(scope, n.tenantId) && !n.read) { n.read = true; count++; }
+        if (own(n, scope, recipientId) && !n.read) { n.read = true; count++; }
       }
       return count;
     },
-    delete(id, scope) {
+    delete(id, scope, recipientId) {
+      requireRecipientId(recipientId);
       const n = notifications.get(id);
-      if (!n || !tenantScopeMatches(scope, n.tenantId)) return false;
+      if (!n || !own(n, scope, recipientId)) return false;
       return notifications.delete(id);
     },
-    clear(scope) {
+    clear(scope, recipientId) {
+      requireRecipientId(recipientId);
       for (const [id, n] of notifications) {
-        if (tenantScopeMatches(scope, n.tenantId)) notifications.delete(id);
+        if (own(n, scope, recipientId)) notifications.delete(id);
       }
     },
   }, "notifications.store");
@@ -153,6 +217,17 @@ export function createNotificationEngine(options: NotificationEngineOptions): No
         `as an explicit dev/test choice.`
     );
   }
+  if (typeof options.resolveRecipients !== "function") {
+    throw new Error(
+      `createNotificationEngine: resolveRecipients is required — notifications ` +
+        `are per-user and Honocube owns no user table, so your resolver ` +
+        `expands each rule audience (user/role/all) to recipients.`
+    );
+  }
+  for (const rule of options.initialRules ?? []) {
+    const invalid = validateNotificationRule(rule);
+    if (invalid) throw new Error(`createNotificationEngine: initial rule "${rule?.id}": ${invalid}`);
+  }
   // Fail-fast defaults (P0.6): an explicitly passed memory store is
   // allowed with a warning under workers/node-multi; it is never
   // chosen implicitly.
@@ -169,7 +244,6 @@ export function createNotificationEngine(options: NotificationEngineOptions): No
     state: options.state,
   });
   const store = options.store;
-  const channelHandlers = new Map<string, ChannelHandler>();
   const dispatched: DispatchedNotification[] = [];
   const maxHistory = options.maxHistorySize || 500;
   const eventBus = options.eventBus;
@@ -183,33 +257,132 @@ export function createNotificationEngine(options: NotificationEngineOptions): No
   // the same id/tenant); awaited before dispatch and rule reads.
   const initial = Promise.all(initialRules.map((rule) => ruleStore.add(rule)));
   initial.catch(() => undefined);
-  channelHandlers.set("in_app", async (notification) => {
-    const item: InAppNotification = {
-      id: notification.id,
-      ruleId: notification.ruleId,
-      title: notification.title,
-      body: notification.body,
-      severity: notification.severity,
-      resource: notification.event?.resource,
-      recordId: notification.event?.data?.id,
-      data: notification.event?.data,
-      read: false,
-      createdAt: notification.timestamp,
-      tenantId: notification.tenantId,
+
+  const dispatch = async (input: {
+    rule: NotificationRule;
+    title: string;
+    body: string;
+    severity: NotificationSeverity;
+    event: any;
+    tenantId?: string;
+  }): Promise<DispatchedNotification[]> => {
+    const { rule } = input;
+    const invalid = validateNotificationRule(rule);
+    const output: DispatchedNotification[] = [];
+    const record = (item: DispatchedNotification) => {
+      dispatched.unshift(item);
+      if (dispatched.length > maxHistory) dispatched.pop();
+      output.push(item);
     };
-    await store.add(item);
-    eventBus?.publish({ type: "notification:received", resource: "notifications", data: item, tenantId: item.tenantId });
-    return item;
-  });
-  for (const [type, handler] of Object.entries(options.channelHandlers ?? {})) {
-    channelHandlers.set(type, handler);
-  }
+    if (invalid) {
+      // A stored rule from before the clean break (slack channel, no
+      // audience): fail loud on the dispatch record, deliver nothing.
+      record({
+        id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+        ruleId: rule.id,
+        recipient: { id: "" },
+        channel: rule.channels?.[0] ?? { type: "in_app" },
+        title: input.title,
+        body: input.body,
+        severity: input.severity,
+        event: input.event,
+        timestamp: Date.now(),
+        tenantId: input.tenantId,
+        error: invalid,
+      });
+      return output;
+    }
+    let recipients: NotificationRecipient[];
+    try {
+      const resolved = await options.resolveRecipients(rule.audience, {
+        tenantId: options.tenancy?.mode === "single" ? undefined : input.tenantId,
+        rule,
+        event: input.event,
+      });
+      const byId = new Map<string, NotificationRecipient>();
+      for (const recipient of resolved ?? []) {
+        const id = requireRecipientId(recipient?.id);
+        if (!byId.has(id)) byId.set(id, { ...recipient, id });
+      }
+      recipients = [...byId.values()];
+    } catch (err) {
+      record({
+        id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+        ruleId: rule.id,
+        recipient: { id: "" },
+        channel: rule.channels[0] ?? { type: "in_app" },
+        title: input.title,
+        body: input.body,
+        severity: input.severity,
+        event: input.event,
+        timestamp: Date.now(),
+        tenantId: input.tenantId,
+        error: `resolveRecipients failed: ${err instanceof Error ? err.message : String(err)}`,
+      });
+      return output;
+    }
+    for (const recipient of recipients) {
+      for (const channel of rule.channels) {
+        const item: DispatchedNotification = {
+          id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+          ruleId: rule.id,
+          recipient,
+          channel,
+          title: input.title,
+          body: input.body,
+          severity: input.severity,
+          event: input.event,
+          timestamp: Date.now(),
+          tenantId: input.tenantId,
+        };
+        try {
+          if (channel.type === "in_app") {
+            const row: InAppNotification = {
+              id: item.id,
+              recipientId: recipient.id,
+              ruleId: rule.id,
+              title: input.title,
+              body: input.body,
+              severity: input.severity,
+              resource: input.event?.resource,
+              recordId: input.event?.data?.id ?? input.event?.recordId,
+              data: input.event?.data,
+              read: false,
+              createdAt: item.timestamp,
+              tenantId: input.tenantId,
+            };
+            await store.add(row);
+            eventBus?.publish({
+              type: "notification:received",
+              resource: "notifications",
+              data: row,
+              tenantId: row.tenantId,
+            });
+          } else if (channel.type === "email") {
+            if (!options.emailChannel) {
+              throw new Error(
+                "rule uses the email channel but no emailChannel handler is configured " +
+                  "(pass createNotificationEmailChannel(...) from @honocube/email)"
+              );
+            }
+            await options.emailChannel(item);
+          }
+        } catch (err) {
+          item.error = err instanceof Error ? err.message : String(err);
+        }
+        record(item);
+      }
+    }
+    return output;
+  };
 
   const engine: NotificationEngine = {
     store,
     ruleStore,
     async addRule(rule, scope) {
       await initial;
+      const invalid = validateNotificationRule(rule);
+      if (invalid) throw new Error(invalid);
       if (scope && scope.mode !== "system") {
         if (rule.tenantId && !tenantScopeMatches(scope, rule.tenantId)) {
           throw new PluginTenantConflictError("Rule tenant does not match the caller's tenant scope.");
@@ -235,7 +408,11 @@ export function createNotificationEngine(options: NotificationEngineOptions): No
     },
     async updateRule(id, updates, scope = SYSTEM_TENANT_SCOPE) {
       await initial;
+      const existing = await engine.getRule(id, scope);
+      if (!existing) return undefined;
       const { tenantId: _ignoredTenant, ...rest } = updates;
+      const invalid = validateNotificationRule({ ...existing, ...rest });
+      if (invalid) throw new Error(invalid);
       const updated = await ruleStore.update(id, rest, scope);
       return updated && tenantScopeMatches(scope, updated.tenantId) ? updated : undefined;
     },
@@ -244,7 +421,6 @@ export function createNotificationEngine(options: NotificationEngineOptions): No
       if (!(await engine.getRule(id, scope))) return false;
       return ruleStore.delete(id, scope);
     },
-    registerChannelHandler(type, handler) { channelHandlers.set(type, handler); },
     getDispatchedHistory(limit = 100) { return dispatched.slice(0, limit); },
     async processEvent(event) {
       await initial;
@@ -262,27 +438,45 @@ export function createNotificationEngine(options: NotificationEngineOptions): No
       const output: DispatchedNotification[] = [];
       for (const rule of matching) {
         const { title, body, severity } = renderNotification(rule, effectiveEvent);
-        for (const channel of rule.channels) {
-          const item: DispatchedNotification = {
-            id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
-            ruleId: rule.id, channel, title, body, severity, event: effectiveEvent,
-            timestamp: Date.now(), tenantId: effectiveTenantId,
-          };
-          const handler = channelHandlers.get(channel.type);
-          if (!handler) item.error = `No handler registered for channel '${channel.type}'`;
-          else {
-            try {
-              await handler(item);
-            } catch (err) {
-              item.error = err instanceof Error ? err.message : String(err);
-            }
-          }
-          dispatched.unshift(item);
-          if (dispatched.length > maxHistory) dispatched.pop();
-          output.push(item);
-        }
+        output.push(
+          ...(await dispatch({ rule, title, body, severity, event: effectiveEvent, tenantId: effectiveTenantId }))
+        );
       }
       return output;
+    },
+    async notify(input) {
+      await initial;
+      const tenantId =
+        input.tenantId ??
+        (options.tenancy?.mode === "single"
+          ? scopeForEventTenant(undefined, options.tenancy)!.tenantId
+          : undefined);
+      if (options.tenancy?.mode !== "single" && !tenantId) {
+        throw new Error("notify: tenantId is required when tenancy is enabled (fail-closed)");
+      }
+      const rule: NotificationRule = {
+        id: input.ruleId ?? "direct",
+        name: "direct",
+        enabled: true,
+        resource: input.resource ?? "*",
+        audience: input.audience,
+        template: { title: input.title, body: input.body, severity: input.severity },
+        channels: input.channels ?? [{ type: "in_app" }],
+        tenantId,
+      };
+      return dispatch({
+        rule,
+        title: input.title,
+        body: input.body,
+        severity: input.severity ?? "info",
+        event: {
+          resource: input.resource,
+          recordId: input.recordId,
+          data: input.data ?? (input.recordId !== undefined ? { id: input.recordId } : undefined),
+          tenantId,
+        },
+        tenantId,
+      });
     },
     testRule(rule, mockEvent) {
       const event = {

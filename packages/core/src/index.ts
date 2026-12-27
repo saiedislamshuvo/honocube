@@ -379,7 +379,7 @@ export type {
 } from "./client/realtime.js";
 
 
-// Event-Driven Notification Rules Engine & Multi-Channel Dispatch (Issue #140)
+// Event-Driven Notification Rules Engine — per-user inbox + email (Issue #140)
 export {
   getNestedValue,
   interpolateTemplate,
@@ -387,6 +387,8 @@ export {
   evaluateRule,
   renderNotification,
   formatRelativeTime,
+  validateNotificationRule,
+  NOTIFICATION_CHANNEL_TYPES,
 } from "@honocube/contracts";
 
 export type {
@@ -399,6 +401,11 @@ export type {
   NotificationRule,
   InAppNotification,
   DispatchedNotification,
+  NotificationAudience,
+  NotificationRecipient,
+  NotificationRecipientContext,
+  NotificationRecipientResolver,
+  NotificationEmailHandler,
 } from "@honocube/contracts";
 
 // Per-resource metadata fields (definitions/values; UI unbound)
