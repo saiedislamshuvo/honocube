@@ -10,7 +10,7 @@ describe("Persistent currency catalog (issue #359)", () => {
     const client = createClient({ url: ":memory:" });
     const db = drizzle(client);
     await client.execute(`CREATE TABLE currencies (code TEXT PRIMARY KEY, name TEXT NOT NULL, symbol TEXT NOT NULL, decimals INTEGER NOT NULL DEFAULT 2, symbol_position TEXT, thousands_separator TEXT, decimal_separator TEXT, enabled INTEGER NOT NULL DEFAULT true, is_base INTEGER)`);
-    await client.execute(`CREATE TABLE exchange_rates (from_code TEXT NOT NULL, to_code TEXT NOT NULL, rate REAL NOT NULL, inverse_rate REAL, effective_date TEXT NOT NULL, source TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (from_code, to_code, effective_date))`);
+    await client.execute(`CREATE TABLE exchange_rates (from_code TEXT NOT NULL, to_code TEXT NOT NULL, rate TEXT NOT NULL, inverse_rate TEXT, effective_date TEXT NOT NULL, source TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (from_code, to_code, effective_date))`);
     const manager = await createPersistentCurrencyManager({
       store: createDrizzleCurrencyStore({ db, table: declareCurrencyTable() }),
       rateStore: createDrizzleExchangeRateStore({ db, table: declareExchangeRateTable() }),
@@ -20,6 +20,15 @@ describe("Persistent currency catalog (issue #359)", () => {
       ],
     });
     await manager.setRate("EUR", "USD", 1.1);
+    // Exact decimal text storage: a rate a binary float cannot
+    // represent round-trips digit for digit through SQLite.
+    await manager.setRate("GBP", "USD", "0.123456789012345678" as any);
+    const raw = await client.execute(
+      "SELECT rate, typeof(rate) AS kind FROM exchange_rates WHERE from_code = 'GBP'"
+    );
+    expect(raw.rows[0].kind).toBe("text");
+    expect(raw.rows[0].rate).toBe("0.123456789012345678");
+    expect(await manager.deleteRate("GBP", "USD")).toBe(true);
     await manager.setRate("USD", "EUR", 0.9);
     expect(manager.convert(100, "EUR", "USD").convertedAmount).toBe("110");
     expect(await manager.deleteRate("EUR", "USD")).toBe(true);

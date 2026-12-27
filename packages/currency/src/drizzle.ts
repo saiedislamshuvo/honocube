@@ -10,10 +10,12 @@
  * Honocube never creates the tables. Currencies/rates are GLOBAL
  * platform data (see store.ts) — no tenant scope, by design.
  *
- * Rates are exact decimals on PostgreSQL/MySQL
- * (`numeric`/`decimal(20, 10)`, stored as decimal text) and `real`
- * on SQLite/D1; the port boundary stays `number` and the adapter
- * converts per declared column. Upserts use
+ * Rates are exact decimals everywhere: `numeric`/`decimal(20, 10)`
+ * on PostgreSQL/MySQL and decimal `text` on SQLite/D1 (which has
+ * no exact decimal type — `real` would be a binary float). The
+ * port boundary is `DecimalString`; the adapter shapes per
+ * declared column (string-mode columns take the exact text, a
+ * bring-your-own float column still takes a number). Upserts use
  * `ON CONFLICT DO UPDATE` on SQLite/PostgreSQL and
  * `ON DUPLICATE KEY UPDATE` on MySQL (feature-detected on the
  * insert builder; safe here because the only unique key is the

@@ -228,14 +228,21 @@ describe("column shaping helpers (Phase 2)", () => {
     expect(parseEpochMsColumn(null)).toBeUndefined();
   });
 
-  it("shapes decimals: exact text for numeric/decimal, number for float (Phase 3)", () => {
+  it("shapes decimals: exact text for numeric/decimal/text, number for float", () => {
     const pgNumeric = { columnType: "PgNumeric", dataType: "string" };
     const mysqlDecimal = { columnType: "MySqlDecimal", dataType: "string" };
+    // SQLite has no exact decimal type: decimal text is the exact
+    // storage, so a text column takes the string, never a float.
+    const sqliteText = { columnType: "SQLiteText", dataType: "string" };
     const sqliteReal = { columnType: "SQLiteReal", dataType: "number" };
     expect(isDecimalColumn(pgNumeric)).toBe(true);
     expect(isDecimalColumn(sqliteReal)).toBe(false);
     expect(shapeDecimalForColumn(pgNumeric, 0.1)).toBe("0.1");
     expect(shapeDecimalForColumn(mysqlDecimal, 149.5)).toBe("149.5");
+    expect(shapeDecimalForColumn(sqliteText, "0.123456789012345678")).toBe(
+      "0.123456789012345678"
+    );
+    expect(shapeDecimalForColumn(sqliteText, "149.5000")).toBe("149.5");
     expect(shapeDecimalForColumn(sqliteReal, 0.1)).toBe(0.1);
     expect(shapeDecimalForColumn(pgNumeric, null)).toBeNull();
     expect(parseDecimalColumn("149.5000000000")).toBe("149.5");

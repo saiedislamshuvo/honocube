@@ -3,16 +3,16 @@
  * The single column contract — `schema/sqlite.sql` and the docs gist
  * are generated from these factories (scripts/generate-table-gists.mjs).
  *
- * SQLite has no exact decimal type, so rates are `real` here
- * (PostgreSQL/MySQL use numeric/decimal(20, 10)); the port boundary
- * is `number` either way. One base currency is enforced by a
- * partial unique index.
+ * SQLite has no exact decimal type, so rates are exact decimal
+ * `text` here (PostgreSQL/MySQL use numeric/decimal(20, 10)) —
+ * never `real`, which would store a binary float. The port
+ * boundary is `DecimalString` either way. One base currency is
+ * enforced by a partial unique index.
  */
 import {
   sqliteTable,
   text,
   integer,
-  real,
   primaryKey,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
@@ -51,8 +51,8 @@ export function declareExchangeRateTable(
   return sqliteTable(name, {
     from: text("from_code").notNull(),
     to: text("to_code").notNull(),
-    rate: real("rate").notNull(),
-    inverseRate: real("inverse_rate"),
+    rate: text("rate").notNull(), // exact DecimalString text, never REAL
+    inverseRate: text("inverse_rate"),
     effectiveDate: text("effective_date").notNull(), // YYYY-MM-DD; lookup = latest on/before
     source: text("source"),
     updatedAt: text("updated_at").notNull(),

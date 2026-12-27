@@ -5,7 +5,7 @@
  *
  * Rates are exact `numeric(20, 10)` (plan decision): the stored value
  * is the decimal the operator supplied, not a binary float. The port
- * boundary stays `number`; the adapter converts. One base currency is
+ * boundary is `DecimalString`; the adapter converts. One base currency is
  * enforced by a partial unique index (MySQL has no partial indexes —
  * there the adapter's transactional setBaseCurrency is the guard).
  */
