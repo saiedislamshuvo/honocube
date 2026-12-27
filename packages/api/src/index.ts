@@ -7,6 +7,7 @@ export * from "./utils/errors.js";
 export * from "./plugin/webhooks.js";
 export * from "./infra/idempotency.js";
 export * from "./infra/rate-limit.js";
+export * from "./infra/observability.js";
 export * from "./http/spec.js";
 export * from "./events/event-bus.js";
 export * from "./plugin/notifications.js";

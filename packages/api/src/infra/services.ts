@@ -118,7 +118,7 @@ export function createServicePolicies(globalConfig: any, config: any) {
     state: globalConfig?.state,
     warn: (message: string) => { if (globalConfig?.logger?.warn) globalConfig.logger.warn(message); else console.warn(message); },
   };
-  const rateLimitEnabled = Boolean(config.rateLimit ?? globalConfig?.rateLimit);
+  const rateLimitEnabled = Boolean((config.rateLimit ?? globalConfig?.rateLimit)?.enabled !== false && (config.rateLimit ?? globalConfig?.rateLimit));
   const inheritedStore = config.rateLimit?.store ?? globalConfig?.rateLimit?.store;
   if (rateLimitEnabled) {
     if (inheritedStore) {
@@ -147,15 +147,40 @@ export function createServicePolicies(globalConfig: any, config: any) {
   };
 
   const checkRateLimit = async (c: Context, appContext: any) => {
+    // Opt-in, default off; per-resource config overrides app config,
+    // and `enabled: false` on the resource disables an inherited limit.
     const rateLimitConfig = config.rateLimit ?? globalConfig?.rateLimit;
-    if (!rateLimitConfig) return;
+    if (!rateLimitConfig || rateLimitConfig.enabled === false) return;
 
     const limit = rateLimitConfig.limit;
     const windowMs = rateLimitConfig.windowMs ?? parseWindow(rateLimitConfig.window);
     const keyFn = rateLimitConfig.keyGenerator ?? rateLimitConfig.key;
+    const ip = getClientIp(c, { trustProxy: isTrustProxy(globalConfig) }) || "anon";
+    const identity = (): string => {
+      const ctx = appContext ?? {};
+      const tenant = ctx.tenantId ?? ctx.tenant?.id ?? ctx.organizationId;
+      const user = ctx.userId ?? ctx.user?.id ?? ctx.id;
+      switch (rateLimitConfig.keyBy ?? "ip") {
+        case "tenant":
+          return tenant != null ? `tenant:${tenant}` : `ip:${ip}`;
+        case "user":
+          return user != null ? `user:${user}` : `ip:${ip}`;
+        case "tenant-user":
+          return tenant != null || user != null
+            ? `tenant:${tenant ?? "-"}:user:${user ?? "-"}`
+            : `ip:${ip}`;
+        case "api-key": {
+          const raw = c.req.header("x-api-key");
+          // Hash, never store/log the raw key as a counter name.
+          return raw ? `api-key:${hashPolicy(raw)}` : `ip:${ip}`;
+        }
+        default:
+          return `ip:${ip}`;
+      }
+    };
     const key = keyFn
       ? await keyFn(c as any, appContext)
-      : `${c.req.path}:${getClientIp(c, { trustProxy: isTrustProxy(globalConfig) }) || "anon"}`;
+      : `${config.name}:${c.req.method}:${identity()}`;
 
     // Legacy RateLimiter support (where user passed rateLimiter with only .check and no store):
     if (globalConfig?.rateLimiter && !rateLimitConfig.store && !globalConfig?.rateLimit?.store && !("increment" in globalConfig.rateLimiter)) {
