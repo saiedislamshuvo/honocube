@@ -12,6 +12,8 @@ CREATE TABLE "automation_rules" (
   "to_state" text NULL,
   "conditions" text NULL,
   "match_all" integer NULL,
+  "condition_groups" text NULL,
+  "condition_groups_match_all" integer NULL,
   "actions" text NOT NULL,
   "tenant_id" text NULL
 );

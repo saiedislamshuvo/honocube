@@ -12,6 +12,8 @@ CREATE TABLE "automation_rules" (
   "to_state" text NULL,
   "conditions" jsonb NULL,
   "match_all" boolean NULL,
+  "condition_groups" jsonb NULL,
+  "condition_groups_match_all" boolean NULL,
   "actions" jsonb NOT NULL,
   "tenant_id" text NULL
 );

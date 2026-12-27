@@ -19,7 +19,7 @@ export function declareOutboxTable(
   nameOrOptions?: string | TableNameOptions,
   options?: TableNameOptions
 ) {
-  const name = resolveTableName("webhook_outboxeses", nameOrOptions, options);
+  const name = resolveTableName("webhook_outboxes", nameOrOptions, options);
   return mysqlTable(name, {
     id: varchar("id", { length: 64 }).primaryKey(),
     resource: varchar("resource", { length: 191 }).notNull(),

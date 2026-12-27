@@ -1,7 +1,7 @@
 -- Generated from @honocube/webhooks/schema/sqlite (declare*Table factories)
 -- by scripts/generate-table-gists.mjs — do not edit by hand.
 -- Copy into your migration; Honocube never creates these tables.
-CREATE TABLE "webhook_outboxeses" (
+CREATE TABLE "webhook_outboxes" (
   "id" text PRIMARY KEY,
   "resource" text NOT NULL,
   "record_id" text NOT NULL,
@@ -16,7 +16,7 @@ CREATE TABLE "webhook_outboxeses" (
   "created_at" text NOT NULL,
   "updated_at" text NULL
 );
-CREATE INDEX "webhook_outboxeses_status_retry_idx" ON "webhook_outboxeses" ("status", "next_retry_at");
+CREATE INDEX "webhook_outboxes_status_retry_idx" ON "webhook_outboxes" ("status", "next_retry_at");
 CREATE TABLE "webhook_deliveries" (
   "id" text PRIMARY KEY,
   "outbox_id" text NULL,

@@ -53,6 +53,49 @@ export function validateAutomationRuleOutbound(
   }
 }
 
+/** Flat conditions + AND/OR groups; both must pass. */
+export function automationConditionsPass(
+  rule: Pick<AutomationRule, "conditions" | "matchAll" | "conditionGroups" | "conditionGroupsMatchAll">,
+  record: any,
+  previousData?: any
+): boolean {
+  const flat = rule.conditions || [];
+  if (flat.length > 0) {
+    const pass = rule.matchAll !== false
+      ? flat.every((c) => evaluateCondition(record, c, previousData))
+      : flat.some((c) => evaluateCondition(record, c, previousData));
+    if (!pass) return false;
+  }
+  const groups = (rule.conditionGroups || []).filter((g) => g.conditions?.length);
+  if (groups.length === 0) return true;
+  const groupPass = groups.map((g) =>
+    g.matchAll !== false
+      ? g.conditions.every((c) => evaluateCondition(record, c, previousData))
+      : g.conditions.some((c) => evaluateCondition(record, c, previousData))
+  );
+  return rule.conditionGroupsMatchAll !== false
+    ? groupPass.every(Boolean)
+    : groupPass.some(Boolean);
+}
+
+/** Delay validation shared by rule registration and dispatch. */
+export function validateAutomationActionDelay(rule: Pick<AutomationRule, "actions">): void {
+  for (const action of rule.actions ?? []) {
+    if (action.delayMs !== undefined && action.runAt !== undefined) {
+      throw new Error("Automation action: pass delayMs or runAt, not both.");
+    }
+    if (action.delayMs !== undefined && (!Number.isFinite(action.delayMs) || action.delayMs < 0)) {
+      throw new Error(`Automation action delayMs must be a finite number >= 0, got ${action.delayMs}.`);
+    }
+    if (action.runAt !== undefined && !Number.isFinite(Date.parse(action.runAt))) {
+      throw new Error(`Automation action runAt is not a valid date/time: ${JSON.stringify(action.runAt)}.`);
+    }
+  }
+}
+
+const isDelayed = (a: { delayMs?: number; runAt?: string }) =>
+  (a.delayMs !== undefined && a.delayMs > 0) || a.runAt !== undefined;
+
 /**
  * Creates a low-code workflow automation engine for conditional trigger-condition-action execution.
  */
@@ -70,6 +113,7 @@ export function createAutomationEngine(
   }
   for (const rule of options.initialRules ?? []) {
     validateAutomationRuleOutbound(rule, options.outbound);
+    validateAutomationActionDelay(rule);
   }
   const initialRules = (options.initialRules ?? []).map((rule) =>
     !rule.tenantId && options.tenancy?.mode === "single"
@@ -278,6 +322,7 @@ export function createAutomationEngine(
     addRule(rule, scope) {
       try {
         validateAutomationRuleOutbound(rule, options.outbound);
+        validateAutomationActionDelay(rule);
         if (scope && scope.mode !== "system") {
           if (rule.tenantId && !tenantScopeMatches(scope, rule.tenantId)) {
             throw new PluginTenantConflictError(
@@ -321,7 +366,10 @@ export function createAutomationEngine(
     },
 
     async updateRule(id, updates, scope = SYSTEM_TENANT_SCOPE) {
-      if (updates.actions) validateAutomationRuleOutbound({ actions: updates.actions }, options.outbound);
+      if (updates.actions) {
+        validateAutomationRuleOutbound({ actions: updates.actions }, options.outbound);
+        validateAutomationActionDelay({ actions: updates.actions });
+      }
       await ruleInitialization;
       // Tenant is never re-stamped by an update (rule theft, C4): the
       // store checks scope + immutability; strip here as well so a
@@ -393,24 +441,8 @@ export function createAutomationEngine(
           continue;
         }
 
-        // 4. Conditions check
-        const conditions = rule.conditions || [];
-        const matchAll = rule.matchAll !== false; // Default AND
-        let conditionsPassed = true;
-
-        if (conditions.length > 0) {
-          if (matchAll) {
-            conditionsPassed = conditions.every((cond) =>
-              evaluateCondition(record, cond, event.meta?.previousData)
-            );
-          } else {
-            conditionsPassed = conditions.some((cond) =>
-              evaluateCondition(record, cond, event.meta?.previousData)
-            );
-          }
-        }
-
-        if (!conditionsPassed) {
+        // 4. Conditions check (flat + AND/OR groups)
+        if (!automationConditionsPass(rule, record, event.meta?.previousData)) {
           continue;
         }
 
@@ -418,7 +450,48 @@ export function createAutomationEngine(
         const actionDetails: AutomationActionResult[] = [];
         let hasFailure = false;
 
-        for (const action of rule.actions) {
+        for (const [actionIndex, action] of rule.actions.entries()) {
+          if (isDelayed(action)) {
+            // Delayed/scheduled: through jobs when wired; never run
+            // immediately pretending the delay was honoured.
+            if (!options.jobs) {
+              hasFailure = true;
+              actionDetails.push({
+                action,
+                status: "failure",
+                error:
+                  "Delayed automation action needs a jobs client (pass jobs to createAutomationEngine and register createAutomationActionJob); not run immediately.",
+              });
+              continue;
+            }
+            try {
+              const enqueued = await options.jobs.enqueue(
+                "automation.action",
+                {
+                  ruleId: rule.id,
+                  action: { ...action, delayMs: undefined, runAt: undefined },
+                  event: effectiveEvent,
+                  record,
+                  tenantId: effectiveTenantId,
+                },
+                {
+                  tenantId: effectiveTenantId,
+                  delayMs: action.delayMs,
+                  runAt: action.runAt,
+                  idempotencyKey: `automation:${rule.id}:${event.id}:${actionIndex}`,
+                }
+              );
+              actionDetails.push({
+                action,
+                status: "success",
+                result: { scheduled: true, jobId: enqueued.id, runAt: enqueued.runAt },
+              });
+            } catch (err: any) {
+              hasFailure = true;
+              actionDetails.push({ action, status: "failure", error: err?.message || String(err) });
+            }
+            continue;
+          }
           const handler = actionHandlers.get(action.type);
           if (handler) {
             try {
@@ -464,23 +537,49 @@ export function createAutomationEngine(
       return results;
     },
 
+    async executeDelayedAction(payload) {
+      await ruleInitialization;
+      const { action, event, record } = payload;
+      const rule = await ruleStore.get(payload.ruleId, SYSTEM_TENANT_SCOPE);
+      if (!rule) {
+        return { action, status: "failure", error: `Automation rule "${payload.ruleId}" no longer exists; delayed action skipped.` };
+      }
+      if (!rule.enabled) {
+        return { action, status: "failure", error: `Automation rule "${rule.name}" is disabled; delayed action skipped.` };
+      }
+      // Tenant equality, fail closed: payload tenant must equal the
+      // rule's tenant (single mode: both are the bucket).
+      if (!tenantIdsEqual(rule.tenantId, payload.tenantId)) {
+        return { action, status: "failure", error: "Delayed action tenant does not match the rule tenant; skipped." };
+      }
+      const handler = actionHandlers.get(action.type);
+      if (!handler) {
+        return { action, status: "failure", error: `No handler registered for action type '${action.type}'` };
+      }
+      try {
+        const result = await handler(action, { event, record, rule });
+        await runStore.record({
+          id: `exec_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+          ruleId: rule.id,
+          ruleName: rule.name,
+          triggerEvent: event.type,
+          resource: event.resource,
+          recordId: record?.id,
+          status: "success",
+          timestamp: Date.now(),
+          actionsExecuted: 1,
+          actionDetails: [{ action, status: "success", result }],
+          tenantId: payload.tenantId,
+        });
+        return { action, status: "success", result };
+      } catch (err: any) {
+        return { action, status: "failure", error: err?.message || String(err) };
+      }
+    },
+
     testRule(rule, mockPayload) {
       const record = mockPayload?.data || mockPayload || {};
-      const conditions = rule.conditions || [];
-      const matchAll = rule.matchAll !== false;
-
-      let matched = true;
-      if (conditions.length > 0) {
-        if (matchAll) {
-          matched = conditions.every((cond) =>
-            evaluateCondition(record, cond, mockPayload?.previousData)
-          );
-        } else {
-          matched = conditions.some((cond) =>
-            evaluateCondition(record, cond, mockPayload?.previousData)
-          );
-        }
-      }
+      const matched = automationConditionsPass(rule, record, mockPayload?.previousData);
 
       const actionsToRun = rule.actions.map((a) => {
         let preview = a.value;

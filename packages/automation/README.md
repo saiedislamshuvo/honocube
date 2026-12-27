@@ -48,6 +48,20 @@ const app = createApp({
 });
 ```
 
+## Condition groups + delayed actions
+
+Rules support flat `conditions` (AND by default, `matchAll: false` for OR)
+plus AND/OR `conditionGroups` — "(status = paid AND total > 100) OR
+(vip = true)" is two groups with `conditionGroupsMatchAll: false`.
+Groups persist in the `condition_groups` columns (legacy tables without
+them keep working; groups are simply absent).
+
+An action with `delayMs` or `runAt` runs later through background jobs:
+pass `jobs` to the engine/plugin and register
+`createAutomationActionJob({ engine })` on the consumer. Without a jobs
+client a delayed action fails honestly — it never runs immediately.
+When the job fires the rule is re-checked (exists, enabled, same tenant).
+
 ## Notes
 
 - Rules are tenant-scoped: a rule never fires for another tenant's events, and there are no global rules. Single-tenant deployments opt in with `tenancy: { mode: "single" }`.

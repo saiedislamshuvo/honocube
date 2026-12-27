@@ -14,7 +14,7 @@ export function declareOutboxTable(
   nameOrOptions?: string | TableNameOptions,
   options?: TableNameOptions
 ) {
-  const name = resolveTableName("webhook_outboxeses", nameOrOptions, options);
+  const name = resolveTableName("webhook_outboxes", nameOrOptions, options);
   return pgTable(name, {
     id: text("id").primaryKey(),
     resource: text("resource").notNull(),

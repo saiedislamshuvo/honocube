@@ -42,6 +42,20 @@ const app = createApp({
 });
 ```
 
+## Retention + export
+
+Nothing is deleted implicitly. `applyAuditRetention({ store, scope,
+olderThanDays, archive })` hands expiring entries to your `archive`
+callback first (throwing aborts), then deletes them — one tenant scope,
+or `SYSTEM_TENANT_SCOPE` operator-wide. Schedule it with
+`createAuditRetentionJob({ store, olderThanDays })` + `defineSchedule`
+from `@honocube/jobs`. Custom stores need `deleteOlderThan`; retention
+refuses honestly without it.
+
+`GET /audit-logs/export?format=csv|json` exports tenant-scoped entries
+(field diffs preserved, `limit` up to 10000); `auditEntriesToCsv` and
+the UI client's `exportEntries`/`exportCsvUrl` cover the client side.
+
 ## Notes
 
 - Routes are fail-closed: pass `authorize` (third argument carries `read|write|clear|send`) or, demo-only, `public: true`.

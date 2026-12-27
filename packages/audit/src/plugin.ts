@@ -29,6 +29,7 @@ import {
   assertStoreChoice,
 } from "@honocube/contracts";
 import type { AuditLogStore } from "./store.js";
+import { auditEntriesToCsv } from "./retention.js";
 
 export interface AuditPluginOptions {
   /** Persistence port — memory, Drizzle, or a custom implementation. */
@@ -112,6 +113,37 @@ export function createAuditPlugin(options: AuditPluginOptions): Plugin {
           actorId: c.req.query("actorId"),
           limit: c.req.query("limit") ? Number(c.req.query("limit")) : 50,
         })).filter((e) => tenantScopeMatches(tenant.scope, e.tenantId));
+        return c.json({ data: entries, total: entries.length });
+      });
+
+      // GET /audit-logs/export?format=csv|json — tenant-scoped like
+      // every read; diffs preserved. Registered before /:id.
+      api.get("/audit-logs/export", async (c: any) => {
+        const tenant = requireTenant(c, options.tenancy);
+        if (!tenant.ok) return tenant.response;
+        const format = c.req.query("format") ?? "json";
+        if (format !== "csv" && format !== "json") {
+          return c.json({ error: "format must be csv or json" }, 400);
+        }
+        const limit = Math.min(
+          Math.max(Number(c.req.query("limit")) || 1000, 1),
+          10_000
+        );
+        const entries = (await store.getEntries(tenant.scope, {
+          resource: c.req.query("resource"),
+          recordId: c.req.query("recordId"),
+          action: c.req.query("action"),
+          actorId: c.req.query("actorId"),
+          startDate: c.req.query("startDate"),
+          endDate: c.req.query("endDate"),
+          limit,
+        })).filter((e) => tenantScopeMatches(tenant.scope, e.tenantId));
+        if (format === "csv") {
+          return c.text(auditEntriesToCsv(entries), 200, {
+            "content-type": "text/csv; charset=utf-8",
+            "content-disposition": 'attachment; filename="audit-logs.csv"',
+          });
+        }
         return c.json({ data: entries, total: entries.length });
       });
 

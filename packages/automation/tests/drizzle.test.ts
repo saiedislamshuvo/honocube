@@ -25,6 +25,7 @@ async function createDatabase() {
     id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT,
     enabled INTEGER NOT NULL DEFAULT true, resource TEXT NOT NULL, event TEXT,
     from_state TEXT, to_state TEXT, conditions TEXT, match_all INTEGER,
+    condition_groups TEXT, condition_groups_match_all INTEGER,
     actions TEXT NOT NULL, tenant_id TEXT
   )`);
   await client.execute(`CREATE TABLE automation_runs (

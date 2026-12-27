@@ -42,11 +42,11 @@ import type { AutomationRuleStore, AutomationRunStore } from "./store.js";
 /** Canonical automation-rule fields the adapter maps onto your table. */
 export type AutomationRuleField =
   | "id" | "name" | "description" | "enabled" | "resource" | "event"
-  | "fromState" | "toState" | "conditions" | "matchAll" | "actions" | "tenantId";
+  | "fromState" | "toState" | "conditions" | "matchAll" | "conditionGroups" | "conditionGroupsMatchAll" | "actions" | "tenantId";
 
 export const AUTOMATION_RULE_FIELDS: readonly AutomationRuleField[] = [
   "id", "name", "description", "enabled", "resource", "event",
-  "fromState", "toState", "conditions", "matchAll", "actions", "tenantId",
+  "fromState", "toState", "conditions", "matchAll", "conditionGroups", "conditionGroupsMatchAll", "actions", "tenantId",
 ];
 
 export type DrizzleAutomationRuleStoreOptions<TDb = any, TTable = any> =
@@ -77,6 +77,9 @@ export function createDrizzleAutomationRuleStore<TDb = any, TTable = any>(
   const mapper = createColumnMapper<AutomationRuleField>({
     table,
     fields: AUTOMATION_RULE_FIELDS,
+    // Legacy tables predating condition groups keep working (groups
+    // simply absent); mapping them explicitly makes them required.
+    optionalFields: ["conditionGroups", "conditionGroupsMatchAll"],
     columns: options.columns,
     transforms: options.transforms,
     owner: "automation rule store",
@@ -97,6 +100,8 @@ export function createDrizzleAutomationRuleStore<TDb = any, TTable = any>(
       toState: rule.toState ?? null,
       conditions: shapeJsonForColumn(col("conditions"), rule.conditions ?? null),
       matchAll: shapeBooleanForColumn(col("matchAll"), rule.matchAll ?? null),
+      conditionGroups: shapeJsonForColumn(col("conditionGroups"), rule.conditionGroups ?? null),
+      conditionGroupsMatchAll: shapeBooleanForColumn(col("conditionGroupsMatchAll"), rule.conditionGroupsMatchAll ?? null),
       actions: shapeJsonForColumn(col("actions"), rule.actions),
       tenantId: rule.tenantId ?? null,
     });
@@ -113,6 +118,8 @@ export function createDrizzleAutomationRuleStore<TDb = any, TTable = any>(
       toState: (r.toState as string | null) ?? undefined,
       conditions: parseJsonColumn(r.conditions),
       matchAll: parseBooleanColumn(r.matchAll),
+      conditionGroups: parseJsonColumn(r.conditionGroups),
+      conditionGroupsMatchAll: parseBooleanColumn(r.conditionGroupsMatchAll),
       actions: parseJsonColumn(r.actions),
       tenantId: (r.tenantId as string | null) ?? undefined,
     };

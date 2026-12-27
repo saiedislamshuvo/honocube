@@ -216,7 +216,7 @@ describe("automation adapters — mysql (SIMULATED, SQL-generation only)", () =>
       if (method === "all") {
         return { rows: [[
           "auto-1", "Escalate urgent", null, 1, "tickets", "create",
-          null, null, rule.conditions, 0, rule.actions, "tenant-a",
+          null, null, rule.conditions, 0, null, null, rule.actions, "tenant-a",
         ]] };
       }
       return { rows: [{ insertId: 0, affectedRows: 1 }] };

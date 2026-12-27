@@ -205,5 +205,22 @@ export function createDrizzleAuditLogStore<TDb = any, TTable = any>(
     // No tenant column + tenant scope: fail closed, delete nothing.
   };
 
-  return { record, getEntries, getEntry, getRecordTrail, clear };
+  const deleteOlderThan = async (
+    scope: PluginTenantScope,
+    cutoffIso: string
+  ): Promise<number> => {
+    const cond = tenantCond(scope);
+    // No tenant column + tenant scope: fail closed, delete nothing.
+    if (!cond && scope.mode !== "system") return 0;
+    const where = andAll([
+      cond,
+      sql`${col("timestamp")} < ${shapeTimestampForColumn(col("timestamp"), cutoffIso)}`,
+    ]);
+    // Count first (portable across dialects), then delete the same set.
+    const rows = await db.select({ id: col("id") }).from(table).where(where);
+    if (rows.length > 0) await db.delete(table).where(where);
+    return rows.length;
+  };
+
+  return { record, getEntries, getEntry, getRecordTrail, clear, deleteOlderThan };
 }

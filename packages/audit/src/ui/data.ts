@@ -36,6 +36,18 @@ export function createAuditClient(client: ApiClient) {
       const res = await client.get<AuditEntry>(`/audit-logs/${encodeURIComponent(id)}`);
       return res.data;
     },
+    /** GET /audit-logs/export?format=json */
+    async exportEntries(filter: AuditListFilter = {}): Promise<AuditEntry[]> {
+      const res = await client.get<AuditEntry[]>("/audit-logs/export", {
+        ...filter,
+        format: "json",
+      });
+      return res.data ?? [];
+    },
+    /** Download URL for GET /audit-logs/export?format=csv */
+    exportCsvUrl(filter: AuditListFilter = {}): string {
+      return client.buildUrl("/audit-logs/export", { ...filter, format: "csv" });
+    },
     /** POST /audit-logs/clear — matches AuditTrailView `onClearAudit`. */
     async clearAudit(): Promise<void> {
       await client.post("/audit-logs/clear", {});

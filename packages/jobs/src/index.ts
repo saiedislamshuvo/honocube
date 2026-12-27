@@ -36,6 +36,16 @@ export type {
   CloudflareQueueBinding,
   CloudflareQueueMessage,
 } from "./cloudflare.js";
+export {
+  defineSchedule,
+  nextCronRun,
+  enqueueSchedule,
+  runSchedules,
+  scheduleSlotKey,
+} from "./schedule.js";
+export type { Schedule, ScheduleDefinition } from "./schedule.js";
+export { createMemoryDeadLetterStore } from "./dead-letter.js";
+export type { DeadLetterEntry, MemoryDeadLetterStore } from "./dead-letter.js";
 export { createJobsPlugin } from "./plugin.js";
 export type { JobsPlugin, JobsPluginOptions } from "./plugin.js";
 
