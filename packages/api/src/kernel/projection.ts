@@ -56,7 +56,7 @@ export function createProjector(
     let hoist = batch.hoists.get(localConfig);
     if (!hoist) {
       hoist = {
-        hidden: new Set(localConfig.hidden as string[] ?? []),
+        hidden: new Set([...(localConfig.hidden as string[] ?? []), ...(localConfig.writeOnly as string[] ?? [])]),
         fieldEntries: localConfig.fields
           ? Object.entries(localConfig.fields as Record<string, any>)
           : [],

@@ -210,15 +210,31 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
       }
     }
   }
+  // Seeding is sequential (parallel writes contend on
+  // single-connection/single-writer drivers) and retries once on a
+  // duplicate/unique clash: two app instances seeding the same id
+  // race check-then-insert, and the retry sees the winner's row and
+  // overwrites it (seed semantics) instead of failing boot.
+  const seedOne = async (create: () => unknown): Promise<void> => {
+    try {
+      await create();
+    } catch (err: any) {
+      if (!/duplicate|unique/i.test(String(err?.message ?? err))) throw err;
+      await create();
+    }
+  };
+  const seedAll = async (creates: Array<() => unknown>): Promise<void> => {
+    for (const create of creates) await seedOne(create);
+  };
   const seededObjects: Promise<void> = customService
-    ? Promise.all(
-        seedObjects.map((object) =>
+    ? seedAll(
+        seedObjects.map((object) => () =>
           options.customObjects!.objects.create(
             single ? singleTenantScope(options.tenancy) : SYSTEM_TENANT_SCOPE,
             object
           )
         )
-      ).then(() => undefined)
+      )
     : Promise.resolve();
   seededObjects.catch(() => {});
 
@@ -250,14 +266,14 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
   // Seed definitions into the provided store (idempotent re-register
   // of the same id); awaited before validation and routes so
   // first use sees them. Seeding failures surface on first use.
-  const seeded: Promise<void> = Promise.all(
-    seed.map((def) =>
+  const seeded: Promise<void> = seedAll(
+    seed.map((def) => () =>
       options.definitions.create(
         single ? singleTenantScope(options.tenancy) : SYSTEM_TENANT_SCOPE,
         def
       )
     )
-  ).then(() => undefined);
+  );
   seeded.catch(() => {});
   let seededSettled = false;
   void seeded.then(
@@ -414,18 +430,24 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
   return {
     name: "metadata",
     apiVersion: 1,
+    // Await at boot to surface seed failures before serving.
+    ready: Promise.all([seeded, seededObjects]).then(() => undefined),
     capabilities: { routes: [{ prefix: "/metadata" }], validateWrite: true, writeSink: true },
     permissions: ["metadata:manage", "metadata:definitions:manage", "metadata:objects:manage"],
     authorization,
 
     async validateWrite(data, ctx) {
-      await seeded;
       // metadata: true is authoritative: a registered store alone
       // does not enable a resource that did not opt in (assembly
       // refuses that combination for composed resources). Direct
       // seam callers without the flag fall back to store enablement.
+      // Non-metadata resources return BEFORE awaiting seeding:
+      // awaiting it inside their write transaction deadlocked
+      // single-connection drivers (seed writes queue behind the
+      // open transaction) — true-gaps v3.
       const enabled = ctx.metadataEnabled ?? service.isEnabled(ctx.resource);
       if (!enabled) return { valid: true };
+      await seeded;
       if (!service.isEnabled(ctx.resource)) {
         throw new Error(
           `Resource "${ctx.resource}" enables metadata: true but no metadata value store ` +
@@ -488,11 +510,14 @@ export function createMetadataPlugin(options: MetadataPluginOptions): Plugin {
     writeSinkEnlists: true,
 
     async writeSink(data, ctx, tx, _c, _appContext, enlistment) {
-      // validateWrite already awaited seeding in prepare (outside the
-      // transaction); only a direct seam call can arrive unsettled.
-      if (!seededSettled) await seeded;
       const enabled = ctx.metadataEnabled ?? service.isEnabled(ctx.resource);
       if (!enabled) return;
+      // validateWrite already awaited seeding in prepare (outside the
+      // transaction); only a direct seam call can arrive unsettled.
+      // Non-metadata resources return above without awaiting: this
+      // sink runs inside their write transaction, where awaiting
+      // seed writes deadlocks single-connection drivers.
+      if (!seededSettled) await seeded;
       const payload = (data ?? {}) as Record<string, unknown>;
       if (
         !("metadata" in payload) ||

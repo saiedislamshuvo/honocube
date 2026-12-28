@@ -4,7 +4,7 @@ import { createApp } from "../../src/config/factory.js";
 import { generateOpenApiSpec } from "../../src/http/spec.js";
 import { createTestDb, posts, users } from "../fixtures/db.js";
 
-describe("OpenAPI 3.1 & Interactive Scalar Documentation Engine", () => {
+describe("OpenAPI 3.1 & Documentation Engine", () => {
   it("serves OpenAPI 3.1 JSON at /openapi.json with complete resource paths and schemas", async () => {
     const { adapter } = await createTestDb();
     const app = createApp({ adapter });
@@ -78,7 +78,7 @@ describe("OpenAPI 3.1 & Interactive Scalar Documentation Engine", () => {
     expect(postParams.some((p: any) => p.name === "Idempotency-Key" && p.in === "header")).toBe(true);
   });
 
-  it("serves interactive Scalar documentation HTML at /docs", async () => {
+  it("serves self-contained documentation HTML at /docs (no CDN)", async () => {
     const { adapter } = await createTestDb();
     const app = createApp({ adapter });
 
@@ -100,7 +100,8 @@ describe("OpenAPI 3.1 & Interactive Scalar Documentation Engine", () => {
     expect(html).toContain("<!doctype html>");
     expect(html).toContain("<title>Documentation Explorer</title>");
     expect(html).toContain('data-url="/openapi.json"');
-    expect(html).toContain("https://cdn.jsdelivr.net/npm/@scalar/api-reference");
+    expect(html).not.toContain("cdn.jsdelivr.net");
+    expect(html).not.toMatch(/<script src="https?:/);
   });
 
   it("supports versioned APIs and mounts spec correctly under version prefix", async () => {

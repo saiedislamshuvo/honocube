@@ -146,6 +146,7 @@ export async function syncDownstreamResource(deps: any, c: any) {
   const forbiddenMatchFields = new Set<string>([
     "id", "createdAt", "updatedAt", tenancy.tenantField,
     ...((config.hidden as string[] | undefined) ?? []),
+    ...((config.writeOnly as string[] | undefined) ?? []),
     ...Object.entries((config.fields ?? {}) as Record<string, any>)
       .filter(([, rule]) => rule?.read !== undefined && rule.read !== true)
       .map(([fieldName]) => fieldName),

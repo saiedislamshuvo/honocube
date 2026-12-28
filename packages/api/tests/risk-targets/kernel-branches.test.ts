@@ -494,7 +494,7 @@ describe("restore / transition guard rails (deps level)", () => {
       adapter,
       config: {
         name: "posts", table: posts, softDelete: "deletedAt",
-        uniqueFields: ["slug"],
+        unique: ["slug"],
       },
     });
     await expect(restoreResource(deps, fakeContext(String(trashed.id))))

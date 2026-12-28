@@ -14,7 +14,7 @@ Honocube is a lightweight, type-safe resource framework built on top of [Hono](h
 
 - **🔋 Battery-Included CRUD:** Automatic `list`, `detail`, `create`, `update`, `delete`, and atomic batch endpoints.
 - **🛡️ End-to-End Type Safety:** Deep TypeScript inference with Standard Schema (Zod, Valibot, ArkType) and Hono `hc` RPC client support.
-- **📖 Built-in OpenAPI 3.1 & Scalar Docs:** Zero-dependency, zero-memory lazy schema generator (`/openapi.json`) and interactive documentation UI (`/docs`).
+- **📖 Built-in OpenAPI 3.1 & self-contained Docs:** Zero-dependency, zero-memory lazy schema generator (`/openapi.json`) and documentation UI (`/docs`, no CDN; self-host Scalar via `docs.scriptUrl`).
 - **⚡ Keyset & Cursor Pagination:** O(1) seeking with composite tie-breakers, bidirectional navigation, and drift protection.
 - **🔁 Mutation Idempotency:** Payload fingerprinting, atomic concurrency lock resolution, and replay with `Idempotency-Key`.
 - **🛡️ Rate Limiting:** Sliding window counter with standard RFC 6585 headers (`RateLimit-*`, `Retry-After`); the default store is process-local — pass a shared store for multi-instance deployments (see fail-fast defaults).

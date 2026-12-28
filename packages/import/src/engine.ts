@@ -60,6 +60,7 @@ export interface ImportRequest {
         if (!row || typeof row !== "object") return row;
         const out = { ...row };
         for (const field of (config.hidden ?? []) as string[]) delete out[field];
+        for (const field of (config.writeOnly ?? []) as string[]) delete out[field];
         for (const [field, rule] of Object.entries((config.fields ?? {}) as Record<string, any>)) {
           if (rule?.read !== undefined && rule.read !== true) delete out[field];
         }

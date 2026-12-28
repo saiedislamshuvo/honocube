@@ -21,6 +21,34 @@ first-day reader lands: npm `latest` is `@honocube/api` 2.0.2, the
 rest of this train is not yet on npm, and trying `main` means
 cloning the monorepo and using the workspace packages.
 
+### True gaps v3 — batch hooks, secrets, unique/references, docs, seed deadlock
+
+- **`beforeBatchCreate`/`afterBatchCreate` now run** (declared but
+  never invoked); substituted records are prepared from scratch.
+  Batch-update/delete also run per-record `beforeUpdate`/
+  `afterUpdate`/`beforeDelete`/`afterDelete`.
+- **Validator runs before before-hooks** (breaking): hooks receive
+  validated, normalized data; their return is re-sanitized, not
+  re-validated. Invalid input can no longer answer a hook's 409.
+- **`hidden` is server-generatable**: client payloads still cannot
+  set it, but a before-hook may (NOT NULL `keyHash`/token columns).
+  New **`writeOnly`**: client sends a secret (required password
+  validates, hook hashes), it is never read back anywhere.
+- **Declarative `unique` / `references`** on resources, enforced on
+  create/update/batch/import/restore (composite, `ignoreCase`,
+  tenant-scoped, soft-delete aware, intra-batch). `uniqueFields`
+  is removed (rename to `unique`). Database unique/FK violations
+  map to 409 `UNIQUE_CONFLICT` / 422 `REFERENCE_NOT_FOUND`.
+- **Docs UI has no CDN by default**: built-in self-contained viewer;
+  `docs.scriptUrl` opts into a self-hosted Scalar script.
+  `renderScalarDocsHtml` is renamed `renderDocsHtml`.
+- **Metadata seed deadlock fixed**: non-metadata writes no longer
+  await seeding inside their transaction (validateWrite/writeSink),
+  the kernel prepares outside the transaction whenever a
+  validateWrite plugin is installed, seeding is sequential and
+  retry-idempotent across instances, and plugins may expose
+  `ready` to await boot work.
+
 ### Frontend — shipped CSS, relation labels, exact display, workflow kanban
 
 - **One CSS import styles generated screens.** `@honocube/ui/styles.css`

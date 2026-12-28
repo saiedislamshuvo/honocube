@@ -286,7 +286,8 @@ export interface ResourceConfig<TTable = unknown, TSelect = unknown, TInsert = u
   methods?: ResourceMethodName[]; // default list/detail/create/update/delete
   maxBatchSize?: number; // default 100
   softDelete?: string;
-  uniqueFields?: string[];
+  unique?: UniqueRule[]; // declarative uniqueness, every write surface
+  references?: Record<string, ReferenceRule>; // declarative FK existence
   slugs?: string[];
   tenancy?: boolean | ResourceTenancyConfig;
   // Access is fail-closed: no roles/permissions/authorize denies
@@ -304,7 +305,8 @@ export interface ResourceConfig<TTable = unknown, TSelect = unknown, TInsert = u
   aggregate?: boolean | ResourceAggregateConfig; // mounts only with "aggregate" in methods
   import?: ResourceImportConfig<TTable>; // mounts only with "import" in methods + import plugin
   realtime?: boolean | { enabled?: boolean; channel?: string; maxSubscribers?: number; maxBufferedEvents?: number; reauthIntervalMs?: number };
-  hidden?: (keyof TSelect)[];
+  hidden?: (keyof TSelect)[]; // server-only; before-hook may set, client cannot
+  writeOnly?: (keyof TSelect)[]; // client may send, never read back
   transform?: (record: TSelect, appContext: AppContext) => any | Promise<any>;
   cache?: { enabled: boolean; ttl?: number; keyBy?: (appContext: AppContext, query: Record<string, string>) => string | undefined };
   rateLimit?: RateLimitConfig<Env, AppContext>;

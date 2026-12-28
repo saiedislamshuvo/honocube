@@ -2,7 +2,7 @@
 export {
   extractTableSchema,
   extractValidatorSchema,
-  renderScalarDocsHtml,
+  renderDocsHtml,
   generateOpenApiSpec,
   type OpenApiSpecOptions,
 } from "../http/spec.js";

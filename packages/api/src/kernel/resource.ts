@@ -8,6 +8,7 @@ import { createAuditSeams } from "../plugin/audit.js";
 import { createPolicyEnforcer } from "../policy/index.js";
 import { resolveAppContext } from "../policy/request-context.js";
 import { validateFieldRules } from "../policy/access/field.js";
+import { validateConstraints } from "./constraints.js";
 import { checkAccessPreload, checkRowAccess } from "../policy/access/permission.js";
 import { createProjector } from "../kernel/projection.js";
 import { getTimestampFieldsFor } from "../kernel/timestamps.js";
@@ -95,11 +96,15 @@ export function defineResourceRouter<
   // Fail fast on unrecognized field-rule shapes (H13): a typo'd rule must
   // throw here, not silently disable FLAC at request time.
   validateFieldRules(config);
+  validateConstraints(config);
   // Startup warning: secret-looking columns not in `hidden` (and not
   // field-rule denied) will be returned by list/detail/create/update.
   // Clones shipped key_hash/token_hash readable this way — warn loud.
   {
-    const hidden = new Set<string>((config.hidden as string[] | undefined) ?? []);
+    const hidden = new Set<string>([
+      ...((config.hidden as string[] | undefined) ?? []),
+      ...((config.writeOnly as string[] | undefined) ?? []),
+    ]);
     const fieldRules: Record<string, any> = (config as any).fields ?? {};
     const columns = new Set<string>([
       ...Object.keys((config.table as any) ?? {}),
@@ -115,8 +120,9 @@ export function defineResourceRouter<
     if (exposed.length > 0) {
       const message =
         `[HonoCube] Resource '${config.name}': secret-looking field(s) ` +
-        `${exposed.join(", ")} are not in hidden — they will be returned ` +
-        `by list/detail/create/update. Add them to hidden: [${exposed.map((f) => `"${f}"`).join(", ")}].`;
+        `${exposed.join(", ")} are not in hidden/writeOnly — they will be returned ` +
+        `by list/detail/create/update. Add server-generated secrets to hidden, ` +
+        `client-supplied secrets to writeOnly: [${exposed.map((f) => `"${f}"`).join(", ")}].`;
       if (globalConfig?.logger?.warn) globalConfig.logger.warn(message);
       else console.warn(message);
     }

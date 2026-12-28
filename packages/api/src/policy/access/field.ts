@@ -40,12 +40,23 @@ export function isRecordIndependentFieldRule(rule: unknown, globalConfig: any): 
  * control at request time (H13). Fail fast, fail loud.
  */
 export function validateFieldRules(config: any): void {
-  if (config?.hidden !== undefined) {
-    if (!Array.isArray(config.hidden) || config.hidden.some((f: any) => typeof f !== "string")) {
-      throw new Error(
-        `Resource '${config.name}': 'hidden' must be an array of field names.`
-      );
+  for (const key of ["hidden", "writeOnly"] as const) {
+    if (config?.[key] !== undefined) {
+      if (!Array.isArray(config[key]) || config[key].some((f: any) => typeof f !== "string")) {
+        throw new Error(
+          `Resource '${config.name}': '${key}' must be an array of field names.`
+        );
+      }
     }
+  }
+  const overlap = ((config?.hidden as string[] | undefined) ?? []).filter((f) =>
+    ((config?.writeOnly as string[] | undefined) ?? []).includes(f)
+  );
+  if (overlap.length > 0) {
+    throw new Error(
+      `Resource '${config.name}': field(s) ${overlap.join(", ")} are in both 'hidden' ` +
+        `(server-only, client cannot write) and 'writeOnly' (client may write, never read). Pick one.`
+    );
   }
   if (config?.fields === undefined) return;
   if (typeof config.fields !== "object" || config.fields === null || Array.isArray(config.fields)) {
@@ -218,7 +229,10 @@ async function resolveDeniedReadFields(
   globalConfig: any,
   appContext: any
 ): Promise<Set<string>> {
-  const denied = new Set<string>((config.hidden as string[] | undefined) ?? []);
+  const denied = new Set<string>([
+    ...((config.hidden as string[] | undefined) ?? []),
+    ...((config.writeOnly as string[] | undefined) ?? []),
+  ]);
   for (const [fieldName, rule] of Object.entries((config.fields ?? {}) as Record<string, any>)) {
     if (rule?.read !== undefined && !(await evaluateFieldRule(rule.read, globalConfig, appContext))) {
       denied.add(fieldName);

@@ -1,6 +1,6 @@
-# OpenAPI & Scalar Documentation
+# OpenAPI Documentation
 
-HonoCube includes a built-in, zero-dependency **OpenAPI 3.1.0 specification generator** and an interactive **Scalar API Reference** viewer.
+HonoCube includes a built-in, zero-dependency **OpenAPI 3.1.0 specification generator** and a **self-contained docs viewer** (no CDN, works offline/CSP). Pass `docs.scriptUrl` with a Scalar script you self-host to opt into the Scalar renderer.
 
 It generates standard OpenAPI metadata by introspecting your Drizzle tables and Standard Schema (Zod, Valibot, ArkType) validators—requiring zero duplicate route schemas or JSDoc annotations.
 
@@ -23,7 +23,7 @@ export const api = app.defineApi(
     docs: {
       // Fail-closed: docs require an authorize hook (or explicit public: true).
       authorize: async (c, appContext) => appContext?.role === "admin",
-      path: "/docs",            // Interactive Scalar UI endpoint
+      path: "/docs",            // Docs UI endpoint (self-contained by default)
       specPath: "/openapi.json", // Raw OpenAPI 3.1 JSON endpoint
       title: "My Application API",
       version: "1.0.0",
@@ -34,7 +34,7 @@ export const api = app.defineApi(
 ```
 
 When you start your server:
-- Open `http://localhost:3000/docs` to view the interactive Scalar dashboard with instant request testing and schema explorer.
+- Open `http://localhost:3000/docs` to view the operation list (rendered from the spec, same origin). For the interactive Scalar dashboard, self-host its script and set `docs.scriptUrl: "/assets/scalar.js"`.
 - Fetch `http://localhost:3000/openapi.json` to inspect the raw OpenAPI 3.1.0 JSON document.
 
 ---
@@ -46,7 +46,8 @@ Pass an object to `docs` in `app.defineApi`:
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `enabled` | `boolean` | `true` | Set to `false` to disable docs in production or testing. |
-| `path` | `string` | `"/docs"` | The path where the interactive Scalar UI is served. |
+| `path` | `string` | `"/docs"` | The path where the docs UI is served. |
+| `scriptUrl` | `string` | `undefined` | Self-hosted Scalar script URL. Omitted = built-in viewer, zero external requests. |
 | `specPath` | `string` | `"/openapi.json"` | The path where the OpenAPI JSON schema is served. |
 | `title` | `string` | `"HonoCube API"` | The title displayed in the API documentation. |
 | `version` | `string` | `"2.0.2"` | The semantic API version in the OpenAPI metadata. Set it to your API's version. |
@@ -97,7 +98,7 @@ To prevent boot latency or memory spikes in serverless environments (Cloudflare 
 - Standard API requests (`POST /orders`, `GET /users`) never trigger the documentation generator and incur 0ms overhead.
 
 ### Static CDN Mode
-In ultra-constrained environments, you can host your `openapi.json` statically on a CDN and instruct the Scalar UI to point directly to it:
+In ultra-constrained environments, you can host your `openapi.json` statically on a CDN and instruct the docs UI to point directly to it:
 
 ```typescript
 export const api = app.defineApi(resources, {

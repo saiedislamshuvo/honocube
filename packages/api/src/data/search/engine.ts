@@ -404,7 +404,10 @@ export function buildFulltextCondition(
  */
 export function indexableSearchFields(config: any): string[] {
   const fields = ((config?.search?.fields || []) as string[]);
-  const hidden = new Set<string>((config?.hidden as string[] | undefined) ?? []);
+  const hidden = new Set<string>([
+    ...((config?.hidden as string[] | undefined) ?? []),
+    ...((config?.writeOnly as string[] | undefined) ?? []),
+  ]);
   return fields.filter((f) => {
     if (hidden.has(f)) return false;
     const rule = config?.fields?.[f];

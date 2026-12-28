@@ -53,6 +53,16 @@ export async function batchUpdateResources(deps: any, c: any) {
       data: { ...data },
       relationsData: data,
       predicate: buildRecordPredicate(id, appContext, adapter, tenancy.writeTenantCondition || tenancy.tenantCondition),
+      // Per-record hooks run for batch units exactly as for a
+      // single PATCH (true-gaps v3): in per-row mode the batch
+      // hook cannot see each patch, so guards belong here.
+      beforeHook: config.hooks?.beforeUpdate
+        ? async (tx: any, stmts: any[], hookedData: any) =>
+            config.hooks.beforeUpdate(id, hookedData, c, tx, appContext, stmts)
+        : undefined,
+      afterHook: config.hooks?.afterUpdate
+        ? async (tx: any, record: any) => config.hooks.afterUpdate(record, c, tx, appContext)
+        : undefined,
     }));
   };
 
