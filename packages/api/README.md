@@ -461,7 +461,9 @@ consistent), or your own `RateLimitStore`. No table by default.
 Observability is opt-in hooks, no vendor package:
 `observability: { slowMs, onRequest, onSlowRequest, onError }`
 emits structured `{ requestId, resource, method, path, status,
-durationMs, slow }` and sets `x-request-id`; `createMemoryMetrics()`
+durationMs, slow }` and sets `x-request-id`; `onError` receives
+the root-cause error behind every 5xx response (client-facing
+bodies stay generic); `createMemoryMetrics()`
 is a small in-memory sink. Absent config = no middleware.
 
 Benchmark: `node scripts/benchmark.mjs --rows 10000 --concurrency 20`
@@ -479,6 +481,25 @@ watch `max_connections` across instances; SQLite/D1 — no pool,
 single writer, batch writes, index filter/sort columns. Size pools
 by DB CPU, not app instances: total connections ≈ 2× DB cores is a
 sane starting ceiling.
+
+SQLite concurrency: SQLite has one writer, and a libSQL
+`:memory:`/embedded client has one connection, which an open
+interactive transaction holds exclusively — concurrent
+updates/transitions used to fail with `TRANSACTION_ACTIVE` /
+`SQLITE_BUSY` 500s. The Drizzle adapter therefore queues SQLite
+operations within the process by default (reads in parallel,
+batches and single writes one at a time alongside reads,
+interactive transactions alone), shared across every adapter
+wrapping the same client, and retries transient busy contention a
+bounded number of times. Inside a transaction callback, write
+through the `tx` adapter you were handed, never the root adapter.
+`createDrizzleAdapter(db, { dialect: "sqlite", sqliteConcurrency:
+"parallel" })` disables the queue — only when your driver truly
+supports concurrent write transactions and you handle
+`SQLITE_BUSY` yourself. The queue is per-process: several
+processes sharing one SQLite file still contend at the file, so
+enable WAL and a per-connection `busy_timeout` there (or run one
+process). PostgreSQL/MySQL are never queued.
 
 
 ## License

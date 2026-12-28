@@ -12,6 +12,27 @@ import type { AppLogger, ObservabilityConfig, RequestObservation } from "../type
  * developer's driver; per-SQL timing belongs to their DB logger).
  */
 
+/**
+ * Where the resource error handler stashes a 5xx root cause for the
+ * observability middleware. Hono's `app.onError` converts a thrown
+ * error into the error envelope before middleware `next()` resumes,
+ * so without this hand-off the middleware only ever saw a bare 500
+ * status and `onError` never fired for real failures (the root
+ * cause reached only the framework logger). `logged` records
+ * whether the handler already logged it, so the middleware does
+ * not log the same error twice.
+ */
+const OBSERVED_ERROR_KEY = "honocube.observedError";
+
+/** Internal: record a request's 5xx root cause for observability. */
+export function recordObservedError(c: Context, error: unknown, logged: boolean): void {
+  try {
+    c.set(OBSERVED_ERROR_KEY as never, { error, logged } as never);
+  } catch {
+    // A context that refuses the stash must not break error handling.
+  }
+}
+
 export function resolveRequestId(c: Context): string {
   const incoming = c.req.header("x-request-id");
   if (incoming && /^[A-Za-z0-9._-]{1,128}$/.test(incoming)) return incoming;
@@ -33,19 +54,35 @@ export function createObservabilityMiddleware(
     c.header("x-request-id", requestId);
     const started = performance.now();
     let error: unknown;
+    let errorAlreadyLogged = false;
     try {
       await next();
     } catch (err) {
       error = err;
       throw err;
     } finally {
+      // The resource error handler converts throws into the error
+      // envelope inside next(), so recover the root cause it
+      // stashed; a bare 5xx with no stash (user middleware
+      // answering 500 directly) still reaches onError.
+      if (!error) {
+        const stashed = c.get(OBSERVED_ERROR_KEY as never) as
+          | { error: unknown; logged: boolean }
+          | undefined;
+        if (stashed) {
+          error = stashed.error;
+          errorAlreadyLogged = stashed.logged;
+        } else if (c.res.status >= 500) {
+          error = new Error(`Request failed with status ${c.res.status}`);
+        }
+      }
       const durationMs = Math.round((performance.now() - started) * 100) / 100;
       const observation: RequestObservation = {
         requestId,
         resource: resourceName,
         method: c.req.method,
         path: c.req.path,
-        status: error ? 500 : c.res.status,
+        status: error && c.res.status < 500 ? 500 : c.res.status,
         durationMs,
         slow: durationMs >= slowMs,
         ...(error ? { error: error instanceof Error ? error.message : String(error) } : {}),
@@ -58,9 +95,9 @@ export function createObservabilityMiddleware(
         // Observability must never break the request path.
       }
       if (config.log !== false && logger) {
-        if (error) logger.error("request failed", error, observation);
+        if (error && !errorAlreadyLogged) logger.error("request failed", error, observation);
         else if (observation.slow) logger.warn("slow request", observation);
-        else logger.info("request", observation);
+        else if (!error) logger.info("request", observation);
       }
     }
   };
