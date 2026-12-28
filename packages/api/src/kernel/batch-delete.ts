@@ -43,6 +43,12 @@ export async function batchDeleteResources(deps: any, c: any) {
       id,
       existing: rows[i],
       predicate: buildRecordPredicate(id, appContext, adapter, tenancy.writeTenantCondition || tenancy.tenantCondition),
+      beforeHook: config.hooks?.beforeDelete
+        ? async (tx: any, stmts: any[]) => config.hooks.beforeDelete(id, c, tx, appContext, stmts)
+        : undefined,
+      afterHook: config.hooks?.afterDelete
+        ? async (tx: any) => config.hooks.afterDelete(id, c, tx, appContext)
+        : undefined,
     }));
   };
 

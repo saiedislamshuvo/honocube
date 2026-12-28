@@ -9,7 +9,9 @@ import { createImportPlugin, defineImport } from "../../../import/src/index.js";
  * `deletedAt` (softDelete), `version` (versionControl), `createdAt`/
  * `updatedAt` (timestamps) and `hidden` fields must never be
  * mass-assigned from a client payload — with or without a validator,
- * and not via a hook/validator transform either. The version field on
+ * and not via a validator transform. A before-hook (trusted server
+ * code) may set a `hidden` field — that is server generation — but
+ * never the other system fields. The version field on
  * an update is the expected-version OCC input: checked, then
  * overwritten with the next version.
  */
@@ -59,7 +61,7 @@ describe("system-only fields (mass assignment)", () => {
     expect(row.price).toBeNull();
   });
 
-  it("create with a validator naming the fields, plus a hook reintroducing them, still strips", async () => {
+  it("create with a validator naming the fields, plus a hook reintroducing them, strips all but hidden", async () => {
     const { adapter } = await createTestDb();
     const app = createApp({ adapter });
     const resource = app.defineResource(config({
@@ -78,7 +80,14 @@ describe("system-only fields (mass assignment)", () => {
 
     const res = await resource.request("/", json({ title: "b", ...SPOOF }));
     expect(res.status).toBe(201);
-    expectNotSpoofed(await rowByTitle(adapter, "b"));
+    const row = await rowByTitle(adapter, "b");
+    // deletedAt/version/timestamps: stripped even from the hook.
+    expect(row.deletedAt).toBeNull();
+    expect(row.version).not.toBe(999);
+    expect(String(row.createdAt)).not.toContain("2000-01-01");
+    // hidden price: the hook is trusted server code generating it;
+    // the client's identical value was stripped before the hook ran.
+    expect(row.price).toBe(424242);
   });
 
   it("update: version is OCC input only; deletedAt/createdAt/hidden cannot be set", async () => {

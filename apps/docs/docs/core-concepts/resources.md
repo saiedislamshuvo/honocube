@@ -61,7 +61,10 @@ docs with `docs.authorize` instead of `docs.public`. See
 | `webhooks` | `ResourceWebhooksConfig` | Transactional outbox event dispatching with HMAC-SHA256 signatures. |
 | `tenancy` | `boolean \| ResourceTenancyConfig` | Per-resource tenancy override: `{ field }` renames the tenant column, `{ skip: true }` declares a shared/global table, `{ inheritFromParent / masterData }` shares parent-tenant master data. The tenant itself is resolved by the global `tenancy` config in `createApp` — there is no per-resource resolver. |
 | `fields` | `Record<string, FieldRule>` | Field-Level Access Control: per-field `read` / `write` rules (`boolean`, role list, permission string via `auth.can`, or predicate) plus optional `mask`. Unknown rule shapes deny and fail startup validation. |
-| `hidden` | `(keyof TSelect)[]` | Fields stripped from every response and system payload (outbox/audit/webhook); cannot be opted back in. Put secret columns here (`keyHash`, `tokenHash`, `passwordHash`) — startup warns when a secret-looking field is not hidden. |
+| `hidden` | `(keyof TSelect)[]` | Server-only fields: stripped from every response/system payload, never accepted from the client, cannot be opted back in. A before-hook may set them (server-generated `keyHash`/token). Startup warns when a secret-looking field is in neither `hidden` nor `writeOnly`. |
+| `writeOnly` | `(keyof TSelect)[]` | Client may send (validator + field write rules apply, before-hook may hash), never read back: absent from responses, search/filter, audit/outbox, and the read schema (present in the write schema). For passwords/webhook secrets. |
+| `unique` | `UniqueRule[]` | Declarative uniqueness on every write: `["sku", ["tenantId","code"], { fields: ["email"], ignoreCase: true }]`. Tenant-scoped, live rows only, intra-batch duplicates caught, 409 `UNIQUE_CONFLICT`. Keep a DB unique index as the race backstop (its violation also maps to 409). Replaces restore-only `uniqueFields`. |
+| `references` | `Record<string, ReferenceRule>` | Declarative FK existence: `{ customerId: customers }` or `{ customerId: { table: customers, softDelete: "deletedAt" } }`. Ghost/trashed/cross-tenant targets answer 422 `REFERENCE_NOT_FOUND`. |
 | `includeRestrictedFields` | `boolean \| string[]` | Opt FLAC-restricted fields back into system payloads (outbox/audit/webhook). Default: restricted fields are stripped/masked there too. |
 | `computed` | `Record<string, Function>` | Virtual fields computed at query time. |
 | `namingSeries` | `ResourceNamingSeriesConfig` | Auto-generated sequential business identifiers (e.g. `INV-2026-#####`), allocated from the atomic `naming_counters` table — create (and, when upgrading, seed) it first or allocation fails loudly. |
@@ -83,9 +86,13 @@ All other operations are explicit opt-ins via `methods` — batch, aggregate, im
 
 Create, update, delete, batch-update, batch-delete, import rows and
 sync-downstream all run the same sequence: per-record
-authorization, field-level write policy, workflow state/locks, hooks,
-validation, then **re-sanitization** of whatever the hook/validator
-produced (field policy, tenant, workflow status), the write itself, and
+authorization, field-level write policy, workflow state/locks,
+**validation, then hooks** (a before-hook receives validated,
+normalized data — guard hooks never re-check raw scalars), then
+**re-sanitization** of whatever the hook produced (field policy,
+tenant, workflow status; `hidden`/`writeOnly` secrets a hook sets
+are preserved), declarative `unique`/`references` checks, the write
+itself, and
 audit/outbox/search/event/cache effects. No surface can skip a step
 another surface enforces.
 
@@ -154,17 +161,29 @@ validator: {
 Hooks allow you to inject logic at various stages of the request lifecycle:
 
 - `beforeFetch` / `afterFetch`
-- `beforeCreate` / `afterCreate`
-- `beforeUpdate` / `afterUpdate`
-- `beforeDelete` / `afterDelete`
+- `beforeCreate` / `afterCreate` (also per record in batch-create)
+- `beforeUpdate` / `afterUpdate` (also per record in batch-update)
+- `beforeDelete` / `afterDelete` (also per record in batch-delete)
+- `beforeBatchCreate` / `afterBatchCreate`, `beforeBatchUpdate` /
+  `afterBatchUpdate`, `beforeBatchDelete` / `afterBatchDelete` —
+  once per batch, seeing every sibling row; substituted
+  records/ids are prepared from scratch
+- `beforeImport` / `afterImport`
+
+Order per record is fixed: authorization → field policy → workflow →
+**validator → before-hook** → re-sanitization → `unique`/`references`
+checks → write. A before-hook receives validated, normalized data
+(trim/lowercase in the validator, not the hook); its return is
+re-sanitized but not re-validated, and it may set `hidden`
+(server-generated secret) or transform `writeOnly` (hashing).
 
 ```typescript
 hooks: {
   beforeCreate: async (data, c, tx, appContext) => {
-    // Mutate or replace the payload; whatever you return is
+    // data is already validated. Enrich it; the return value is
     // re-sanitized (field policy, tenant, workflow status)
     // before the write — hooks cannot bypass policy.
-    return { ...data, title: data.title.trim() };
+    return { ...data, slug: slugify(data.title) };
   },
 }
 ```

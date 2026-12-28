@@ -532,12 +532,21 @@ export function deriveFieldsFromResource(
   const hidden = new Set<string>(
     Array.isArray(resource?.hidden) ? resource.hidden.map(String) : []
   );
+  const writeOnly = new Set<string>(
+    Array.isArray(resource?.writeOnly) ? resource.writeOnly.map(String) : []
+  );
   const fieldRules =
     resource?.fields && typeof resource.fields === "object" ? resource.fields : {};
   for (const [key, field] of Object.entries(result)) {
     const rule = fieldRules[key];
     if (hidden.has(key) || rule?.read === false) {
       result[key] = { ...field, visible: false, readOnly: true };
+      continue;
+    }
+    if (writeOnly.has(key)) {
+      // Never read back, but the form must still offer the input
+      // (password/secret entry): editable, not a display field.
+      result[key] = { ...field, readOnly: false };
       continue;
     }
     if (rule?.write === false) {

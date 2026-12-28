@@ -22,13 +22,14 @@ import {
   resolveWriteGuardShape,
   type WriteGuardShape,
 } from "../schema/write-guard.js";
+import { checkConstraints, mapConstraintError } from "./constraints.js";
 
 /**
  * The shared write pipeline (epic #384 phase 3).
  *
  * Before this module every write surface — create, update, delete,
  * batch-update, batch-delete, import rows and sync-downstream —
- * hand-rolled its own authorize → FLAC → workflow → hook → validator →
+ * hand-rolled its own authorize → FLAC → workflow → validator → hook →
  * write → effects sequence, and each omitted or reordered something
  * different: batch/import could set workflow status directly, import had
  * no per-record authorize/audit/outbox, and no path re-sanitized after
@@ -138,9 +139,11 @@ export function createWritePipeline(deps: any) {
    * A field is system-only only when the kernel manages it: a plain
    * `version`/`createdAt` column with no versionControl/timestamps
    * config stays an ordinary business field. Stripped from the raw
-   * payload before FLAC/validator/hooks and again in resanitize, so
-   * no write surface (create/update/batch/import/sync/transition)
-   * and no hook/validator transform can mass-assign them. The one
+   * client payload before FLAC/validator and again in resanitize, so
+   * no client payload or validator transform can mass-assign them.
+   * The one deliberate exception is a before-hook (trusted server
+   * code) setting a `hidden` field: that is server generation of a
+   * secret column, preserved through resanitize via `keep`. The one
    * exception is the version field on an update payload, which is
    * the expected-version *input* to OCC — it is checked against the
    * stored value and overwritten with the next version, never
@@ -156,9 +159,10 @@ export function createWritePipeline(deps: any) {
     return fields;
   };
 
-  const stripSystemFields = (unit: any, data: any) => {
+  const stripSystemFields = (unit: any, data: any, keep?: Set<string>) => {
     if (!data || typeof data !== "object") return data;
     for (const field of systemFields()) {
+      if (keep?.has(field)) continue;
       if (unit.kind === "update" && versionControl && field === versionControl.field) {
         continue; // expected-version input; overwritten in prepare step 10
       }
@@ -205,7 +209,7 @@ export function createWritePipeline(deps: any) {
    * denied field. Fields the workflow transition itself contributed
    * (transition.fields / beforeTransition) are exempt from FLAC only.
    */
-  const resanitize = async (ctx: any, unit: any, data: any) => {
+  const resanitize = async (ctx: any, unit: any, data: any, keepSecrets?: Set<string>) => {
     const trusted = unit.trustedFields ?? {};
     const trustedValues: Record<string, any> = {};
     for (const key of Object.keys(trusted)) {
@@ -214,7 +218,7 @@ export function createWritePipeline(deps: any) {
     const out = { ...data };
     if (config.fields) {
       for (const [fieldName, rule] of Object.entries(config.fields as Record<string, any>)) {
-        if (rule.write !== undefined && fieldName in out && !(fieldName in trustedValues)) {
+        if (rule.write !== undefined && fieldName in out && !(fieldName in trustedValues) && !keepSecrets?.has(fieldName)) {
           let allowed: boolean;
           if (isRecordIndependentFieldRule(rule.write, globalConfig)) {
             const hoist = flacWriteHoist(ctx);
@@ -237,7 +241,7 @@ export function createWritePipeline(deps: any) {
     if (unit.kind !== "create") {
       if ("id" in out && String(out.id) !== String(unit.id)) delete out.id;
     }
-    stripSystemFields(unit, out);
+    stripSystemFields(unit, out, keepSecrets);
 
     if (unit.kind === "create") {
       // A foreign tenant reintroduced by hook/validator is overwritten
@@ -323,7 +327,7 @@ export function createWritePipeline(deps: any) {
     // 2. System-only fields are stripped first (never client-written,
     //    with or without a validator), then FLAC sanitize (per row) +
     //    plugin write-validation seam.
-    let data = await sanitizeWritePayload(
+    const data = await sanitizeWritePayload(
       stripSystemFields(unit, { ...unit.data }),
       ctx.appContext, unit.existing, flacWriteHoist(ctx)
     );
@@ -400,22 +404,18 @@ export function createWritePipeline(deps: any) {
       }
     }
 
-    // 5. Tenant assertion before the hook sees the payload.
+    // 5. Tenant assertion before the validator/hook see the payload.
     if (unit.kind === "create") applyWriteTenant(data, unitTenancy(ctx, unit));
     else assertTenantImmutable(ctx, unit, data);
 
-    // 6. Before-hook (skipped in dry run: hooks may have side effects).
-    if (unit.beforeHook && !dryRun) {
-      const hooked = await unit.beforeHook(tx, stmts, data);
-      if (hooked) {
-        data = hooked;
-        // A hook may also reshape nested relation payloads.
-        if (relationNames().some((n) => n in hooked)) unit.relationsData = hooked;
-      }
-    }
-
-    // 7. Validator. Relation payloads are not table columns; they travel
-    //    separately (unit.relationsData) and are written by syncRelations.
+    // 6. Validator FIRST (true-gaps v3): guard hooks receive
+    //    validated, normalized data and never re-check raw scalars
+    //    or answer 409 for input that is really a 400. Relation
+    //    payloads are not table columns; they travel separately
+    //    (unit.relationsData) and are written by syncRelations.
+    //    `hidden` fields were stripped above, so the validator
+    //    never sees a client-supplied secret; `writeOnly` fields
+    //    are present, so a required password validates normally.
     let validated: any;
     if (unit.skipValidator || !config.validator) {
       validated = { ...data };
@@ -423,10 +423,55 @@ export function createWritePipeline(deps: any) {
       const validators = resolveValidators(config.validator);
       validated = await validateWith(unit.kind === "create" ? validators.create : validators.update, data);
     }
-    for (const name of relationNames()) delete validated[name];
-
-    // 8. Post-validation re-sanitize: FLAC + tenant + workflow + status.
+    // Relation payloads travel separately for the write, but the
+    // hook still sees them (it may reshape nested children).
+    const relationValues: Record<string, any> = {};
+    for (const name of relationNames()) {
+      if (name in validated) relationValues[name] = validated[name];
+      else if (unit.relationsData && name in unit.relationsData) {
+        relationValues[name] = unit.relationsData[name];
+      }
+      delete validated[name];
+    }
+    // Re-sanitize the validator output before the hook: a transform
+    // or default cannot reintroduce a FLAC-denied/system field.
     validated = await resanitize(ctx, unit, validated);
+    if (config.metadata === true) delete validated.metadata;
+
+    // 7. Before-hook (skipped in dry run: hooks may have side
+    //    effects). Trusted server code: its return is re-sanitized
+    //    (FLAC/tenant/workflow) but not re-validated, and it MAY set
+    //    `hidden` (server-generated secret) and transform
+    //    `writeOnly` (hashing) — those fields are preserved through
+    //    the final re-sanitize. A hook that needs a field the
+    //    validator requires must let the validator supply/default
+    //    it; hooks enrich validated data, they no longer feed it.
+    const keepSecrets = new Set<string>();
+    if (unit.beforeHook && !dryRun) {
+      const hooked = await unit.beforeHook(tx, stmts, { ...validated, ...relationValues });
+      if (hooked) {
+        validated = { ...hooked };
+        // A hook may also reshape nested relation payloads.
+        if (relationNames().some((n) => n in hooked)) unit.relationsData = hooked;
+      }
+      for (const field of [
+        ...((config.hidden as string[] | undefined) ?? []),
+        ...((config.writeOnly as string[] | undefined) ?? []),
+      ]) {
+        if (field in validated) keepSecrets.add(field);
+      }
+      for (const name of relationNames()) delete validated[name];
+      validated = await resanitize(ctx, unit, validated, keepSecrets);
+    }
+
+    // 8. Declarative unique/reference checks on the final values.
+    //    Skipped in dry run only for references/unique DB reads?
+    //    No: a dry run must report the same conflicts, so checks run
+    //    (they are reads). The seen-set is per executeWrites call.
+    if (!unit.skipConstraints) {
+      options.constraintSeen ??= new Set<string>();
+      await checkConstraints(config, ctx, unit, tx, validated, options.constraintSeen);
+    }
     // Payload metadata is not a record column: it persists through
     // the writeSink seam, never through the resource table. A hook or
     // validator reintroducing it does not change the authoritative
@@ -1059,7 +1104,21 @@ export function createWritePipeline(deps: any) {
     );
   };
 
-  const executeWrites = async (ctx: any, units: any[], options: any = {}) => {
+  // Any plugin validateWrite may read through its own store (the
+  // metadata plugin awaits its seed there). If prepare ran inside
+  // the write transaction, a single-connection driver (PGlite)
+  // queues that read behind the open transaction and the request
+  // deadlocks — for EVERY resource, not only metadata-enabled ones
+  // (true-gaps v3). Prepare outside whenever a real transaction
+  // will open and such a plugin is installed; batch-routed writes
+  // open no transaction and keep batch assembly.
+  const hasWriteValidators = (): boolean =>
+    [...new Set<any>([
+      ...((globalConfig?.plugins as any[] | undefined) ?? []),
+      ...(((config as any).plugins as any[] | undefined) ?? []),
+    ])].some((plugin) => typeof plugin?.validateWrite === "function");
+
+  const executeWritesInner = async (ctx: any, units: any[], options: any = {}) => {
     const atomicity = options.atomicity ?? "atomic";
     const dryRun = options.dryRun === true;
 
@@ -1098,7 +1157,7 @@ export function createWritePipeline(deps: any) {
           // the transaction is open. (Batch-routed metadata writes
           // keep batch assembly + enlistment.)
           const metadataPrepareOutside =
-            config.metadata === true &&
+            (config.metadata === true || hasWriteValidators()) &&
             (needsForcedTransaction(ctx, [unit]) ||
               resolveStrategy(ctx.adapter) === "transaction");
           const forceTxUnit =
@@ -1145,7 +1204,10 @@ export function createWritePipeline(deps: any) {
             record: unitWritten[0]?.record,
           });
         } catch (error) {
-          outcomes.push({ unit, status: "error", error });
+          // A failed partial unit must not block a later sibling
+          // with the same unique value: release its seen keys.
+          for (const key of unit.constraintKeys ?? []) options.constraintSeen?.delete(key);
+          outcomes.push({ unit, status: "error", error: mapConstraintError(error) ?? error });
         }
       }
       await runAfterCommit(ctx, written, options);
@@ -1169,7 +1231,7 @@ export function createWritePipeline(deps: any) {
     const prepareOutsideTx =
       casForceTx ||
       units.some(isTransactionalUnit) ||
-      (config.metadata === true &&
+      ((config.metadata === true || hasWriteValidators()) &&
         (forceTx || resolveStrategy(ctx.adapter) === "transaction"));
     let written: Array<{ unit: any; record: any }>;
     if (prepareOutsideTx) {
@@ -1270,6 +1332,16 @@ export function createWritePipeline(deps: any) {
       if (unit.afterTransition) await unit.afterTransition(record);
     }
     await effects.runPostCommitEffects(ctx, written, options);
+  };
+
+  const executeWrites = async (ctx: any, units: any[], options: any = {}) => {
+    try {
+      return await executeWritesInner(ctx, units, options);
+    } catch (error) {
+      // DB unique/FK constraint = race backstop behind the
+      // declarative checks; answer the same clean 409/422.
+      throw mapConstraintError(error) ?? error;
+    }
   };
 
   return { executeWrites, prepareUnit, effects };

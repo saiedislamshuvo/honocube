@@ -181,6 +181,18 @@ export type InferSelect<T> = T extends { $inferSelect: infer S } ? S : unknown;
  */
 export type InferInsert<T> = T extends { $inferInsert: infer I } ? I : unknown;
 
+/**
+ * Lifecycle hooks. Pipeline order per record is fixed:
+ * authorize -> FLAC sanitize -> workflow/naming/tenant -> validator
+ * -> before-hook -> re-sanitize -> unique/reference checks -> write.
+ * A before-hook therefore receives validated, normalized data (guard
+ * hooks never re-check raw scalars) and its return value is
+ * re-sanitized (FLAC/tenant/workflow) but not re-validated — hooks
+ * are trusted server code and may set `hidden`/`writeOnly` secrets.
+ * Batch hooks (`beforeBatchCreate` etc.) run once before any unit is
+ * prepared and receive the raw batch, so they can see sibling rows;
+ * records they substitute are prepared from scratch.
+ */
 export interface ResourceHooks<
   TSelect = unknown,
   TInsert = unknown,
@@ -625,6 +637,14 @@ export interface OpenApiDocsConfig {
   version?: string;
   description?: string;
   specUrl?: string;
+  /**
+   * Self-hosted Scalar script URL (e.g. "/assets/scalar.js"). When
+   * omitted the docs page is fully self-contained: a built-in viewer
+   * renders the spec with no external request (no CDN), so /docs
+   * works offline and under a strict CSP. Set this only to opt into
+   * the Scalar renderer from an origin you control.
+   */
+  scriptUrl?: string;
   include?: string[];
 }
 
@@ -1661,6 +1681,51 @@ export interface ResourceSearchConfig<TSelect = any> {
   fulltext?: ResourceFulltextConfig | true;
 }
 
+/**
+ * One declarative uniqueness rule, enforced by the write pipeline on
+ * create/update/batch/import (and restore): a string is a single
+ * field, an array is a composite, the object form adds options.
+ * Checks are tenant-scoped when tenancy is active, ignore
+ * soft-deleted rows, exclude the row being updated, catch duplicates
+ * inside one batch, and skip rows where any field is null (SQL
+ * unique semantics). This is a check-then-write guard for a clean
+ * 409 UNIQUE_CONFLICT — keep a database unique index as the race
+ * backstop; its violation is also mapped to 409.
+ */
+export type UniqueRule =
+  | string
+  | string[]
+  | {
+      fields: string[];
+      /** Compare string values case-insensitively (emails, slugs). */
+      ignoreCase?: boolean;
+      /**
+       * Scope the check to the caller's tenant (default true when
+       * tenancy is active and the table has the tenant column).
+       * `false` makes the value unique across all tenants.
+       */
+      tenant?: boolean;
+    };
+
+/**
+ * One declarative foreign-key existence rule: `references: {
+ * customerId: customers }` or the object form. The pipeline rejects
+ * a create/update/batch/import whose non-null value names no live
+ * row (422 REFERENCE_NOT_FOUND), tenant-scoped when the target table
+ * has the tenant column unless `tenancy: false` (global lookup
+ * tables). `key` defaults to "id"; `softDelete` names the target's
+ * soft-delete stamp so trashed targets do not count as existing.
+ * Updates that do not touch the field are not re-checked.
+ */
+export type ReferenceRule =
+  | unknown
+  | {
+      table: unknown;
+      key?: string;
+      softDelete?: string;
+      tenancy?: false;
+    };
+
 export interface ResourceConfig<
   TTable = unknown,
   TSelect = InferSelect<TTable>,
@@ -1689,14 +1754,16 @@ export interface ResourceConfig<
   maxBatchSize?: number;
   softDelete?: string;
   /**
-   * Fields whose values must be unique among live records. Restore checks
-   * these (plus columns declared `.unique()` in Drizzle) before
-   * resurrecting a trashed record and answers 409 UNIQUE_CONFLICT when a
-   * live record reused the value. Declare fields here when uniqueness is
-   * a partial index (`WHERE deleted_at IS NULL`) rather than a column
-   * constraint, which Drizzle metadata cannot see.
+   * Declarative uniqueness, enforced on every write surface (see
+   * UniqueRule). Replaces the old restore-only `uniqueFields`.
+   * `unique: ["sku", ["tenantId", "code"], { fields: ["email"], ignoreCase: true }]`
    */
-  uniqueFields?: string[];
+  unique?: UniqueRule[];
+  /**
+   * Declarative foreign-key existence (see ReferenceRule):
+   * `references: { customerId: customers, warehouseId: { table: warehouses, softDelete: "deletedAt" } }`
+   */
+  references?: Record<string, ReferenceRule>;
   slugs?: string[];
   tenancy?: boolean | ResourceTenancyConfig;
   roles?: string[] | MethodRoles;
@@ -1757,7 +1824,23 @@ export interface ResourceConfig<
   authorize?: (appContext: AppContext, action: ResourceMethodName, record?: TSelect) => boolean | Promise<boolean>;
 
   // UI/API Hints
+  /**
+   * Server-only fields: never returned by any read, spec, search,
+   * filter, audit or outbox payload, and never accepted from the
+   * client (stripped from payloads). A before-hook (trusted server
+   * code) MAY set them — that is how a NOT NULL secret column
+   * (`keyHash`, cart `token`) is server-generated on create.
+   */
   hidden?: (keyof TSelect)[];
+  /**
+   * Write-only fields: the client may send them (subject to field
+   * write rules and the validator — a required password works), a
+   * before-hook may transform them (hashing), but they are never
+   * returned, searched, filtered, or carried in spec/audit/outbox
+   * payloads. The write schema in the OpenAPI spec includes them;
+   * the read schema does not.
+   */
+  writeOnly?: (keyof TSelect)[];
 
   // Data Transformation
   transform?: (record: TSelect, appContext: AppContext) => unknown | Promise<unknown>;
@@ -1865,6 +1948,7 @@ export interface OneConfig<TTable = unknown> {
   referenceKey: string; // e.g., 'id' on the related table
   search?: string[]; // searchable fields in this relation
   hidden?: string[]; // hidden fields in this relation
+  writeOnly?: string[]; // write-only fields in this relation (never read)
   /**
    * Declare this relation global (no tenant column): related rows stay
    * visible under tenancy. Without it, a related row whose tenant value
@@ -1885,6 +1969,7 @@ export interface PivotConfig<TTable = unknown> {
   lookupBy?: string | string[] | string[][];
   search?: string[]; // searchable fields in the target table
   hidden?: string[]; // hidden fields in the target table
+  writeOnly?: string[]; // write-only fields in the target table
   /** Declare this relation global (no tenant column); see OneConfig.tenancy. */
   tenancy?: false;
 }
@@ -1899,6 +1984,7 @@ export interface ManyConfig<TTable = unknown> {
   lookupBy?: string | string[] | string[][];
   search?: string[]; // searchable fields in this relation
   hidden?: string[]; // hidden fields in this relation
+  writeOnly?: string[]; // write-only fields in this relation (never read)
   /**
    * Declare this relation global (no tenant column): related rows stay
    * visible under tenancy. Without it, a related row whose tenant value

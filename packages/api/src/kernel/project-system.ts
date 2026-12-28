@@ -42,7 +42,11 @@ export function systemRestrictedFields(config: any): Map<string, any> {
 
 /** Hidden field names for a resource (or relation) config. */
 export function systemHiddenFields(config: any): Set<string> {
-  return new Set<string>((config?.hidden as string[] | undefined) ?? []);
+  // writeOnly is equally never-readable for the system audience.
+  return new Set<string>([
+    ...((config?.hidden as string[] | undefined) ?? []),
+    ...((config?.writeOnly as string[] | undefined) ?? []),
+  ]);
 }
 
 /**

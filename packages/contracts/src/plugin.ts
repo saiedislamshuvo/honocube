@@ -424,6 +424,15 @@ export interface Plugin<AppContext = unknown> {
   /** Called once at app assembly — mount routes here (synchronous). */
   register(ctx: PluginContext<AppContext>): void;
   /**
+   * Boot work started at construction (e.g. metadata seeding).
+   * Await it at startup to surface failures before serving and to
+   * keep first-request writes off the seeding path; the kernel
+   * also prepares writes outside the transaction when a
+   * validateWrite plugin is installed, so an un-awaited seed
+   * cannot deadlock a single-connection driver.
+   */
+  ready?: Promise<void>;
+  /**
    * Kernel audit seam: receives the entries the kernel builds on mutations
    * (diffs included). Implementations persist through their own store port.
    */

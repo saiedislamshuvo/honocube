@@ -234,7 +234,7 @@ describe("soft-delete restore (epic #384 phase 6)", () => {
       validator: z.object({ sku: z.string() }),
       methods: ["list", "detail", "create", "delete", "restore"],
       softDelete: "deletedAt",
-      uniqueFields: ["sku"],
+      unique: ["sku"],
     } as any);
 
     const first = await (await resource.request("/", json({ sku: "SKU-1" }))).json();

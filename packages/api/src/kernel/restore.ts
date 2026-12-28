@@ -1,5 +1,6 @@
 import { ApiError } from "../utils/errors.js";
 import { checkAccessPreload, checkRowAccess } from "../policy/access/permission.js";
+import { normalizeUnique } from "./constraints.js";
 
 /**
  * Soft-delete restore endpoint (epic #384 phase 6):
@@ -60,10 +61,45 @@ export async function restoreResource(deps: any, c: any) {
   const cols = adapter.getColumns(config.table as any) as Record<string, any>;
   const ops = adapter.getOperators();
   const liveConditions = buildConstraintConditions(appContext, adapter, tenantCondition);
-  const declaredUnique = new Set<string>(config.uniqueFields ?? []);
+  // Declared `unique` rules (composite / ignoreCase / tenant:false
+  // included) with the same semantics as the write pipeline.
+  const declaredRules = normalizeUnique(config);
+  const declaredSingle = new Set(
+    declaredRules.filter((r) => r.fields.length === 1).map((r) => r.fields[0])
+  );
+  for (const rule of declaredRules) {
+    const values = rule.fields.map((f) => existingRecord[f]);
+    if (values.some((v: any) => v === undefined || v === null)) continue;
+    const conditions: any[] = [ops.isNull(cols[config.softDelete])];
+    if (rule.tenant && tenantCondition) conditions.push(tenantCondition);
+    rule.fields.forEach((field, i) => {
+      if (rule.ignoreCase && typeof values[i] === "string" && typeof adapter.getSql === "function") {
+        const sql = adapter.getSql();
+        conditions.push(sql`lower(${cols[field]}) = ${values[i].toLowerCase()}`);
+      } else if (!(rule.ignoreCase && typeof values[i] === "string")) {
+        conditions.push(ops.eq(cols[field], values[i]));
+      }
+    });
+    const conflicts = await adapter.findMany(config.table, {
+      where: (cCols: any, cOps: any) => cOps.and(...conditions),
+    });
+    const norm = (v: any) =>
+      rule.ignoreCase && typeof v === "string" ? v.toLowerCase() : String(v);
+    if (conflicts.some((r: any) =>
+      String(r.id) !== String(id) &&
+      rule.fields.every((f, i) => norm(r[f]) === norm(values[i]))
+    )) {
+      throw new ApiError(
+        409,
+        "UNIQUE_CONFLICT",
+        `Cannot restore: a live record already uses this ${rule.fields.join(", ")}.`,
+        { field: rule.fields[0], fields: rule.fields, ...(rule.fields.length === 1 ? { value: values[0] } : {}) }
+      );
+    }
+  }
   for (const [field, col] of Object.entries(cols)) {
     if (field === "id" || field === config.softDelete) continue;
-    if (!(col as any)?.isUnique && !declaredUnique.has(field)) continue;
+    if (!(col as any)?.isUnique || declaredSingle.has(field)) continue;
     const value = existingRecord[field];
     if (value === undefined || value === null) continue;
     const conflicts = await adapter.findMany(config.table, {
@@ -101,7 +137,7 @@ export async function restoreResource(deps: any, c: any) {
     // Database-level unique constraint (e.g. conflict outside the
     // caller's scope, invisible to the pre-check) is still a 409.
     const message = String(err?.message ?? err);
-    if (/unique/i.test(message) && !(err instanceof ApiError)) {
+    if (/unique|duplicate entry/i.test(message) && !(err instanceof ApiError)) {
       throw new ApiError(409, "UNIQUE_CONFLICT", "Cannot restore: a unique value is already in use by a live record.");
     }
     throw err;

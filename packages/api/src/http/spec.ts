@@ -85,24 +85,80 @@ export function extractValidatorSchema(validator: any, fallbackTable: any): Reco
   return extractTableSchema(fallbackTable);
 }
 
+const escapeHtml = (value: string): string =>
+  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
 /**
- * Renders the HTML page for the interactive Scalar API Reference.
- * Loaded via official Scalar CDN web component with zero npm dependencies.
+ * Renders the docs page. Default is fully self-contained (true-gaps
+ * v3): a small built-in viewer fetches the spec from the same origin
+ * and lists every operation — no CDN, no external request, works
+ * offline and under a strict CSP. Pass `scriptUrl` (docs config) to
+ * opt into the Scalar renderer from a script you self-host.
  */
-export function renderScalarDocsHtml(specUrl: string, title = "API Documentation"): string {
+export function renderDocsHtml(
+  specUrl: string,
+  title = "API Documentation",
+  scriptUrl?: string
+): string {
+  const safeTitle = escapeHtml(title);
+  const safeSpecUrl = escapeHtml(specUrl);
+  if (scriptUrl) {
+    return `<!doctype html>
+<html>
+  <head>
+    <title>${safeTitle}</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>body { margin: 0; padding: 0; }</style>
+  </head>
+  <body>
+    <script id="api-reference" data-url="${safeSpecUrl}"></script>
+    <script src="${escapeHtml(scriptUrl)}"></script>
+  </body>
+</html>`;
+  }
   return `<!doctype html>
 <html>
   <head>
-    <title>${title}</title>
+    <title>${safeTitle}</title>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <style>
-      body { margin: 0; padding: 0; }
+      body { font-family: system-ui, sans-serif; margin: 2rem; color: #111; }
+      h1 { font-size: 1.4rem; } .op { margin: .35rem 0; font-family: ui-monospace, monospace; }
+      .m { display: inline-block; min-width: 4.5rem; font-weight: 700; }
+      .sum { color: #555; font-family: system-ui, sans-serif; }
     </style>
   </head>
   <body>
-    <script id="api-reference" data-url="${specUrl}"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
+    <h1>${safeTitle}</h1>
+    <p>OpenAPI spec: <a href="${safeSpecUrl}">${safeSpecUrl}</a></p>
+    <div id="ops">Loading…</div>
+    <script id="api-reference" data-url="${safeSpecUrl}"></script>
+    <script>
+      fetch(${JSON.stringify(specUrl)}).then(function (r) { return r.json(); }).then(function (spec) {
+        var el = document.getElementById("ops"); el.textContent = "";
+        Object.keys(spec.paths || {}).sort().forEach(function (path) {
+          Object.keys(spec.paths[path]).forEach(function (method) {
+            var op = spec.paths[path][method] || {};
+            var row = document.createElement("div"); row.className = "op";
+            var m = document.createElement("span"); m.className = "m";
+            m.textContent = method.toUpperCase();
+            row.appendChild(m);
+            row.appendChild(document.createTextNode(path + " "));
+            if (op.summary) {
+              var sum = document.createElement("span"); sum.className = "sum";
+              sum.textContent = op.summary; row.appendChild(sum);
+            }
+            el.appendChild(row);
+          });
+        });
+        if (!el.childNodes.length) el.textContent = "No operations in spec.";
+      }).catch(function (e) {
+        document.getElementById("ops").textContent = "Failed to load spec: " + e.message;
+      });
+    </script>
   </body>
 </html>`;
 }
@@ -122,6 +178,10 @@ function restrictedFieldNames(config: any, mode: "read" | "write"): Set<string> 
     if (col && typeof col === "object" && col.name) names.add(String(col.name));
   };
   for (const field of (config?.hidden ?? []) as string[]) add(String(field));
+  // writeOnly appears in write schemas, never in read schemas.
+  if (mode === "read") {
+    for (const field of (config?.writeOnly ?? []) as string[]) add(String(field));
+  }
   for (const [field, rule] of Object.entries((config?.fields ?? {}) as Record<string, any>)) {
     const value = rule?.[mode];
     if (value !== undefined && value !== true) add(field);

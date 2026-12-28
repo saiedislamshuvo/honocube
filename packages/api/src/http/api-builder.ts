@@ -1,7 +1,7 @@
 import { Hono, Context } from "hono";
 import type { Plugin } from "@honocube/contracts";
 import type { ApiOptions, OpenApiDocsConfig, AppConfig, ExtractVersion, ApiApp, EventBusSubscriptionFilter } from "../types.js";
-import { generateOpenApiSpec, renderScalarDocsHtml } from "../http/spec.js";
+import { generateOpenApiSpec, renderDocsHtml } from "../http/spec.js";
 import { realtimeStreamResponse, DEFAULT_MAX_SUBSCRIBERS } from "../events/stream.js";
 import { subscriberCapReached } from "../events/visibility.js";
 import { resolveResourceMethods } from "../kernel/method-registry.js";
@@ -109,12 +109,12 @@ export function buildApi<
       return c.json(getSpec());
     });
 
-    // Serve interactive Scalar Documentation UI
+    // Serve documentation UI (self-contained unless scriptUrl self-hosts Scalar)
     api.get(docsPath, async (c) => {
       const denied = await docsGuard(c);
       if (denied) return denied;
       const fullSpecUrl = docsConfig?.specUrl || (version ? `/${version}${specPath}` : specPath);
-      return c.html(renderScalarDocsHtml(fullSpecUrl, docsConfig?.title || "HonoCube API Documentation"));
+      return c.html(renderDocsHtml(fullSpecUrl, docsConfig?.title || "HonoCube API Documentation", docsConfig?.scriptUrl));
     });
   }
 
