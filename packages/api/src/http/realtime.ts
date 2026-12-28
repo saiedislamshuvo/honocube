@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import { ApiError, errorBody, ValidationError } from "../utils/errors.js";
 import type { EventBusSubscriptionFilter } from "../types.js";
 import { resolveAppContext } from "../policy/request-context.js";
+import { recordObservedError } from "../infra/observability.js";
 
 /**
  * Builds the HTTP event-stream policy for a resource. The returned callback
@@ -47,6 +48,7 @@ export function createRealtimePolicy(
 
   const realtimeErrorResponse = (err: any, c: Context): Response => {
     if (err instanceof ApiError) {
+      if (err.status >= 500) recordObservedError(c, err, false);
       if (err.headers) for (const [key, value] of Object.entries(err.headers)) c.header(key, value);
       return c.json(errorBody(err), err.status);
     }
@@ -54,6 +56,7 @@ export function createRealtimePolicy(
       return c.json({ success: false, error: { code: "VALIDATION_ERROR", message: err.message, details: err.issues } }, 400);
     }
     globalConfig?.logger?.error("Internal Error:", err);
+    recordObservedError(c, err, true);
     return c.json({ success: false, error: { code: "INTERNAL_ERROR", message: "Internal Server Error" } }, 500);
   };
 

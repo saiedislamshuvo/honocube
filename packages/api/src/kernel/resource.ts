@@ -15,7 +15,7 @@ import { getTimestampFieldsFor } from "../kernel/timestamps.js";
 import { createWithResolver } from "../kernel/with-resolver.js";
 import { createEventPublisher } from "../events/publisher.js";
 import { createServicePolicies } from "../infra/services.js";
-import { createObservabilityMiddleware } from "../infra/observability.js";
+import { createObservabilityMiddleware, recordObservedError } from "../infra/observability.js";
 import { createRealtimePolicy } from "../http/realtime.js";
 import { createUploadProcessor } from "../kernel/uploads.js";
 import { generateSeriesNumber as generateSeriesNumberImpl } from "../kernel/naming-series.js";
@@ -743,6 +743,10 @@ export function defineResourceRouter<
 
   app.onError((err, c) => {
     if (err instanceof ApiError) {
+      // 5xx root causes reach observability.onError even though
+      // this handler converts the throw into the error envelope
+      // before the observability middleware resumes.
+      if (err.status >= 500) recordObservedError(c, err, false);
       if (err.headers) {
         for (const [k, v] of Object.entries(err.headers)) {
           c.header(k, v);
@@ -757,8 +761,11 @@ export function defineResourceRouter<
        return c.json(errorBody({ code: "VALIDATION_ERROR", message: "Validation failed", details: (err as any).issues }), 400);
     }
 
-    // Use the framework logger for unexpected errors
+    // Use the framework logger for unexpected errors, and stash
+    // the root cause for observability.onError (marked logged so
+    // the middleware does not log it a second time).
     globalConfig?.logger?.error("Internal Error:", err);
+    recordObservedError(c, err, true);
 
     // Unexpected errors are detailed only in server-side logs. Exposing
     // driver/SQL/integration messages to clients can disclose schema details,

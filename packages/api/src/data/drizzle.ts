@@ -42,12 +42,33 @@ export interface DrizzleAdapterOptions {
    * emitted, because guessing wrong silently breaks atomicity.
    */
   driver?: string;
+  /**
+   * SQLite write concurrency within this process. Default
+   * `"serialized"`: SQLite has exactly one writer, and a libSQL
+   * `:memory:`/embedded client has exactly one connection, which an
+   * open interactive transaction holds exclusively — concurrent
+   * update/transition transactions (and, on a file database,
+   * concurrent batches) otherwise fail with `TRANSACTION_ACTIVE` /
+   * `SQLITE_BUSY` 500s. Serialized mode queues adapter operations on
+   * a fair read/write lock shared by every adapter wrapping the same
+   * client: reads run in parallel, batches and single writes run one
+   * at a time alongside reads, and an interactive transaction runs
+   * alone (on a single-connection client every other statement would
+   * be rejected while it is open). PostgreSQL/MySQL are unaffected.
+   *
+   * `"parallel"` disables the queue — only for a deployment whose
+   * driver genuinely supports concurrent write transactions and
+   * where you handle `SQLITE_BUSY` yourself. Multi-process access to
+   * one SQLite file is outside any in-process queue either way: use
+   * WAL + a per-connection `busy_timeout`, or one process.
+   */
+  sqliteConcurrency?: "serialized" | "parallel";
   /** Internal: resolved dialect/driver carried into transaction adapters. */
   _resolved?: { dialect: DrizzleDialect; driver: string };
-  /** Internal: this adapter already runs inside a sync-driver transaction. */
-  _inSyncTransaction?: boolean;
-  /** Internal: shared sync-transaction mutex across adapter instances. */
-  _syncTxMutex?: { tail: Promise<unknown> };
+  /** Internal: this adapter already runs inside a transaction. */
+  _inTransaction?: boolean;
+  /** Internal: shared SQLite lock across adapter instances. */
+  _sqliteLock?: SqliteLock;
 }
 
 const BATCH_ONLY_DRIVERS = new Set(["d1", "neon-http", "sqlite-proxy"]);
@@ -66,6 +87,112 @@ const KNOWN_DRIVERS = new Set([
   ...BATCH_ONLY_DRIVERS, ...SYNC_DRIVERS, ...ASYNC_INTERACTIVE_DRIVERS,
 ]);
 const warnedUnknownDrivers = new Set<string>();
+
+/**
+ * Fair FIFO read/write lock for single-writer SQLite drivers.
+ * Kinds: `shared` (reads — parallel with reads and writes),
+ * `write` (batch / single-statement writes — one at a time, but
+ * reads may proceed: a file database serves readers during a write
+ * and a single-connection client serializes plain statements
+ * itself), `exclusive` (interactive transaction — alone, because
+ * an open transaction holds the only connection of a
+ * `:memory:`/embedded libSQL client and rejects every other
+ * statement with TRANSACTION_ACTIVE, and holds the writer lock of
+ * a file database). Waiters are granted strictly from the front of
+ * the queue so a stream of reads cannot starve a transaction.
+ */
+type SqliteLockKind = "shared" | "write" | "exclusive";
+interface SqliteLock {
+  acquire(kind: SqliteLockKind): Promise<() => void>;
+}
+
+function createSqliteLock(): SqliteLock {
+  const active: Record<SqliteLockKind, number> = { shared: 0, write: 0, exclusive: 0 };
+  const queue: Array<{ kind: SqliteLockKind; grant: () => void }> = [];
+  const canGrant = (kind: SqliteLockKind): boolean =>
+    kind === "exclusive"
+      ? active.shared + active.write + active.exclusive === 0
+      : kind === "write"
+        ? active.write === 0 && active.exclusive === 0
+        : active.exclusive === 0;
+  const pump = (): void => {
+    while (queue.length > 0 && canGrant(queue[0]!.kind)) {
+      const waiter = queue.shift()!;
+      active[waiter.kind]++;
+      waiter.grant();
+    }
+  };
+  return {
+    acquire(kind) {
+      return new Promise<() => void>((resolve) => {
+        queue.push({
+          kind,
+          grant: () => {
+            let released = false;
+            resolve(() => {
+              if (released) return;
+              released = true;
+              active[kind]--;
+              pump();
+            });
+          },
+        });
+        pump();
+      });
+    },
+  };
+}
+
+/**
+ * One lock per underlying client, shared across adapter instances:
+ * two resources (or two apps) wrapping the same libSQL client must
+ * queue against each other, not just against themselves. Keyed by
+ * the driver client when the Drizzle db exposes one (`$client` /
+ * `session.client`), else by the db object itself.
+ */
+const sqliteLocks = new WeakMap<object, SqliteLock>();
+function sqliteLockFor(db: any): SqliteLock {
+  const key = db?.$client ?? db?.session?.client ?? db;
+  if (key === null || (typeof key !== "object" && typeof key !== "function")) {
+    return createSqliteLock();
+  }
+  let lock = sqliteLocks.get(key);
+  if (!lock) {
+    lock = createSqliteLock();
+    sqliteLocks.set(key, lock);
+  }
+  return lock;
+}
+
+/**
+ * Transient SQLite contention: another process/connection holds the
+ * writer lock (`SQLITE_BUSY`/`SQLITE_LOCKED`), or a transaction
+ * outside this adapter's queue holds the client's connection
+ * (`TRANSACTION_ACTIVE`). Drivers wrap the real error in a cause
+ * chain (DrizzleQueryError -> LibsqlError), so walk it.
+ */
+function isSqliteBusyError(error: unknown): boolean {
+  let current: any = error;
+  for (let depth = 0; current && depth < 6; depth++) {
+    const code = String(current.code ?? "");
+    const message = String(current.message ?? current);
+    if (
+      code === "SQLITE_BUSY" || code === "SQLITE_LOCKED" ||
+      code === "TRANSACTION_ACTIVE" ||
+      /SQLITE_BUSY|SQLITE_LOCKED|TRANSACTION_ACTIVE|database is locked|database table is locked/i.test(message)
+    ) {
+      return true;
+    }
+    current = current.cause;
+  }
+  return false;
+}
+
+const BUSY_RETRY_ATTEMPTS = 8;
+const busyRetryDelay = (attempt: number): Promise<void> =>
+  new Promise((resolve) =>
+    setTimeout(resolve, Math.min(5 * 2 ** attempt, 80) + Math.random() * 5)
+  );
 
 export function createDrizzleAdapter(
   db: any,
@@ -162,6 +289,67 @@ export function createDrizzleAdapter(
   });
 
   /**
+   * SQLite single-writer serialization (see `sqliteConcurrency`).
+   * Batch-only drivers (D1, sqlite-proxy) are excluded: their
+   * statements are queued by the service, and an in-isolate queue
+   * would only add head-of-line blocking. An unidentified SQLite
+   * driver is serialized conservatively — if it turns out to be a
+   * minified D1, queueing batches within one isolate is harmless.
+   * Operations issued through a transaction adapter bypass the lock:
+   * the transaction already holds it exclusively, and re-acquiring
+   * would deadlock. (The same applies to user code: inside a
+   * transaction callback, write through the `tx` adapter you were
+   * handed, never the root adapter.)
+   */
+  const sqliteSerialized =
+    dialect === "sqlite" &&
+    !BATCH_ONLY_DRIVERS.has(driver) &&
+    options.sqliteConcurrency !== "parallel";
+  const sqliteLock = options._sqliteLock ?? sqliteLockFor(db);
+  const inTransaction = options._inTransaction === true;
+
+  /**
+   * Run one adapter operation under the SQLite lock, retrying
+   * transient busy contention a bounded number of times. Retrying
+   * is only enabled where re-running cannot duplicate an effect:
+   * reads, atomic batches and single statements (a busy error means
+   * the statement did not apply), and transaction *begin* failures
+   * before the callback ran (`retryable` callback form). Busy
+   * errors from contention outside this process (another process on
+   * the same file) are what the retry absorbs; sustained contention
+   * still surfaces after the bound — pair a shared file with WAL +
+   * `busy_timeout`.
+   */
+  const withSqliteLock = async <T>(
+    kind: SqliteLockKind,
+    run: () => Promise<T>,
+    retryable: boolean | (() => boolean) = true
+  ): Promise<T> => {
+    const attempt = async (): Promise<T> => {
+      for (let i = 0; ; i++) {
+        try {
+          return await run();
+        } catch (error) {
+          const mayRetry =
+            dialect === "sqlite" && !inTransaction &&
+            (typeof retryable === "function" ? retryable() : retryable);
+          if (!mayRetry || i >= BUSY_RETRY_ATTEMPTS - 1 || !isSqliteBusyError(error)) {
+            throw error;
+          }
+          await busyRetryDelay(i);
+        }
+      }
+    };
+    if (!sqliteSerialized || inTransaction) return attempt();
+    const release = await sqliteLock.acquire(kind);
+    try {
+      return await attempt();
+    } finally {
+      release();
+    }
+  };
+
+  /**
    * The Drizzle operators the framework builds predicates with.
    */
   const getOperators = (): DatabaseOperators => ({
@@ -221,7 +409,7 @@ export function createDrizzleAdapter(
     }
   };
 
-  const findMany = async (table: any, options: FindManyOptions): Promise<unknown[]> => {
+  const findManyImpl = async (table: any, options: FindManyOptions): Promise<unknown[]> => {
     assertPageArg("limit", options.limit);
     assertPageArg("offset", options.offset);
     const dbInstance = getDbInstance(options);
@@ -301,7 +489,7 @@ export function createDrizzleAdapter(
     return await query;
   };
 
-  const findFirst = async (table: any, options: FindFirstOptions): Promise<unknown | null> => {
+  const findFirstImpl = async (table: any, options: FindFirstOptions): Promise<unknown | null> => {
     const dbInstance = getDbInstance(options);
 
     if (options.queryKey && dbInstance.query?.[options.queryKey]) {
@@ -323,7 +511,7 @@ export function createDrizzleAdapter(
       return await dbInstance.query[options.queryKey].findFirst(relOptions);
     }
 
-    const results = await findMany(table, { ...options, limit: 1 });
+    const results = await findManyImpl(table, { ...options, limit: 1 });
     return results[0] || null;
   };
 
@@ -339,7 +527,7 @@ export function createDrizzleAdapter(
     return where ? and(eq(idCol, id as any), where as any) : eq(idCol, id as any);
   };
 
-  const insertResult = async (table: any, data: unknown): Promise<WriteResult> => {
+  const insertResultImpl = async (table: any, data: unknown): Promise<WriteResult> => {
     if (dialect === "mysql") {
       const raw = await db.insert(table).values(data);
       const packet = normalizeWriteResult(raw);
@@ -356,7 +544,7 @@ export function createDrizzleAdapter(
           "auto-increment primary key."
         );
       }
-      const record = await findFirst(table, {
+      const record = await findFirstImpl(table, {
         where: (cols: any, { eq: eqOp }: any) => eqOp(cols.id, lookupId),
       });
       if (!record) {
@@ -377,8 +565,8 @@ export function createDrizzleAdapter(
     return result;
   };
 
-  const insert = async (table: any, data: unknown): Promise<unknown> =>
-    (await insertResult(table, data)).record;
+  const insertImpl = async (table: any, data: unknown): Promise<unknown> =>
+    (await insertResultImpl(table, data)).record;
 
   /**
    * Multi-row INSERT (imperative path): one statement for every row.
@@ -387,7 +575,7 @@ export function createDrizzleAdapter(
    * written rows are re-read by those ids in one SELECT — generated
    * ids are never guessed from `insertId` contiguity.
    */
-  const insertMany = async (table: any, rows: unknown[]): Promise<unknown[]> => {
+  const insertManyImpl = async (table: any, rows: unknown[]): Promise<unknown[]> => {
     if (rows.length === 0) return [];
     if (dialect === "mysql") {
       const clientIds = rows.map((row: any) => row?.id);
@@ -399,14 +587,14 @@ export function createDrizzleAdapter(
         );
       }
       await db.insert(table).values(rows);
-      return findMany(table, {
+      return findManyImpl(table, {
         where: (cols: any, { inArray: inArrayOp }: any) => inArrayOp(cols.id, clientIds),
       });
     }
     return db.insert(table).values(rows).returning();
   };
 
-  const updateResult = async (table: any, id: string | number, data: any, where?: unknown): Promise<WriteResult> => {
+  const updateResultImpl = async (table: any, id: string | number, data: any, where?: unknown): Promise<WriteResult> => {
     const condition = composedWhere(table, id, where);
     if (dialect === "mysql") {
       const raw = await db.update(table).set(data).where(condition);
@@ -423,13 +611,13 @@ export function createDrizzleAdapter(
         // the mysql2 connection, making affectedRows report matched
         // rows directly; the re-read is then simply never needed for
         // matched rows and stays correct either way.)
-        const matched = await findFirst(table, { where: condition });
+        const matched = await findFirstImpl(table, { where: condition });
         if (matched) return { record: matched, affectedRows: 1 };
         return { record: null, affectedRows: 0 };
       }
       // Re-select by id only (not the CAS predicate, which the update
       // itself may have just invalidated, e.g. version bump).
-      const record = await findFirst(table, {
+      const record = await findFirstImpl(table, {
         where: (cols: any, { eq: eqOp }: any) => eqOp(cols.id, id),
       });
       return { record, affectedRows: packet.affectedRows };
@@ -440,10 +628,10 @@ export function createDrizzleAdapter(
       : normalizeWriteResult(raw);
   };
 
-  const update = async (table: any, id: string | number, data: any, where?: unknown): Promise<unknown> =>
-    (await updateResult(table, id, data, where)).record;
+  const updateImpl = async (table: any, id: string | number, data: any, where?: unknown): Promise<unknown> =>
+    (await updateResultImpl(table, id, data, where)).record;
 
-  const deleteResult = async (table: any, id: string | number, _permanent = false, where?: unknown): Promise<WriteResult> => {
+  const deleteResultImpl = async (table: any, id: string | number, _permanent = false, where?: unknown): Promise<WriteResult> => {
     const condition = composedWhere(table, id, where, "deletion");
     const raw = dialect === "mysql"
       ? await db.delete(table).where(condition)
@@ -453,10 +641,10 @@ export function createDrizzleAdapter(
       : normalizeWriteResult(raw);
   };
 
-  const deleteFn = async (table: any, id: string | number, permanent = false, where?: unknown): Promise<WriteResult> =>
-    deleteResult(table, id, permanent, where);
+  const deleteImpl = async (table: any, id: string | number, permanent = false, where?: unknown): Promise<WriteResult> =>
+    deleteResultImpl(table, id, permanent, where);
 
-  const count = async (table: any, where?: unknown): Promise<number> => {
+  const countImpl = async (table: any, where?: unknown): Promise<number> => {
     const query = db.select({ value: drizzleCount() }).from(table).$dynamic();
     
     if (where) {
@@ -472,12 +660,10 @@ export function createDrizzleAdapter(
     return Number(result[0]?.value ?? 0);
   };
 
-  // Serializes sync-driver transactions on this adapter: the manual
-  // BEGIN/COMMIT below runs on a single connection, so two concurrent
-  // transaction callbacks must never interleave.
-  const syncTxMutex = options._syncTxMutex ?? { tail: Promise.resolve() };
-
-  const transaction = async <T>(cb: (tx: DatabaseAdapter<unknown, unknown, unknown>) => Promise<T>): Promise<T> => {
+  const transactionImpl = async <T>(
+    cb: (tx: DatabaseAdapter<unknown, unknown, unknown>) => Promise<T>,
+    markEntered: () => void
+  ): Promise<T> => {
     // Fail fast (P0.6): batch-only drivers declare
     // interactiveTransaction: false in capabilities(); honour that
     // here instead of issuing BEGIN/COMMIT statements D1 cannot make
@@ -504,54 +690,83 @@ export function createDrizzleAdapter(
       // kernel's async callback silently ran every statement after
       // the first await OUTSIDE the transaction. Instead: explicit
       // BEGIN/COMMIT/ROLLBACK around the awaited callback on the
-      // single connection, serialized by a mutex so concurrent
-      // transaction callbacks cannot interleave. Statements execute
-      // synchronously when awaited on these drivers, so the whole
-      // pipeline genuinely runs inside the transaction. Caveat of
-      // any single-connection driver: non-transactional work issued
-      // concurrently on the same connection joins the open
-      // transaction \u2014 use one adapter per connection deliberately.
+      // single connection. The exclusive SQLite lock (held by the
+      // `transaction` wrapper below) serializes concurrent
+      // transaction callbacks and holds other adapter operations
+      // out, so nothing interleaves or silently joins the open
+      // transaction. Statements execute synchronously when awaited
+      // on these drivers, so the whole pipeline genuinely runs
+      // inside the transaction.
       // Nested transaction() calls join the open transaction (no
       // savepoints); a throw still rolls back the whole unit.
-      if (options._inSyncTransaction) {
+      if (inTransaction) {
+        markEntered();
         return cb(createDrizzleAdapter(db, {
           dialect, schema: globalSchema,
           _resolved: { dialect, driver },
-          _inSyncTransaction: true, _syncTxMutex: syncTxMutex,
+          _inTransaction: true, _sqliteLock: sqliteLock,
+          sqliteConcurrency: options.sqliteConcurrency,
         }));
       }
-      const run = async (): Promise<T> => {
-        const execRaw = async (text: string) => {
-          if (typeof db.run === "function") return db.run(sql.raw(text));
-          if (typeof db.execute === "function") return db.execute(sql.raw(text));
-          throw new Error(`Sync driver "${driver}" exposes no run/execute for transaction control.`);
-        };
-        await execRaw("BEGIN");
-        try {
-          const txAdapter = createDrizzleAdapter(db, {
-            dialect, schema: globalSchema,
-            _resolved: { dialect, driver },
-            _inSyncTransaction: true, _syncTxMutex: syncTxMutex,
-          });
-          const result = await cb(txAdapter);
-          await execRaw("COMMIT");
-          return result;
-        } catch (error) {
-          try { await execRaw("ROLLBACK"); } catch { /* already rolled back */ }
-          throw error;
-        }
+      const execRaw = async (text: string) => {
+        if (typeof db.run === "function") return db.run(sql.raw(text));
+        if (typeof db.execute === "function") return db.execute(sql.raw(text));
+        throw new Error(`Sync driver "${driver}" exposes no run/execute for transaction control.`);
       };
-      const queued = syncTxMutex.tail.then(run, run);
-      syncTxMutex.tail = queued.then(() => undefined, () => undefined);
-      return queued;
+      // A busy BEGIN (another process holds the writer lock) fails
+      // before the callback runs, so the wrapper may retry it.
+      await execRaw("BEGIN");
+      try {
+        const txAdapter = createDrizzleAdapter(db, {
+          dialect, schema: globalSchema,
+          _resolved: { dialect, driver },
+          _inTransaction: true, _sqliteLock: sqliteLock,
+          sqliteConcurrency: options.sqliteConcurrency,
+        });
+        markEntered();
+        const result = await cb(txAdapter);
+        await execRaw("COMMIT");
+        return result;
+      } catch (error) {
+        try { await execRaw("ROLLBACK"); } catch { /* already rolled back */ }
+        throw error;
+      }
     }
     return await db.transaction(async (tx: any) => {
-      const txAdapter = createDrizzleAdapter(tx, { dialect, schema: globalSchema, _resolved: { dialect, driver } });
+      const txAdapter = createDrizzleAdapter(tx, {
+        dialect, schema: globalSchema,
+        _resolved: { dialect, driver },
+        _inTransaction: true, _sqliteLock: sqliteLock,
+        sqliteConcurrency: options.sqliteConcurrency,
+      });
+      markEntered();
       return await cb(txAdapter);
     });
   };
 
-  const batch = async <T = any>(stmts: any[]): Promise<T[]> => {
+  /**
+   * Interactive transaction under the exclusive SQLite lock: on a
+   * single-connection libSQL client an open transaction rejects
+   * every concurrent statement, and on a file database concurrent
+   * write transactions collide on the one writer lock — queueing
+   * here turns both 500s into ordered execution. PostgreSQL/MySQL
+   * transactions are not queued. A busy failure before the
+   * callback ran (contention from outside this process) is
+   * retried; once the callback has run, errors surface as-is —
+   * re-running user hooks could duplicate their effects.
+   */
+  const transaction = async <T>(
+    cb: (tx: DatabaseAdapter<unknown, unknown, unknown>) => Promise<T>
+  ): Promise<T> => {
+    let entered = false;
+    return withSqliteLock(
+      "exclusive",
+      () => transactionImpl(cb, () => { entered = true; }),
+      () => !entered
+    );
+  };
+
+  const batchImpl = async <T = any>(stmts: any[]): Promise<T[]> => {
     return await db.batch(stmts);
   };
 
@@ -688,7 +903,7 @@ export function createDrizzleAdapter(
 
   const getDialect = (): DrizzleDialect => resolveDialect();
 
-  const execute = async (query: any): Promise<any> => {
+  const executeImpl = async (query: any): Promise<any> => {
     if (typeof db.run === "function") {
       return await db.run(query);
     }
@@ -703,7 +918,7 @@ export function createDrizzleAdapter(
    * `all`, libSQL/D1 `run` (ResultSet/D1Result), PostgreSQL/MySQL
    * `execute` (rows array / [rows, fields] / { rows }).
    */
-  const queryRaw = async (query: any): Promise<any[]> => {
+  const queryRawImpl = async (query: any): Promise<any[]> => {
     let raw: any;
     if (typeof db.all === "function") raw = await db.all(query);
     else if (typeof db.execute === "function" && dialect !== "sqlite") raw = await db.execute(query);
@@ -719,6 +934,40 @@ export function createDrizzleAdapter(
     if (Array.isArray(raw?.results)) return raw.results;
     return raw == null ? [] : [raw];
   };
+
+  // Public operations under the SQLite lock (no-ops for
+  // PostgreSQL/MySQL, batch-only drivers, `sqliteConcurrency:
+  // "parallel"`, and transaction adapters — see withSqliteLock).
+  // Reads are shared, writes/batches/execute are write-locked,
+  // transactions (above) are exclusive. Internal composition uses
+  // the *Impl functions directly so an operation never re-acquires
+  // a lock it already holds.
+  const findMany = (table: any, options: FindManyOptions) =>
+    withSqliteLock("shared", () => findManyImpl(table, options));
+  const findFirst = (table: any, options: FindFirstOptions) =>
+    withSqliteLock("shared", () => findFirstImpl(table, options));
+  const insert = (table: any, data: unknown) =>
+    withSqliteLock("write", () => insertImpl(table, data));
+  const insertResult = (table: any, data: unknown) =>
+    withSqliteLock("write", () => insertResultImpl(table, data));
+  const insertMany = (table: any, rows: unknown[]) =>
+    withSqliteLock("write", () => insertManyImpl(table, rows));
+  const update = (table: any, id: string | number, data: any, where?: unknown) =>
+    withSqliteLock("write", () => updateImpl(table, id, data, where));
+  const updateResult = (table: any, id: string | number, data: any, where?: unknown) =>
+    withSqliteLock("write", () => updateResultImpl(table, id, data, where));
+  const deleteFn = (table: any, id: string | number, permanent = false, where?: unknown) =>
+    withSqliteLock("write", () => deleteImpl(table, id, permanent, where));
+  const deleteResult = (table: any, id: string | number, permanent = false, where?: unknown) =>
+    withSqliteLock("write", () => deleteResultImpl(table, id, permanent, where));
+  const count = (table: any, where?: unknown) =>
+    withSqliteLock("shared", () => countImpl(table, where));
+  const batch = <T = any>(stmts: any[]): Promise<T[]> =>
+    withSqliteLock("write", () => batchImpl<T>(stmts));
+  const execute = (query: any) =>
+    withSqliteLock("write", () => executeImpl(query));
+  const queryRaw = (query: any) =>
+    withSqliteLock("shared", () => queryRawImpl(query));
 
   return {
     getOperators,
