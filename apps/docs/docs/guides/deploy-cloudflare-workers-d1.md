@@ -186,3 +186,34 @@ npx wrangler d1 export my-app --remote --output ./backups/d1-$(date +%F).sql
 Schedule the export (Cron Trigger / CI) and push the dump to R2 or
 an external bucket. Restore into a scratch database and boot the
 API against it quarterly — an untested backup is a hope.
+
+## 10. Performance defaults: query count is latency
+
+On D1, every **sequential** query is a round trip to the D1 primary
+region. A fast local app can feel slow on Workers purely from query
+count: session → membership → organization → role → permissions →
+the actual list query is six round trips before any data moves.
+
+Defaults that keep a Cloudflare-first app fast:
+
+- **One joined auth query.** Load memberships with their organization
+  and role in a single join — never member rows, then one query per
+  organization. Index `member(user_id, organization_id)`.
+- **Cache it briefly.** Wrap that loader in `cacheAuthLoader` from
+  `@honocube/api` (30s per-isolate TTL, in-flight de-duplication,
+  failures never cached). Revocation delay is bounded by the TTL.
+- **Better Auth cookie cache.** Enable
+  `session: { cookieCache: { enabled: true, maxAge: 5 * 60 } }` so
+  session resolution usually skips D1 entirely.
+- **Batch dashboard/report queries** with D1 `db.batch([...])` — one
+  round trip for all aggregate statements, not one per widget.
+- **Smart Placement.** `"placement": { "mode": "smart" }` in
+  `wrangler.jsonc` runs the Worker near D1, so the user pays one
+  round trip instead of one per query.
+- **Create D1 near your users.** `wrangler d1 create my-app
+  --location apac` (or your region) — the primary region is fixed at
+  creation; a database on another continent taxes every query.
+  Read replication (D1 sessions API) is the next lever for reads.
+
+Reuse the resolved actor/memberships from request context in
+`/me`-style endpoints instead of querying them again.

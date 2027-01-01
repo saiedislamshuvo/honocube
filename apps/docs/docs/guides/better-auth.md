@@ -211,3 +211,30 @@ export function createBetterAuthAdapter(
 That is the entire integration surface. Because it returns the object literal rather than a separately-declared type, `createApp` checks it against `AppConfig.auth` at compile time — if honocube ever changes a hook signature, your build breaks instead of silently mis-resolving actors.
 
 If you'd rather not copy even this, skip the function entirely and put the three hooks straight into `createApp({ auth })` — see [Bring your own auth](../core-concepts/auth.md#bring-your-own-auth).
+
+## D1 performance: cookie cache + one joined membership query
+
+On Workers + D1, enable Better Auth's cookie cache so session
+resolution usually skips the database, and load organization
+memberships (with role) in **one joined query**, cached briefly with
+`cacheAuthLoader` from `@honocube/api`:
+
+```ts
+const auth = betterAuth({
+  session: { cookieCache: { enabled: true, maxAge: 5 * 60 } },
+  // ...
+});
+
+import { cacheAuthLoader } from "@honocube/api";
+
+const loadMemberships = cacheAuthLoader(async (userId: string) =>
+  db.select({ orgId: member.organizationId, role: member.role, name: organization.name })
+    .from(member)
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .where(eq(member.userId, userId)),
+);
+```
+
+Never loop member rows issuing one query per organization, and reuse
+the resolved memberships from request context in `/me` endpoints
+instead of querying again.
