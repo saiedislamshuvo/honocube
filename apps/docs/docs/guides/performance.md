@@ -162,3 +162,11 @@ is still an open design decision, so for now this page is the guidance
 and your migration tool is the enforcement. The plugin tables are the
 exception — their indexes are declared in the shipped factories and
 SQL, as described above.
+
+## Workers + D1: sequential queries are round trips
+
+See [Deploy on Cloudflare Workers + D1](./deploy-cloudflare-workers-d1.md#10-performance-defaults-query-count-is-latency):
+join membership/permission loads into one query, cache them briefly
+with `cacheAuthLoader`, enable the Better Auth cookie cache, batch
+dashboard aggregates with `db.batch`, turn on Smart Placement, and
+create the D1 database in your users' region.
